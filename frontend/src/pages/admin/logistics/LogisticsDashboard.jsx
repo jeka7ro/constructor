@@ -127,16 +127,62 @@ L.Icon.Default.mergeOptions({
     shadowUrl: new URL('leaflet/dist/images/marker-shadow.png', import.meta.url).href,
 })
 
-// Componentă pentru resize la fullscreen
+// Componentă pentru resize la fullscreen + protecție scroll mobil (1 deget = scroll pagină, 2 degete / fullscreen = mișcare și zoom hartă)
 function MapResizer({ isMapFull }) {
     const map = useMap();
     useEffect(() => {
-        // Oferim un mic delay pentru ca DOM-ul să se randeze și să aibă noile dimensiuni fullscreen
         const timer = setTimeout(() => {
             map.invalidateSize();
         }, 200);
         return () => clearTimeout(timer);
     }, [map, isMapFull]);
+
+    useEffect(() => {
+        if (!map) return;
+        const container = map.getContainer();
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+
+        if (!isMobile || isMapFull) {
+            map.dragging?.enable();
+            map.doubleClickZoom?.enable();
+            if (container) container.style.touchAction = 'none';
+            return;
+        }
+
+        // Pe mobil în pagina normală (!isMapFull): 1 deget face DOAR scroll pagină (harta nu fuge și nu face zoom accidental la dublu-tap)
+        map.dragging?.disable();
+        map.doubleClickZoom?.disable();
+        map.scrollWheelZoom?.disable();
+        if (container) container.style.touchAction = 'pan-y';
+
+        const handleTouchStart = (e) => {
+            if (e.touches && e.touches.length >= 2) {
+                if (container) container.style.touchAction = 'none';
+                map.dragging?.enable();
+            } else {
+                if (container) container.style.touchAction = 'pan-y';
+                map.dragging?.disable();
+            }
+        };
+
+        const handleTouchEnd = (e) => {
+            if (!e.touches || e.touches.length < 2) {
+                if (container) container.style.touchAction = 'pan-y';
+                map.dragging?.disable();
+            }
+        };
+
+        container?.addEventListener('touchstart', handleTouchStart, { passive: true });
+        container?.addEventListener('touchend', handleTouchEnd, { passive: true });
+        container?.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+
+        return () => {
+            container?.removeEventListener('touchstart', handleTouchStart);
+            container?.removeEventListener('touchend', handleTouchEnd);
+            container?.removeEventListener('touchcancel', handleTouchEnd);
+        };
+    }, [map, isMapFull]);
+
     return null;
 }
 
@@ -338,6 +384,7 @@ export default function LogisticsDashboard() {
     const [dbSandStations, setDbSandStations] = useState([])
     const [focusedTeamId, setFocusedTeamId] = useState(null)
     const [expandedGpsTeams, setExpandedGpsTeams] = useState({})
+    const [expandedMobileRoutes, setExpandedMobileRoutes] = useState({})
     const navigate = useNavigate()
 
     useEffect(() => {
@@ -441,23 +488,23 @@ export default function LogisticsDashboard() {
     }, [targetDate]);
 
     return (
-        <div className="w-full space-y-2.5 md:space-y-5 min-h-[calc(100vh-64px)] flex flex-col">
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-2 md:gap-4 shrink-0">
-                {/* Row 1: Title + Live Badge on Left, Compact Mobile Date Stepper on Right */}
+        <div className="w-full space-y-3 md:space-y-5 min-h-[calc(100vh-64px)] flex flex-col">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-2.5 md:gap-4 shrink-0">
+                {/* Row 1: Title + Live Badge on Left, Touch-Friendly Date Stepper on Right */}
                 <div className="flex items-center justify-between w-full md:w-auto gap-2">
                     <div className="flex items-center gap-2 md:gap-3.5 min-w-0">
-                        <h1 className="text-[18px] md:text-[28px] font-black text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-1.5 md:gap-2 truncate">
+                        <h1 className="text-[19px] md:text-[28px] font-black text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-1.5 md:gap-2 truncate">
                             <Truck className="w-5 h-5 md:w-7 md:h-7 text-[color:var(--tenant-bg)] shrink-0" /> {t('logistics.title', 'Logistique')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 md:px-3.5 md:py-1.5 rounded-full text-[11px] md:text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25 shrink-0">
-                            <span className="w-1.5 h-1.5 md:w-2.5 md:h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 md:px-3.5 md:py-1.5 rounded-full text-[11.5px] md:text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25 shrink-0">
+                            <span className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                             Live
                         </span>
                     </div>
 
-                    {/* Mobile Compact Date Stepper + Recalculate Icon (md:hidden) */}
-                    <div className="flex md:hidden items-center gap-1.5 shrink-0">
-                        <div className="flex items-center bg-white dark:bg-slate-800 rounded-full border border-slate-200/90 dark:border-slate-700 shadow-2xs overflow-hidden h-8.5">
+                    {/* Mobile Date Stepper with 38x38px circular Apple HIG touch targets (md:hidden) */}
+                    <div className="flex md:hidden items-center gap-2 shrink-0">
+                        <div className="flex items-center bg-white dark:bg-slate-800 rounded-full border border-slate-200/90 dark:border-slate-700 shadow-2xs p-0.5 h-10 gap-1">
                             <button
                                 type="button"
                                 onClick={() => {
@@ -466,12 +513,12 @@ export default function LogisticsDashboard() {
                                     setTargetDate(d.toISOString().split('T')[0])
                                 }}
                                 aria-label="Jour précédent"
-                                className="w-7.5 h-full flex items-center justify-center text-slate-500 active:bg-slate-100 dark:active:bg-slate-700 border-r border-slate-100 dark:border-slate-700 cursor-pointer"
+                                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-700/70 active:bg-slate-200 dark:active:bg-slate-600 transition-colors cursor-pointer shrink-0"
                             >
-                                <ChevronLeft className="w-4 h-4" />
+                                <ChevronLeft className="w-4.5 h-4.5" />
                             </button>
                             <div className="relative flex items-center justify-center px-2 h-full">
-                                <span className="text-[12px] font-extrabold text-slate-800 dark:text-white tabular-nums whitespace-nowrap pointer-events-none">
+                                <span className="text-[12.5px] font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap pointer-events-none">
                                     {targetDate.split('-').reverse().join('/')}
                                 </span>
                                 <input
@@ -490,9 +537,9 @@ export default function LogisticsDashboard() {
                                     setTargetDate(d.toISOString().split('T')[0])
                                 }}
                                 aria-label="Jour suivant"
-                                className="w-7.5 h-full flex items-center justify-center text-slate-500 active:bg-slate-100 dark:active:bg-slate-700 border-l border-slate-100 dark:border-slate-700 cursor-pointer"
+                                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-700/70 active:bg-slate-200 dark:active:bg-slate-600 transition-colors cursor-pointer shrink-0"
                             >
-                                <ChevronRight className="w-4 h-4" />
+                                <ChevronRight className="w-4.5 h-4.5" />
                             </button>
                         </div>
 
@@ -503,30 +550,30 @@ export default function LogisticsDashboard() {
                                 disabled={loading}
                                 title={t('logistics.recalculate_tooltip', 'Recalculer les itinéraires')}
                                 aria-label={t('logistics.recalculate', 'Recalculer')}
-                                className="w-8.5 h-8.5 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-700 flex items-center justify-center shrink-0 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+                                className="w-10 h-10 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-700 flex items-center justify-center shrink-0 active:scale-95 transition-all disabled:opacity-50 cursor-pointer shadow-2xs"
                             >
-                                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
                             </button>
                         )}
                     </div>
                 </div>
                 
-                {/* Row 2 on Mobile / Right Toolbar on Desktop */}
-                <div className="flex flex-wrap items-center gap-2 md:gap-3 w-full md:w-auto">
-                    <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-full border border-slate-200 dark:border-slate-700 overflow-x-auto no-scrollbar flex-nowrap w-full md:w-auto justify-between md:justify-start">
-                        <Link to="/admin/logistica/bases" className="px-2.5 md:px-4 h-7.5 md:h-9 flex-1 md:flex-initial flex items-center justify-center gap-1 md:gap-2 rounded-full hover:bg-white dark:hover:bg-slate-700 text-[11.5px] md:text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors whitespace-nowrap">
-                            <MapPin className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" /> {t('logistics.bases', 'Bases')}
+                {/* Desktop Toolbar Only (Sub-Nav Baze / Sablières / Rapport / Vérif. GPS + Desktop Date Picker) — Hidden on Mobile for fast, clean mobile view */}
+                <div className="hidden md:flex flex-wrap items-center gap-3 w-auto">
+                    <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-full border border-slate-200 dark:border-slate-700 overflow-x-auto no-scrollbar flex-nowrap">
+                        <Link to="/admin/logistica/bases" className="px-4 h-9 flex items-center justify-center gap-2 rounded-full hover:bg-white dark:hover:bg-slate-700 text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors whitespace-nowrap">
+                            <MapPin className="w-4 h-4 shrink-0" /> {t('logistics.bases', 'Bases')}
                         </Link>
                         {isDavideChape && (
-                            <Link to="/admin/logistica/sand-stations" className="px-2.5 md:px-4 h-7.5 md:h-9 flex-1 md:flex-initial flex items-center justify-center gap-1 md:gap-2 rounded-full hover:bg-white dark:hover:bg-slate-700 text-[11.5px] md:text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors whitespace-nowrap">
-                                <Beaker className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" /> {t('logistics.sand_stations', 'Sablières')}
+                            <Link to="/admin/logistica/sand-stations" className="px-4 h-9 flex items-center justify-center gap-2 rounded-full hover:bg-white dark:hover:bg-slate-700 text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors whitespace-nowrap">
+                                <Beaker className="w-4 h-4 shrink-0" /> {t('logistics.sand_stations', 'Sablières')}
                             </Link>
                         )}
-                        <Link to="/admin/logistica/raport" className="px-2.5 md:px-4 h-7.5 md:h-9 flex-1 md:flex-initial flex items-center justify-center gap-1 md:gap-2 rounded-full hover:bg-white dark:hover:bg-slate-700 text-[11.5px] md:text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors whitespace-nowrap">
-                            <BarChart3 className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" /> {t('logistics.report', 'Rapport')}
+                        <Link to="/admin/logistica/raport" className="px-4 h-9 flex items-center justify-center gap-2 rounded-full hover:bg-white dark:hover:bg-slate-700 text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors whitespace-nowrap">
+                            <BarChart3 className="w-4 h-4 shrink-0" /> {t('logistics.report', 'Rapport')}
                         </Link>
-                        <Link to="/admin/logistica/gps-verification" className="px-2.5 md:px-4 h-7.5 md:h-9 flex-1 md:flex-initial flex items-center justify-center gap-1 md:gap-2 rounded-full hover:bg-white dark:hover:bg-slate-700 text-[11.5px] md:text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors whitespace-nowrap">
-                            <Navigation className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" /> Vérif. GPS
+                        <Link to="/admin/logistica/gps-verification" className="px-4 h-9 flex items-center justify-center gap-2 rounded-full hover:bg-white dark:hover:bg-slate-700 text-sm font-bold text-slate-700 dark:text-slate-300 transition-colors whitespace-nowrap">
+                            <Navigation className="w-4 h-4 shrink-0" /> Vérif. GPS
                         </Link>
                     </div>
                     
@@ -779,10 +826,25 @@ export default function LogisticsDashboard() {
                                     )
                                 })
                             })()}
-                            {/* Sand Stations + Fullscreen — top controls row */}
-                            <div className="absolute top-2.5 left-12 md:top-4 md:left-14 z-[1000] flex items-center gap-1.5 md:gap-2 pointer-events-auto">
-                                {/* Fullscreen button */}
+                            {/* Mobile Map Controls: ONLY 2 compact 36x36px circular icon buttons in Top-Right corner (Zero text on map!) */}
+                            <div className="md:hidden absolute top-2.5 right-2.5 z-[1000] flex items-center gap-2 pointer-events-auto">
+                                {isDavideChape && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowSandStations(s => !s)}
+                                        title={t('logistics.sand_stations', 'Sablières')}
+                                        aria-label={t('logistics.sand_stations', 'Sablières')}
+                                        className={`w-9 h-9 rounded-full shadow-md border flex items-center justify-center transition-all active:scale-95 cursor-pointer ${
+                                            showSandStations
+                                                ? 'bg-red-500 text-white border-red-600'
+                                                : 'bg-white/95 dark:bg-slate-800/95 text-slate-700 dark:text-slate-200 border-slate-200/90 dark:border-slate-700'
+                                        }`}
+                                    >
+                                        <Beaker className="w-4 h-4" />
+                                    </button>
+                                )}
                                 <button
+                                    type="button"
                                     onClick={() => {
                                         const elem = document.getElementById('logistics-map-container');
                                         if (!document.fullscreenElement && elem?.requestFullscreen) {
@@ -790,11 +852,35 @@ export default function LogisticsDashboard() {
                                         } else if (document.fullscreenElement && document.exitFullscreen) {
                                             document.exitFullscreen();
                                         } else {
-                                            // Fallback for browsers that don't support it well
                                             setIsMapFull(f => !f);
                                         }
                                     }}
-                                    className="bg-white dark:bg-slate-800 px-2.5 py-2 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center"
+                                    className="w-9 h-9 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md rounded-full shadow-md border border-slate-200/90 dark:border-slate-700 active:scale-95 transition-all flex items-center justify-center cursor-pointer"
+                                    title={isMapFull ? 'Quitter le plein écran' : 'Carte plein écran'}
+                                    aria-label={isMapFull ? 'Quitter le plein écran' : 'Carte plein écran'}
+                                >
+                                    {isMapFull
+                                        ? <Minimize2 className="w-4 h-4 text-slate-800 dark:text-slate-200" />
+                                        : <Maximize2 className="w-4 h-4 text-slate-800 dark:text-slate-200" />
+                                    }
+                                </button>
+                            </div>
+
+                            {/* Desktop Map Controls (Unchanged) */}
+                            <div className="hidden md:flex absolute top-4 left-14 z-[1000] items-center gap-2 pointer-events-auto">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const elem = document.getElementById('logistics-map-container');
+                                        if (!document.fullscreenElement && elem?.requestFullscreen) {
+                                            elem.requestFullscreen().catch(() => setIsMapFull(f => !f));
+                                        } else if (document.fullscreenElement && document.exitFullscreen) {
+                                            document.exitFullscreen();
+                                        } else {
+                                            setIsMapFull(f => !f);
+                                        }
+                                    }}
+                                    className="bg-white dark:bg-slate-800 px-2.5 py-2 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center cursor-pointer"
                                     title={isMapFull ? 'Quitter le plein écran (ESC)' : 'Carte plein écran'}
                                 >
                                     {isMapFull
@@ -802,19 +888,18 @@ export default function LogisticsDashboard() {
                                         : <Maximize2 className="w-4 h-4 text-slate-700 dark:text-slate-200" />
                                     }
                                 </button>
-                                {/* Sand Stations toggle */}
                                 {isDavideChape && (
-                                    <label className="flex items-center gap-1.5 md:gap-2 cursor-pointer bg-white/95 dark:bg-slate-800/95 backdrop-blur-md px-2.5 py-1.5 md:px-3 md:py-2 rounded-full md:rounded-xl shadow-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
-                                        <div className={`relative inline-flex h-4.5 w-8 md:h-5 md:w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${showSandStations ? 'bg-red-500' : 'bg-slate-300 dark:bg-slate-600'}`}>
+                                    <label className="flex items-center gap-2 cursor-pointer bg-white dark:bg-slate-800 px-3 py-2 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
+                                        <div className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${showSandStations ? 'bg-red-500' : 'bg-slate-300 dark:bg-slate-600'}`}>
                                             <input
                                                 type="checkbox"
                                                 className="sr-only"
                                                 checked={showSandStations}
                                                 onChange={(e) => setShowSandStations(e.target.checked)}
                                             />
-                                            <span className={`pointer-events-none inline-block h-3.5 w-3.5 md:h-4 md:w-4 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${showSandStations ? 'translate-x-3.5 md:translate-x-4' : 'translate-x-0'}`} />
+                                            <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${showSandStations ? 'translate-x-4' : 'translate-x-0'}`} />
                                         </div>
-                                        <span className="text-[11px] md:text-xs font-bold text-slate-700 dark:text-slate-300">{t('logistics.sand_stations', 'Sablières')}</span>
+                                        <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{t('logistics.sand_stations', 'Sablières')}</span>
                                     </label>
                                 )}
                             </div>
@@ -962,19 +1047,19 @@ export default function LogisticsDashboard() {
                         </div>
                     </div>
 
-                    {/* Mobile Quick Team Filter Pills Bar (md:hidden) */}
+                    {/* Mobile Quick Team Filter Pills Bar (md:hidden) — 38px tall with 8px gap */}
                     {data?.routes?.length > 0 && (
-                        <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 -mx-0.5 px-0.5">
+                        <div className="flex md:hidden items-center gap-2 overflow-x-auto no-scrollbar py-0.5 -mx-0.5 px-0.5">
                             <button
                                 type="button"
                                 onClick={() => {
                                     setFocusedTeamId(null)
                                     setActiveTeams(data.routes.map(r => r.team_id))
                                 }}
-                                className={`h-8 px-3 rounded-full text-[11.5px] font-extrabold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-all cursor-pointer ${
+                                className={`h-9.5 px-3.5 rounded-full text-[12.5px] font-extrabold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-all cursor-pointer ${
                                     activeTeams.length === data.routes.length && !focusedTeamId
-                                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-2xs'
-                                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/90 dark:border-slate-700'
+                                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-xs'
+                                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200/90 dark:border-slate-700 shadow-2xs'
                                 }`}
                             >
                                 <span>Toutes ({data.routes.length})</span>
@@ -987,10 +1072,10 @@ export default function LogisticsDashboard() {
                                         key={`mob-pill-${route.team_id}`}
                                         type="button"
                                         onClick={() => toggleTeam(route.team_id)}
-                                        className={`h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-all cursor-pointer ${
+                                        className={`h-9.5 px-3.5 rounded-full text-[12.5px] font-bold whitespace-nowrap shrink-0 flex items-center gap-2 border transition-all cursor-pointer ${
                                             isIsolated
-                                                ? 'text-white shadow-xs border-transparent'
-                                                : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200/90 dark:border-slate-700'
+                                                ? 'text-white shadow-sm border-transparent'
+                                                : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200/90 dark:border-slate-700 shadow-2xs'
                                         }`}
                                         style={isIsolated ? { backgroundColor: route.team_color } : {}}
                                     >
@@ -998,8 +1083,8 @@ export default function LogisticsDashboard() {
                                             className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
                                             style={{ backgroundColor: isIsolated ? '#ffffff' : route.team_color }}
                                         />
-                                        <span className="truncate max-w-[110px]">{route.team_name}</span>
-                                        <span className={`text-[10.5px] font-extrabold tabular-nums ${isIsolated ? 'text-white/90' : 'text-slate-400'}`}>
+                                        <span className="truncate max-w-[125px]">{route.team_name}</span>
+                                        <span className={`text-[11px] font-extrabold tabular-nums ${isIsolated ? 'text-white/90' : 'text-slate-400'}`}>
                                             · {tons.toFixed(1)}t
                                         </span>
                                     </button>
@@ -1033,125 +1118,186 @@ export default function LogisticsDashboard() {
                                     <div className="text-center py-6 text-slate-500 text-sm">{t('logistics.no_planned_works', 'Aucun travail planifié.')}</div>
                                 ) : (
                                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 md:gap-4">
-                                    {data.routes.map(route => {
+                                    {[...data.routes]
+                                        .sort((a, b) => ((b.total_sand_kg || 0) - (a.total_sand_kg || 0)) || ((b.works_count || 0) - (a.works_count || 0)))
+                                        .map(route => {
                                         const isActive = activeTeams.includes(route.team_id)
                                         const isGpsExpanded = !!expandedGpsTeams[route.team_id]
+                                        const isMobileRouteExpanded = !!expandedMobileRoutes[route.team_id]
+                                        const mats = route.materials_summary || {}
+                                        const workWps = (route.waypoints || []).filter(wp => wp.type === 'work')
+
+                                        // Build list of material pills for this team
+                                        const materialChips = []
+                                        if (mats.chape_m2 > 0) materialChips.push({ label: 'Chape', val: `${mats.chape_m2} m²`, cls: 'bg-slate-100 dark:bg-slate-700/80 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-600' })
+                                        if (mats.foil_m2 > 0) materialChips.push({ label: t('materials.foil', 'Film'), val: `${mats.foil_m2} m²`, cls: 'bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800' })
+                                        if (mats.mesh_m2 > 0) materialChips.push({ label: t('materials.mesh', 'Treillis'), val: `${mats.mesh_m2} m²`, cls: 'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800' })
+                                        if (mats.fiber_m2 > 0) materialChips.push({ label: t('materials.fiber', 'Fibre'), val: `${mats.fiber_m2} m²`, cls: 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800' })
+                                        if (mats.pur_m2 > 0) materialChips.push({ label: 'PUR', val: `${mats.pur_m2} m²`, cls: 'bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800' })
+                                        if (mats.eps_m2 > 0) materialChips.push({ label: 'EPS', val: `${mats.eps_m2} m²`, cls: 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800' })
+                                        if (mats.sound_m2 > 0) materialChips.push({ label: 'Acoustique', val: `${mats.sound_m2} m²`, cls: 'bg-teal-50 dark:bg-teal-900/30 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800' })
+                                        if (mats.heating_m2 > 0) materialChips.push({ label: 'Additif chauff.', val: `${mats.heating_m2} m²`, cls: 'bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800' })
+                                        if (Array.isArray(mats.custom_materials)) {
+                                            mats.custom_materials.forEach(cm => {
+                                                if (cm?.name) {
+                                                    materialChips.push({
+                                                        label: cm.name,
+                                                        val: `${cm.quantity || ''} ${cm.unit || ''}`.trim(),
+                                                        cls: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600'
+                                                    })
+                                                }
+                                            })
+                                        }
+
+                                        // Compute GPS distance once
+                                        let gpsTotalKm = 0
+                                        const gpsTrace = route.gps_trace
+                                        if (gpsTrace && gpsTrace.length > 1) {
+                                            for (let i = 1; i < gpsTrace.length; i++) {
+                                                const dx = (gpsTrace[i].lng - gpsTrace[i-1].lng) * Math.cos((gpsTrace[i].lat + gpsTrace[i-1].lat) * Math.PI / 360) * 111.32
+                                                const dy = (gpsTrace[i].lat - gpsTrace[i-1].lat) * 111.32
+                                                gpsTotalKm += Math.sqrt(dx*dx + dy*dy)
+                                            }
+                                        }
+
                                         return (
                                             <div 
                                                 key={route.team_id} 
                                                 onClick={() => toggleTeam(route.team_id)}
-                                                className={`rounded-xl border transition-all cursor-pointer flex flex-col h-full bg-white dark:bg-slate-800 overflow-hidden ${isActive ? 'border-slate-300 dark:border-slate-600 shadow-md' : 'border-slate-200 dark:border-slate-700 opacity-60 hover:opacity-100'}`}
+                                                className={`rounded-2xl border transition-all cursor-pointer flex flex-col h-full bg-white dark:bg-slate-800 overflow-hidden ${isActive ? 'border-slate-300 dark:border-slate-600 shadow-sm' : 'border-slate-200 dark:border-slate-700 opacity-60 hover:opacity-100'}`}
                                             >
+                                                {/* Team Header */}
                                                 <div className="px-3.5 py-2 md:px-4 md:py-2.5 flex items-center justify-between gap-2 shadow-2xs" style={{ backgroundColor: route.team_color }}>
-                                                    <span className="font-extrabold text-[13.5px] md:text-base text-white tracking-wide truncate" style={{ textShadow: '0px 1px 2px rgba(0,0,0,0.45)' }}>{route.team_name}</span>
-                                                    <div className="flex items-center gap-1.5 shrink-0">
-                                                        <span className="px-2 py-0.5 rounded-full bg-black/25 text-white text-[11px] font-extrabold tabular-nums whitespace-nowrap">
-                                                            {(route.total_sand_kg / 1000).toFixed(1)} t
+                                                    <span className="font-extrabold text-[14px] md:text-base text-white tracking-wide truncate" style={{ textShadow: '0px 1px 2px rgba(0,0,0,0.45)' }}>{route.team_name}</span>
+                                                    {workWps.length > 0 && (
+                                                        <span className="px-2 py-0.5 rounded-full bg-black/25 text-white text-[10.5px] font-extrabold tabular-nums shrink-0">
+                                                            {workWps.length} {workWps.length === 1 ? 'chantier' : 'chantiers'}
                                                         </span>
-                                                        <span className="px-2 py-0.5 rounded-full bg-black/25 text-white text-[11px] font-extrabold tabular-nums whitespace-nowrap">
-                                                            {Math.round(route.total_distance_km)} km
-                                                        </span>
-                                                    </div>
+                                                    )}
                                                 </div>
-                                                <div className="p-3 md:p-4 flex flex-col flex-1">
 
-                                                <div className="grid grid-cols-2 gap-2 mb-3 md:mb-4">
-                                                    <div className="bg-slate-50 dark:bg-slate-900/40 p-2 rounded-lg border border-slate-100 dark:border-slate-800">
-                                                        <div className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">{t('logistics.sand_needed', 'Sable requis')}</div>
-                                                        <div className="font-bold text-slate-900 dark:text-white tabular-nums">{(route.total_sand_kg / 1000).toFixed(1)} t</div>
-                                                    </div>
-                                                    <div className="bg-slate-50 dark:bg-slate-900/40 p-2 rounded-lg border border-slate-100 dark:border-slate-800 relative">
-                                                        <div className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1 justify-end">
-                                                            <TruckSVG color={route.team_color || '#64748b'} vehicleType={route.vehicle_type} className="w-3.5 h-3.5" />
-                                                            {t('logistics.distance', 'Distance')}
-                                                        </div>
-                                                        <div className="font-bold text-slate-900 dark:text-white tabular-nums text-right" title="Estimation itinéraire (OSRM)">
-                                                            {Math.round(route.total_distance_km)} <span className="text-[10px] font-normal text-slate-500">km est.</span>
-                                                        </div>
-                                                        
-                                                        {(() => {
-                                                            const gpsTrace = route.gps_trace;
-                                                            if (!gpsTrace || gpsTrace.length === 0) return null;
-                                                            let gpsTotalKm = 0;
-                                                            for (let i = 1; i < gpsTrace.length; i++) {
-                                                                const dx = (gpsTrace[i].lng - gpsTrace[i-1].lng) * Math.cos((gpsTrace[i].lat + gpsTrace[i-1].lat) * Math.PI / 360) * 111.32;
-                                                                const dy = (gpsTrace[i].lat - gpsTrace[i-1].lat) * 111.32;
-                                                                gpsTotalKm += Math.sqrt(dx*dx + dy*dy);
-                                                            }
-                                                            const devKm = gpsTotalKm - route.total_distance_km;
-                                                            return (
-                                                                <div className="flex flex-col items-end mt-0.5">
-                                                                    <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums" title="Distance réelle parcourue (GPS)">
-                                                                        {Math.round(gpsTotalKm)} <span className="text-[10px] font-normal">km GPS</span>
-                                                                    </div>
-                                                                    {devKm > 5 && (
-                                                                        <span className="text-[9px] font-bold text-red-600 bg-red-100 dark:bg-red-900/40 px-1 py-0.5 rounded border border-red-200 mt-0.5 tabular-nums">
-                                                                            +{Math.round(devKm)} km écart
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                            )
-                                                        })()}
-                                                    </div>
-                                                </div>
-                                                
-                                                {isActive && route.waypoints.length > 0 && (
-                                                    <div className="space-y-1.5 md:space-y-2 relative before:absolute before:inset-y-2 before:left-2.5 before:w-0.5 before:bg-slate-200 dark:before:bg-slate-700">
-                                                        {route.waypoints.map((wp, idx) => {
-                                                            const isBase = wp.type === 'base' || wp.type === 'base_return';
-                                                            const isReturn = wp.type === 'base_return';
-                                                            return (
-                                                            <div
-                                                                key={idx}
-                                                                className={`flex gap-2.5 md:gap-3 relative z-10 text-xs ${!isBase ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/50 active:bg-slate-100 rounded-lg px-1 py-0.5 -mx-1 transition-colors' : ''}`}
-                                                                onClick={e => {
-                                                                    e.stopPropagation()
-                                                                    if (!isBase) setSelectedWork({ wp, route })
-                                                                }}
-                                                            >
-                                                                <div 
-                                                                    className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-white font-bold text-[9px] shadow-sm ${isBase ? 'bg-slate-800 dark:bg-slate-600' : ''}`}
-                                                                    style={isBase ? {} : { backgroundColor: route.team_color }}
-                                                                >
-                                                                    {isReturn ? '↩' : isBase ? 'B' : idx}
-                                                                </div>
-                                                                <div className="flex-1 min-w-0 pt-0.5">
-                                                                    <div className={`font-bold leading-tight ${isReturn ? 'text-slate-500 dark:text-slate-400 italic text-[10px]' : 'text-slate-800 dark:text-slate-200'}`}>
-                                                                        {isReturn ? t('logistics.return_base', 'Retour à la base') : (wp.name === 'UNKNOWN_CLIENT_LOGISTICS' || wp.name === 'Client necunoscut' ? t('logistics.unknown_client', 'Client inconnu') : wp.name)}
-                                                                        {wp.distance_from_prev_km > 0 && (
-                                                                            <span className="text-slate-500 dark:text-slate-400 ml-1.5 font-bold whitespace-nowrap tabular-nums">
-                                                                                (+{Math.round(wp.distance_from_prev_km)} km)
-                                                                            </span>
-                                                                        )}
-                                                                    </div>
-                                                                    {wp.sand_kg > 0 && <div className="text-slate-600 dark:text-slate-400 font-semibold mt-0.5 tabular-nums">{t('logistics.sand', 'Sable')}: {(wp.sand_kg/1000).toFixed(1)} t</div>}
-                                                                </div>
+                                                <div className="p-2.5 md:p-4 flex flex-col flex-1 gap-2">
+                                                    {/* 1. Primary Metrics Strip: Sable + Surface + Distance (Immediate at a glance!) */}
+                                                    <div className="grid grid-cols-3 gap-1.5 md:gap-2">
+                                                        <div className="bg-amber-50/70 dark:bg-amber-950/25 px-2.5 py-1.5 rounded-xl border border-amber-200/70 dark:border-amber-800/50">
+                                                            <div className="text-[9.5px] uppercase font-extrabold text-amber-700/80 dark:text-amber-400 tracking-wider">{t('logistics.sand', 'Sable')}</div>
+                                                            <div className="text-[14px] md:text-[15px] font-black text-amber-700 dark:text-amber-300 tabular-nums whitespace-nowrap">
+                                                                {(route.total_sand_kg / 1000).toFixed(1)} <span className="text-[11px] font-bold">t</span>
                                                             </div>
-                                                        )})}
+                                                        </div>
+
+                                                        <div className="bg-emerald-50/70 dark:bg-emerald-950/25 px-2.5 py-1.5 rounded-xl border border-emerald-200/70 dark:border-emerald-800/50">
+                                                            <div className="text-[9.5px] uppercase font-extrabold text-emerald-700/80 dark:text-emerald-400 tracking-wider">Surface</div>
+                                                            <div className="text-[14px] md:text-[15px] font-black text-emerald-700 dark:text-emerald-300 tabular-nums whitespace-nowrap">
+                                                                {mats.surface_m2 > 0 ? <>{mats.surface_m2} <span className="text-[11px] font-bold">m²</span></> : '—'}
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="bg-slate-50 dark:bg-slate-900/40 px-2.5 py-1.5 rounded-xl border border-slate-200/80 dark:border-slate-800 text-right">
+                                                            <div className="text-[9.5px] uppercase font-extrabold text-slate-500 dark:text-slate-400 flex items-center gap-1 justify-end tracking-wider">
+                                                                <TruckSVG color={route.team_color || '#64748b'} vehicleType={route.vehicle_type} className="w-3 h-3 shrink-0" />
+                                                                <span>Dist.</span>
+                                                            </div>
+                                                            <div className="text-[13.5px] md:text-[14px] font-black text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                                                {Math.round(route.total_distance_km)} <span className="text-[10px] font-semibold text-slate-500">km</span>
+                                                            </div>
+                                                            {gpsTotalKm > 0 && (
+                                                                <div className="text-[10.5px] font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap leading-none mt-0.5">
+                                                                    {Math.round(gpsTotalKm)} km GPS
+                                                                </div>
+                                                            )}
+                                                        </div>
                                                     </div>
-                                                )}
-                                                {isActive && gpsVerificationData && gpsVerificationData.results && (() => {
-                                                    const gpsRes = gpsVerificationData.results.find(r => r.team_id === route.team_id)
-                                                    if (!gpsRes) return null;
-                                                    return (
-                                                        <div className="mt-3 md:mt-4 -mx-2 border-t border-slate-200 dark:border-slate-700 pt-2.5 md:pt-4" onClick={e => e.stopPropagation()}>
-                                                            {/* Mobile Collapsible GPS Toggle */}
+
+                                                    {/* 2. Materials Quantities Strip (Immediate at a glance!) */}
+                                                    {materialChips.length > 0 && (
+                                                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                                            {materialChips.map((chip, cIdx) => (
+                                                                <span
+                                                                    key={cIdx}
+                                                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border tabular-nums ${chip.cls}`}
+                                                                >
+                                                                    <span className="opacity-80">{chip.label}:</span>
+                                                                    <span className="font-extrabold">{chip.val}</span>
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    )}
+
+                                                    {/* 3. Secondary Details ("Restul după"): Waypoints & GPS Log — Collapsible on Mobile, Expanded on Desktop */}
+                                                    {isActive && (route.waypoints.length > 0 || (gpsVerificationData?.results?.some(r => r.team_id === route.team_id))) && (
+                                                        <div className="pt-1 border-t border-slate-100 dark:border-slate-700/70" onClick={e => e.stopPropagation()}>
                                                             <button
                                                                 type="button"
-                                                                onClick={() => setExpandedGpsTeams(prev => ({ ...prev, [route.team_id]: !prev[route.team_id] }))}
-                                                                className="md:hidden w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 rounded-lg cursor-pointer"
+                                                                onClick={() => setExpandedMobileRoutes(prev => ({ ...prev, [route.team_id]: !prev[route.team_id] }))}
+                                                                className="md:hidden w-full py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700 flex items-center justify-between text-[11.5px] font-extrabold text-slate-600 dark:text-slate-300 cursor-pointer"
                                                             >
-                                                                <span>Détails GPS du trajet</span>
-                                                                <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${isGpsExpanded ? 'rotate-180' : ''}`} />
+                                                                <span>
+                                                                    {isMobileRouteExpanded ? 'Masquer les détails' : `Voir l'itinéraire (${workWps.length}) & GPS`}
+                                                                </span>
+                                                                <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${isMobileRouteExpanded ? 'rotate-180' : ''}`} />
                                                             </button>
-                                                            <div className="hidden md:block text-xs font-black uppercase text-slate-500 mb-2 px-2">Détails GPS de la journée</div>
-                                                            <div className={`${isGpsExpanded ? 'block mt-2' : 'hidden'} md:block px-1.5 md:px-2`}>
-                                                                <GpsVehicleCard result={gpsRes} />
+
+                                                            <div className={`${isMobileRouteExpanded ? 'block mt-2' : 'hidden'} md:block space-y-2`}>
+                                                                {route.waypoints.length > 0 && (
+                                                                    <div className="space-y-1.5 md:space-y-2 relative before:absolute before:inset-y-2 before:left-2.5 before:w-0.5 before:bg-slate-200 dark:before:bg-slate-700">
+                                                                        {route.waypoints.map((wp, idx) => {
+                                                                            const isBase = wp.type === 'base' || wp.type === 'base_return';
+                                                                            const isReturn = wp.type === 'base_return';
+                                                                            return (
+                                                                            <div
+                                                                                key={idx}
+                                                                                className={`flex gap-2.5 md:gap-3 relative z-10 text-xs ${!isBase ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/50 active:bg-slate-100 rounded-lg px-1 py-0.5 -mx-1 transition-colors' : ''}`}
+                                                                                onClick={e => {
+                                                                                    e.stopPropagation()
+                                                                                    if (!isBase) setSelectedWork({ wp, route })
+                                                                                }}
+                                                                            >
+                                                                                <div 
+                                                                                    className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-white font-bold text-[9px] shadow-sm ${isBase ? 'bg-slate-800 dark:bg-slate-600' : ''}`}
+                                                                                    style={isBase ? {} : { backgroundColor: route.team_color }}
+                                                                                >
+                                                                                    {isReturn ? '↩' : isBase ? 'B' : idx}
+                                                                                </div>
+                                                                                <div className="flex-1 min-w-0 pt-0.5">
+                                                                                    <div className={`font-bold leading-tight ${isReturn ? 'text-slate-500 dark:text-slate-400 italic text-[10px]' : 'text-slate-800 dark:text-slate-200'}`}>
+                                                                                        {isReturn ? t('logistics.return_base', 'Retour à la base') : (wp.name === 'UNKNOWN_CLIENT_LOGISTICS' || wp.name === 'Client necunoscut' ? t('logistics.unknown_client', 'Client inconnu') : wp.name)}
+                                                                                        {wp.distance_from_prev_km > 0 && (
+                                                                                            <span className="text-slate-500 dark:text-slate-400 ml-1.5 font-bold whitespace-nowrap tabular-nums">
+                                                                                                (+{Math.round(wp.distance_from_prev_km)} km)
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                    {wp.sand_kg > 0 && <div className="text-slate-600 dark:text-slate-400 font-semibold mt-0.5 tabular-nums">{t('logistics.sand', 'Sable')}: {(wp.sand_kg/1000).toFixed(1)} t</div>}
+                                                                                </div>
+                                                                            </div>
+                                                                        )})}
+                                                                    </div>
+                                                                )}
+
+                                                                {gpsVerificationData && gpsVerificationData.results && (() => {
+                                                                    const gpsRes = gpsVerificationData.results.find(r => r.team_id === route.team_id)
+                                                                    if (!gpsRes) return null;
+                                                                    return (
+                                                                        <div className="mt-2.5 md:mt-4 -mx-1 md:-mx-2 border-t border-slate-200 dark:border-slate-700 pt-2.5 md:pt-4">
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => setExpandedGpsTeams(prev => ({ ...prev, [route.team_id]: !prev[route.team_id] }))}
+                                                                                className="md:hidden w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 rounded-lg cursor-pointer"
+                                                                            >
+                                                                                <span>Détails GPS du trajet</span>
+                                                                                <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${isGpsExpanded ? 'rotate-180' : ''}`} />
+                                                                            </button>
+                                                                            <div className="hidden md:block text-xs font-black uppercase text-slate-500 mb-2 px-2">Détails GPS de la journée</div>
+                                                                            <div className={`${isGpsExpanded ? 'block mt-2' : 'hidden'} md:block px-1 md:px-2`}>
+                                                                                <GpsVehicleCard result={gpsRes} />
+                                                                            </div>
+                                                                        </div>
+                                                                    )
+                                                                })()}
                                                             </div>
                                                         </div>
-                                                    )
-                                                })()}
-
+                                                    )}
                                                 </div>
                                             </div>
                                         )

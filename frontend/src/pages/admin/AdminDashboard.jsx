@@ -1299,13 +1299,13 @@ export default function AdminDashboard() {
                     </span>
                 </NavLink>
 
-                {/* 6. Menu — Burger Icon Only (Zero Text) */}
+                {/* 6. Menu — Burger Icon Only inside a clear 40x40px circular Apple HIG button */}
                 <button
                     type="button"
                     onClick={() => setSidebarOpen(true)}
                     aria-label={t('nav.menu', 'Menu')}
                     title={t('nav.menu', 'Menu')}
-                    className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center transition-all duration-200 text-white/85 hover:text-white active:bg-white/20 cursor-pointer"
+                    className="w-10 h-10 ml-1 rounded-full shrink-0 flex items-center justify-center bg-white/15 border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] transition-all duration-200 text-white active:scale-95 active:bg-white/25 cursor-pointer"
                 >
                     <Menu className="w-5 h-5" />
                 </button>

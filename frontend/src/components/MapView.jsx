@@ -147,11 +147,12 @@ const MapView = ({ latitude, longitude, address, height = 300, zoom = 15, geofen
 
         // Main Map
         if (!mapInstance.current) {
+            const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
             mapInstance.current = new window.google.maps.Map(mapRef.current, {
                 center,
                 zoom: z,
                 disableDefaultUI: true,
-                zoomControl: true,
+                zoomControl: !isMobile,
                 gestureHandling: 'cooperative',
                 styles: isDark ? darkMapStyles : []
             });

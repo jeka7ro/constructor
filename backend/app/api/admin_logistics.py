@@ -156,6 +156,10 @@ def osrm_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 def calc_sand_kg(work_order: WorkOrder) -> float:
     try:
+        if getattr(work_order, "actual_sand_quantity", None):
+            val = float(work_order.actual_sand_quantity)
+            if val > 0:
+                return val
         vols = work_order.volumes if isinstance(work_order.volumes, list) else []
         total_kg = 0.0
         for v in vols:
@@ -166,6 +170,75 @@ def calc_sand_kg(work_order: WorkOrder) -> float:
         return total_kg
     except Exception:
         return 0.0
+
+
+def calc_work_materials(work_order: WorkOrder) -> dict:
+    """Extract surface (m²) and material quantities (chape, foil, mesh, fiber, pur, eps, sound, heating, custom) from a WorkOrder."""
+    res = {
+        "surface_m2": 0.0,
+        "chape_m2": 0.0,
+        "foil_m2": 0.0,
+        "mesh_m2": 0.0,
+        "fiber_m2": 0.0,
+        "sound_m2": 0.0,
+        "heating_m2": 0.0,
+        "pur_m2": 0.0,
+        "eps_m2": 0.0,
+        "custom_materials": []
+    }
+    try:
+        vols = work_order.volumes if isinstance(work_order.volumes, list) else []
+        for v in vols:
+            if not isinstance(v, dict):
+                continue
+            surf = float(v.get("quantity") or 0)
+            if surf <= 0:
+                continue
+            label = str(v.get("label") or "").lower()
+            is_pur = "pur" in label
+            is_eps = "eps" in label
+            is_insul = "izola" in label or "isol" in label or is_pur or is_eps
+            if is_pur:
+                res["pur_m2"] += surf
+            elif is_eps:
+                res["eps_m2"] += surf
+            elif is_insul:
+                res["pur_m2"] += surf
+            else:
+                res["chape_m2"] += surf
+            res["surface_m2"] += surf
+            if v.get("has_foil"):
+                res["foil_m2"] += surf
+            if v.get("has_mesh"):
+                res["mesh_m2"] += surf
+            if v.get("has_duramint") or v.get("has_fiber"):
+                res["fiber_m2"] += surf
+            if v.get("has_sound_insulation"):
+                res["sound_m2"] += surf
+            if v.get("has_floor_heating_add"):
+                res["heating_m2"] += surf
+
+        if res["surface_m2"] == 0 and getattr(work_order, "actual_surface_m2", None):
+            try:
+                act_s = float(work_order.actual_surface_m2)
+                if act_s > 0:
+                    res["surface_m2"] = act_s
+                    res["chape_m2"] = act_s
+            except Exception:
+                pass
+
+        mats = (getattr(work_order, "materials_consumed", None) or getattr(work_order, "materials", None)) or []
+        if isinstance(mats, list):
+            for m in mats:
+                if isinstance(m, dict) and m.get("name"):
+                    res["custom_materials"].append({
+                        "name": str(m.get("name")),
+                        "quantity": m.get("quantity") or "",
+                        "unit": str(m.get("unit") or "")
+                    })
+    except Exception:
+        pass
+    return res
 
 # ── BASES ENDPOINTS ─────────────────────────────────────────────────────────
 @router.get("/bases", response_model=List[LogisticBaseResponse])
@@ -440,6 +513,18 @@ def _calculate_daily_routes(target_date: date, db: Session, admin, is_past: bool
 
         team_sand_kg = 0.0
         team_distance_km = 0.0
+        team_materials = {
+            "surface_m2": 0.0,
+            "chape_m2": 0.0,
+            "foil_m2": 0.0,
+            "mesh_m2": 0.0,
+            "fiber_m2": 0.0,
+            "sound_m2": 0.0,
+            "heating_m2": 0.0,
+            "pur_m2": 0.0,
+            "eps_m2": 0.0,
+            "custom_materials": []
+        }
         
         waypoints = []
         
@@ -459,6 +544,11 @@ def _calculate_daily_routes(target_date: date, db: Session, admin, is_past: bool
             for w in works:
                 sand_kg = calc_sand_kg(w)
                 team_sand_kg += sand_kg
+                w_mats = calc_work_materials(w)
+                for mk in ("surface_m2", "chape_m2", "foil_m2", "mesh_m2", "fiber_m2", "sound_m2", "heating_m2", "pur_m2", "eps_m2"):
+                    team_materials[mk] = round(team_materials[mk] + w_mats.get(mk, 0.0), 1)
+                if w_mats.get("custom_materials"):
+                    team_materials["custom_materials"].extend(w_mats["custom_materials"])
                 
                 # Resolve Client Name explicitly ignoring title
                 w_name = w.client_name
@@ -541,6 +631,7 @@ def _calculate_daily_routes(target_date: date, db: Session, admin, is_past: bool
                         "lat": w_lat,
                         "lng": w_lng,
                         "sand_kg": sand_kg,
+                        "materials": w_mats,
                         "distance_from_prev_km": dist_from_prev
                     })
                     
@@ -556,6 +647,7 @@ def _calculate_daily_routes(target_date: date, db: Session, admin, is_past: bool
                         "lat": None,
                         "lng": None,
                         "sand_kg": sand_kg,
+                        "materials": w_mats,
                         "distance_from_prev_km": 0,
                         "no_coords": True
                     })
@@ -687,6 +779,7 @@ def _calculate_daily_routes(target_date: date, db: Session, admin, is_past: bool
             "base_name": base.name if base else "N/A",
             "total_sand_kg": team_sand_kg,
             "total_distance_km": team_distance_km,
+            "materials_summary": team_materials,
             "works_count": len(works),
             "waypoints": waypoints,
             "vehicle_type": team_vehicle_type,
@@ -831,6 +924,35 @@ def get_daily_routes(target_date: date, db: Session = Depends(get_db), admin=Dep
     # Invalidarea manuală se face prin butonul "Recalculer" (POST /archive-day)
     if is_past and existing_plan and existing_plan.snapshot_data:
         data = dict(existing_plan.snapshot_data)
+        # Enrich archived routes on-the-fly with materials_summary if missing from older snapshots
+        routes_list = data.get("routes") or []
+        if any("materials_summary" not in r for r in routes_list):
+            day_wos = db.query(WorkOrder).filter(
+                WorkOrder.organization_id == admin.organization_id,
+                WorkOrder.start_date == target_date
+            ).all()
+            wo_by_id = {w.id: w for w in day_wos}
+            wos_by_team = {}
+            for w in day_wos:
+                if w.assigned_team_id:
+                    wos_by_team.setdefault(w.assigned_team_id, []).append(w)
+            for r in routes_list:
+                if "materials_summary" not in r:
+                    t_mats = {
+                        "surface_m2": 0.0, "chape_m2": 0.0, "foil_m2": 0.0, "mesh_m2": 0.0,
+                        "fiber_m2": 0.0, "sound_m2": 0.0, "heating_m2": 0.0, "pur_m2": 0.0,
+                        "eps_m2": 0.0, "custom_materials": []
+                    }
+                    for w in wos_by_team.get(r.get("team_id"), []):
+                        wm = calc_work_materials(w)
+                        for mk in ("surface_m2", "chape_m2", "foil_m2", "mesh_m2", "fiber_m2", "sound_m2", "heating_m2", "pur_m2", "eps_m2"):
+                            t_mats[mk] = round(t_mats[mk] + wm.get(mk, 0.0), 1)
+                        if wm.get("custom_materials"):
+                            t_mats["custom_materials"].extend(wm["custom_materials"])
+                    r["materials_summary"] = t_mats
+                for wp in (r.get("waypoints") or []):
+                    if wp.get("type") == "work" and "materials" not in wp and wp.get("id") in wo_by_id:
+                        wp["materials"] = calc_work_materials(wo_by_id[wp["id"]])
         data["is_archived"] = True
         data["cached"] = True
         return data

@@ -1,5 +1,45 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-11-28 13:33 — Optimizare Carduri Echipe sub Hartă în Logistică (Nisip, Suprafață, Cantități Materiale și Distanță în Prim-Plan, Traseu/GPS Pliabil pe Mobil) + Buton Compact Iconiță pentru Stații de Nisip pe Hartă (`LogisticsDashboard.jsx`, `admin_logistics.py`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Buton Stații Nisip pe harta mobilă (`LogisticsDashboard.jsx`):** Înlocuit comutatorul lat cu text (`[🔴 Stații Nisip]`) de pe harta mobilă cu o singură iconiță rotundă compactă `36×36px` (`<Beaker />`) în colțul dreapta-sus lângă butonul de Fullscreen (`[⤢]`), ca să nu mai ocupe spațiu pe hartă.
+  - **Backend (`admin_logistics.py`):** Adăugat `calc_work_materials` în `/api/admin/logistics/daily-routes` (inclusiv îmbogățire automată la citire pentru zilele arhivate din trecut), returnând `materials_summary` per echipă și per lucrare: `surface_m2`, `chape_m2`, `foil_m2` (Film/Visqueen), `mesh_m2` (Treillis/Armature), `fiber_m2` (Fibre/Duramint), `pur_m2`, `eps_m2`, `sound_m2`, `heating_m2` și `custom_materials`.
+  - **Carduri Echipe sub Hartă (`LogisticsDashboard.jsx`):**
+    - Sortat echipele cu cantități de nisip / lucrări primele.
+    - Afișat în prim-plan pe fiecare card de echipă: **1. Nisip (`t`)**, **2. Suprafață (`m²`)**, **3. Distanță (`km est.` / `km GPS`)**, și imediat sub ele **ecusoanele cu cantitățile de materiale necesare** (`Chape`, `Film`, `Treillis`, `Fibre`, `PUR`, `EPS`).
+    - Pe mobil (`< 768px`), opririle traseului și desfășurătorul GPS sunt grupate într-o secțiune pliabilă (`Voir l'itinéraire & GPS ▾`) ca utilizatorul să vadă instant toate echipele cu nisipul, materialele și distanța.
+- **Fișiere:** `backend/app/api/admin_logistics.py`, `frontend/src/pages/admin/logistics/LogisticsDashboard.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK, Live pe Vite HMR (`:5678`) și FastAPI (`:8000`)
+
+### 2026-11-28 13:28 — Protecție contra Zoom și Mișcare Accidentală pe Hartă la Scroll pe Mobil (`LogisticsDashboard.jsx`, `MapView.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - În `LogisticsDashboard.jsx` (`MapResizer`), adăugat protecție *Cooperative Touch* pe mobil (`< 768px`): când harta este în pagină (`!isMapFull`), atingerea cu **1 deget** face exclusiv **scroll vertical în pagină** (`touch-action: pan-y`, `dragging.disable()`, `doubleClickZoom.disable()`), astfel încât harta nu se mai mișcă în toate direcțiile și nu mai face zoom accidental când derulezi pagina.
+  - Mișcarea și zoom-ul pe hartă pe mobil se activează doar când pui **2 degete** pe hartă sau când deschizi harta în **Fullscreen (`[⤢]`)**.
+  - În `MapView.jsx`, dezactivat butoanele pătrate `zoomControl` pe mobil (`!isMobile`), păstrând `gestureHandling: 'cooperative'`.
+- **Fișiere:** `frontend/src/pages/admin/logistics/LogisticsDashboard.jsx`, `frontend/src/components/MapView.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK, Live pe Vite HMR (`:5678`)
+
+### 2026-11-28 13:26 — Eliminare Butoane Pătrate Zoom Leaflet și Sub-Taburi Birou (`Baze`, `Stații Nisip`, `Raport`, `Vérif. GPS`) de pe Pagina Mobilă de Logistică (`LogisticsDashboard.jsx`, `index.css`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Eliminare butoane pătrate `[+ / -]` Leaflet pe mobil (`index.css`):** Pe mobil (`< 768px`), ascuns `.leaflet-control-zoom` (zoom-ul pe telefon se face natural cu 2 degete / pinch-to-zoom ca în Apple Maps). Pe hartă rămân doar pastila rotundă `[🔴 Stații Nisip]` în stânga-sus și butonul rotund `40×40px` `[⤢ Fullscreen]` în dreapta-sus.
+  - **Eliminare rând cu cele 4 butoane de birou (`Baze`, `Stații Nisip`, `Raport`, `Vérif. GPS`) pe mobil (`LogisticsDashboard.jsx`):** Ascuns pe mobil (`hidden md:flex`) bara cu `Baze / Stații Nisip / Raport / Vérif. GPS`, astfel încât sub titlul `Logistică • Live` și selectorul de dată apare direct harta.
+- **Fișiere:** `frontend/src/pages/admin/logistics/LogisticsDashboard.jsx`, `frontend/src/index.css`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK, Live pe Vite HMR (`:5678`)
+
+### 2026-11-28 13:21 — Ergonomie Apple HIG pentru Butoanele din Logistică și Bara de Jos pe Mobil (`LogisticsDashboard.jsx`, `AdminDashboard.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Harta Logistică pe Mobil (`LogisticsDashboard.jsx`):** Mutat controalele `[🔴 Sablières]` și `[⤢ Fullscreen]` (`40×40px`, `gap-2.5`) în colțul **dreapta-sus** al hărții pe mobil (`top-3 right-3`), complet separate de butoanele `[+ / -]` de zoom din stânga-sus.
+  - **Sub-Navigație Logistică pe Mobil:** Înlocuit banda îngustă și înghesuită cu **4 butoane individuale tip card/pilulă (`h-10` / `40px`, `gap-2`, fundal alb și contur clar)** pentru `Bases`, `Sablières`, `Rapport` și `Vérif. GPS`.
+  - **Selectorul de Dată pe Mobil:** Mărit săgețile `<` și `>` la butoane circulare de `36×36px` (`w-9 h-9`) ușor de apăsat cu degetul.
+  - **Eliminare dublare tonaj/km pe cardul echipei:** Eliminat ecusoanele duplicate din bara albastră a echipei (deoarece valorile sunt deja afișate clar în casetele de sub ea).
+  - **Butonul Burger (`≡`) din Bara de Jos (`AdminDashboard.jsx`):** Încadrat într-un buton circular clar `40×40px` (`bg-white/15 border border-white/25`).
+- **Fișiere:** `frontend/src/pages/admin/logistics/LogisticsDashboard.jsx`, `frontend/src/pages/admin/AdminDashboard.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK, Live pe Vite HMR (`:5678`)
+
 ### 2026-11-28 13:16 — Restaurare Buton Fullscreen pe Harta din Logistică pe Mobil (`LogisticsDashboard.jsx`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

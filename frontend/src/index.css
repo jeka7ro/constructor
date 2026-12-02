@@ -1113,6 +1113,11 @@ summary,
   .max-h-\[90vh\] {
     max-height: calc(100dvh - 24px) !important;
   }
+
+  /* Apple Maps Mobile HIG: Hide square Leaflet +/- zoom controls on mobile (touch pinch-to-zoom is used) */
+  .leaflet-control-zoom {
+    display: none !important;
+  }
 }
 
 /* 7.3 Modal, Sheet, Sidebar & Scrollable Panel Overscroll Containment */
