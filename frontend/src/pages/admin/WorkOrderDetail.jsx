@@ -400,6 +400,15 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
         validSentAt ||
         currentDateHist.some(h => h && h.action === 'reminder_sent')
     )
+    const isPastOrCompletedWorkOrder = (() => {
+        if (!wo) return false
+        if (wo.status === 'completed' || wo.status === 'done') return true
+        const woDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0]
+        if (!woDateStr) return false
+        const now = new Date()
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+        return woDateStr < todayStr
+    })()
 
     const buildReminderMessage = (orderObj, langCode) => {
         if (!orderObj) return ''
@@ -1958,7 +1967,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
                             </button>
                         )}
-                        {(wo.client_phone || wo.client_email) && (
+                        {!isPastOrCompletedWorkOrder && (wo.client_phone || wo.client_email) && (
                             <button
                                 type="button"
                                 onClick={handleOpenReminderModal}
@@ -2286,7 +2295,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                                     <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('common.phone', 'Téléphone')}</p>
                                                     <div className="flex items-center gap-2 flex-wrap">
                                                         <p className="text-[15px] font-black text-slate-900 dark:text-slate-100 tabular-nums">{wo.client_phone || '—'}</p>
-                                                        {(wo.client_phone || wo.client_email) && (
+                                                        {!isPastOrCompletedWorkOrder && (wo.client_phone || wo.client_email) && (
                                                             <button
                                                                 type="button"
                                                                 onClick={handleOpenReminderModal}

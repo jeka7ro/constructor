@@ -244,8 +244,12 @@ export default function ShortWorksCalendar({
     // Poll every 15s ONLY for the specific pending-reminder IDs (a few KB, not all 896 orders!) and ONLY when tab is visible
     useEffect(() => {
         if (isPartner) return;
+        const todayStr = format(new Date(), 'yyyy-MM-dd');
         const pendingReminderIds = (workOrders || [])
             .filter(wo => {
+                const woDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0];
+                if (woDateStr && woDateStr < todayStr) return false;
+                if (wo.status === 'completed' || wo.status === 'done') return false;
                 const { isConfirmed, isSent } = getOrderReminderState(wo);
                 return isSent && !isConfirmed;
             })
@@ -790,9 +794,9 @@ export default function ShortWorksCalendar({
         return map;
     }, [weeklyOrders]);
 
-    const { dynamicStartHour, dynamicEndHour } = useMemo(() => {
+    const { dynamicStartHour, dynamicEndHour, minOrderHour } = useMemo(() => {
         if (!weeklyOrders || weeklyOrders.length === 0) {
-            return { dynamicStartHour: 7, dynamicEndHour: 15 };
+            return { dynamicStartHour: 7, dynamicEndHour: 18, minOrderHour: 8 };
         }
         let minH = 23;
         let maxH = 0;
@@ -806,13 +810,13 @@ export default function ShortWorksCalendar({
             }
         });
         if (minH > maxH) {
-            return { dynamicStartHour: 7, dynamicEndHour: 15 };
+            return { dynamicStartHour: 7, dynamicEndHour: 18, minOrderHour: 8 };
         }
-        // Doar 1 singură oră liberă în sus față de prima lucrare existentă (ex: 08:00 -> începe la 07:00)
+        // 1 oră liberă în sus față de prima lucrare existentă (ex: 08:00 -> începe la 07:00)
         const startH = Math.max(6, minH - 1);
-        // Doar 1 singură oră liberă în jos față de ultima lucrare existentă (ex: 15:00 -> ultimul rând este 16:00; dacă se adaugă la 16:00 -> apare automat 17:00)
-        const endH = Math.min(22, maxH + 2);
-        return { dynamicStartHour: startH, dynamicEndHour: endH };
+        // Cel puțin până la 17:00 (endH=18) și întotdeauna minim 2 ore libere sub ultima lucrare (până la 21:00)
+        const endH = Math.min(22, Math.max(18, maxH + 3));
+        return { dynamicStartHour: startH, dynamicEndHour: endH, minOrderHour: minH };
     }, [weeklyOrders, deletedIds]);
 
     const END_HOUR = dynamicEndHour;
@@ -827,16 +831,22 @@ export default function ShortWorksCalendar({
         return isNaN(finalRow) ? 2 : finalRow;
     };
 
-    const hasAutoScrolledToData = useRef(false);
+    const lastAutoScrolledWeekRef = useRef(null);
 
     useEffect(() => {
-        if (containerRef.current) {
-            // Position view directly at the first occupied hour (e.g. 08:00), keeping the 1 free buffer hour (07:00) accessible 1 row above
-            const hasOrders = weeklyOrders && weeklyOrders.some(wo => !deletedIds.has(wo.id));
-            containerRef.current.scrollTop = hasOrders ? 120 : 0;
-            setShowScrollHint(false);
+        const weekKey = format(weekStart, 'yyyy-MM-dd');
+        if (!containerRef.current) return;
+        const hasOrders = weeklyOrders && weeklyOrders.some(wo => !deletedIds.has(wo.id));
+        if (!hasOrders) return;
+        // Auto-scroll ONLY once per viewed week and ONLY if user hasn't scrolled yet (NEVER overwrite user's scroll position!)
+        if (lastAutoScrolledWeekRef.current === weekKey) return;
+        lastAutoScrolledWeekRef.current = weekKey;
+        const hasTopBufferRow = minOrderHour > dynamicStartHour;
+        if (hasTopBufferRow && containerRef.current.scrollTop === 0) {
+            containerRef.current.scrollTop = 120;
         }
-    }, [weeklyOrders, dynamicStartHour, dynamicEndHour, deletedIds]);
+        setShowScrollHint(false);
+    }, [weekStart, weeklyOrders, dynamicStartHour, minOrderHour, deletedIds]);
 
     const [swipeDir, setSwipeDir] = useState(0);
     const [swipePhase, setSwipePhase] = useState('idle');
@@ -961,7 +971,7 @@ export default function ShortWorksCalendar({
             
             <div 
                 ref={calendarSwipeRef}
-                className={`hidden md:flex bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden flex-col relative ${isCalendarFull ? 'h-full' : 'h-[calc(100vh-76px)] min-h-[780px]'}`}
+                className={`hidden md:flex bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden flex-col relative ${isCalendarFull ? 'h-full' : 'h-[calc(100dvh-104px)] min-h-[540px]'}`}
                 onTouchStart={onTouchStart}
                 onTouchEnd={onTouchEndEvent}
             >
@@ -1133,7 +1143,7 @@ export default function ShortWorksCalendar({
 
 
             {/* Calendar Swipe Animation Wrapper */}
-            <div className="flex-1 relative overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950">
+            <div className="flex-1 min-h-0 relative overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950">
 
                 {/* Swipe Preloader — card glassmorphism fără fundal întunecat */}
                 <div
@@ -1174,7 +1184,7 @@ export default function ShortWorksCalendar({
                 </div>
 
                 <div 
-                    className="flex-1 flex flex-col w-full h-full relative z-10" 
+                    className="flex-1 min-h-0 flex flex-col w-full relative z-10 overflow-hidden" 
                     style={{ 
                         transform: isSwiping 
                             ? `translateX(${dragOffset * 0.4}px)` 
@@ -1182,9 +1192,9 @@ export default function ShortWorksCalendar({
                                 ? `translateX(${swipeDir * -60}px)` 
                                 : swipePhase === 'enter' 
                                     ? `translateX(${swipeDir * 60}px)` 
-                                    : 'translateX(0)',
+                                    : 'none',
                         opacity: swipePhase === 'exit' || swipePhase === 'enter' ? 0 : 1,
-                        filter: swipePhase === 'exit' || swipePhase === 'enter' ? 'blur(2px)' : 'blur(0px)',
+                        filter: swipePhase === 'exit' || swipePhase === 'enter' ? 'blur(2px)' : 'none',
                         transition: isSwiping 
                             ? 'none' 
                             : 'transform 0.22s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s ease, filter 0.22s ease',
@@ -1194,7 +1204,7 @@ export default function ShortWorksCalendar({
             {/* Calendar Grid Container (Desktop) */}
             <div 
                 ref={containerRef}
-                className="flex-1 hidden md:flex relative overflow-auto custom-scrollbar"
+                className="flex-1 min-h-0 hidden md:flex relative overflow-auto custom-scrollbar"
             >
                 {/* Time Gutter */}
                 <div className="w-11 flex-shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 sticky left-0 z-20">
@@ -1492,12 +1502,10 @@ export default function ShortWorksCalendar({
                                 const isThisDragged = draggedOrder === wo.id;
                                 const isCompleted = wo.status === 'completed';
                                 
-                                // --- PREVENT DRAGGING PAST ORDERS ---
-                                const woDateObj = new Date(wo.start_date || wo.deadline_date);
-                                woDateObj.setHours(0, 0, 0, 0);
-                                const todayObj = new Date();
-                                todayObj.setHours(0, 0, 0, 0);
-                                const isPast = woDateObj < todayObj;
+                                // --- PREVENT DRAGGING & WHATSAPP REMINDERS ON PAST ORDERS ---
+                                const woDateStrOnly = (wo.start_date || wo.deadline_date || '').split('T')[0];
+                                const todayStrOnly = format(new Date(), 'yyyy-MM-dd');
+                                const isPast = Boolean(woDateStrOnly && woDateStrOnly < todayStrOnly);
 
                                 const clientColorHex = (wo.client_color && wo.client_color.startsWith('#')) ? wo.client_color : colorHex;
                                 const borderLeftColorVal = colorHex;
@@ -1710,8 +1718,8 @@ export default function ShortWorksCalendar({
                                                 })()}
                                             </div>
 
-                                            {/* WhatsApp Reminder Button (4 states: Netrimis / Trimis / Confirmat / Alertă Reprogramare sau Anulare) — positioned directly under the m² badge on the right side */}
-                                            {!isPartner && !isCompleted && (() => {
+                                            {/* WhatsApp Reminder Button (4 states: Netrimis / Trimis / Confirmat / Alertă Reprogramare sau Anulare) — ONLY for today/future non-completed orders */}
+                                            {!isPartner && !isCompleted && !isPast && (() => {
                                                 const { isConfirmed, isSent, issueType, requestedDate } = getOrderReminderState(wo);
                                                 return (
                                                     <button

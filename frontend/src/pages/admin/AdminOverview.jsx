@@ -1474,7 +1474,7 @@ export default function AdminOverview() {
                         </CalendarErrorBoundary>
                     </div>
                     {!isCalendarFull && (
-                    <div className="hidden md:grid grid-cols-1 md:grid-cols-2 lg:flex lg:flex-col gap-2.5 md:h-[420px] lg:h-[calc(100vh-76px)] lg:min-h-[780px]">
+                    <div className="hidden md:grid grid-cols-1 md:grid-cols-2 lg:flex lg:flex-col gap-2.5 md:h-[420px] lg:h-[calc(100dvh-104px)] lg:min-h-[540px]">
                             {/* Panel DEVIS — draggable pe calendar si invers */}
                             <div 
                                 className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 flex-1 flex flex-col overflow-hidden min-h-0 max-h-[360px] md:max-h-[420px] lg:max-h-none"
@@ -1915,7 +1915,7 @@ export default function AdminOverview() {
                             </button>
                         </div>
                         <form onSubmit={handleQuickCreateSubmit} className="flex flex-col flex-1 min-h-0">
-                        <div className="p-5 space-y-4 overflow-y-auto flex-1">
+                        <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
                             {quickCreateStep === 1 && (
                                 <>
                                     <div>

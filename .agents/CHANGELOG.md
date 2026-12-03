@@ -1,5 +1,19 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-04 00:12 — Fix Critic Scroll Calendar Planning + Ascundere Iconițe Rappel WhatsApp pe Lucrările din Trecut
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/index.css`:** Eliminat `overscroll-behavior: contain` de pe elementele interne scrollabile (`[class*="overflow-auto"]`, `[class*="overflow-y-auto"]`, `.custom-scrollbar`, `.apple-scroll-container`), păstrându-l strict pe modale, sidebar și `.tps-main-workspace`, astfel încât scroll-ul cu mouse-ul peste calendar să nu mai blocheze scroll-ul paginii.
+  - **`frontend/src/components/ShortWorksCalendar.jsx`:**
+    - Extins `dynamicEndHour` la minim `18` (`17:00`) și întotdeauna cel puțin 2 ore libere sub ultima lucrare (până la `21:00`), astfel încât să existe permanent sloturi libere de după-amiază pentru adăugare lucrări (anterior se oprea la `13:00`).
+    - Corectat `useEffect`-ul de auto-scroll ca să ruleze o singură dată pe săptămână și doar dacă utilizatorul nu a dat deja scroll (`scrollTop === 0`), eliminând resetarea bruscă la `120px` la fiecare refresh/editare și ascunderea orei `06:00`.
+    - Ajustat înălțimea calendarului la `h-[calc(100dvh-104px)] min-h-[540px]` și adăugat `min-h-0` pe toate containerele flex-col (fix Safari/WebKit).
+    - Ascuns complet butonul/iconița de Rappel WhatsApp pe lucrările din trecut (`woDateStr < todayStr`) și exclus lucrările trecute/finalizate din polling-ul de rappel.
+  - **`frontend/src/components/MobileAgenda.jsx` & `frontend/src/pages/admin/WorkOrderDetail.jsx`:** Ascuns complet iconițele/butoanele de Rappel WhatsApp pe lucrările din trecut sau finalizate (`woDateStr < todayStr` / `completed` / `done`).
+  - **`frontend/src/pages/admin/AdminOverview.jsx`:** Aliniat înălțimea panoului lateral (`lg:h-[calc(100dvh-104px)] lg:min-h-[540px]`) cu calendarul și adăugat `min-h-0` pe corpul scrollabil al modalului `QuickCreate`.
+- **Fișiere:** `frontend/src/index.css`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/components/MobileAgenda.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK, verificat Playwright pe `1920×1080`, `1440×900`, `1280×720`, `1024×768`, `390×844` + Audit Gatekeeper 🟢 VERDE
+
 ### 2026-12-03 17:47 — Optimizare Critică Consum Egress Railway (~95% reducere trafic: GZip, Cache Imutabil `/assets`, Polling Doar pe Ziua Curentă și ID-uri Pending)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

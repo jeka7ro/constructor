@@ -477,6 +477,9 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                                 </div>
 
                                                                 {!isPartner && wo.status !== 'completed' && wo.status !== 'done' && getOrderReminderState && onOpenReminderModal && (() => {
+                                                                    const woDateStrOnly = (wo.start_date || wo.deadline_date || '').split('T')[0];
+                                                                    const todayStrOnly = format(new Date(), 'yyyy-MM-dd');
+                                                                    if (woDateStrOnly && woDateStrOnly < todayStrOnly) return null;
                                                                     const { isConfirmed, isSent, issueType } = getOrderReminderState(wo);
                                                                     return (
                                                                         <button

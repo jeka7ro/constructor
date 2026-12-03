@@ -982,7 +982,6 @@ html[data-theme="dark"] .apple-craft-card {
 /* Scroll-edge separation for scrollable functional lists (Pending Quotes, Legend) */
 .apple-scroll-container {
   -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
 }
 
 /* Apple Accessibility Floor: Respect Reduce Transparency & Increased Contrast */
@@ -1120,14 +1119,17 @@ summary,
   }
 }
 
-/* 7.3 Modal, Sheet, Sidebar & Scrollable Panel Overscroll Containment */
+/* 7.3 Modal, Sheet, Sidebar & Root Workspace Overscroll Containment (do NOT trap inner scrollables like Planning Calendar) */
 [class*="fixed"][class*="inset-0"],
-[class*="overflow-y-auto"],
-[class*="overflow-auto"],
-.custom-scrollbar,
 .tps-main-workspace,
 aside nav {
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+[class*="overflow-y-auto"],
+[class*="overflow-auto"],
+.custom-scrollbar {
   -webkit-overflow-scrolling: touch;
 }
 
