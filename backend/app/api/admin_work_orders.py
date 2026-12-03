@@ -1006,6 +1006,7 @@ def list_work_orders(
     status: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    ids: Optional[str] = Query(None),
     is_quote: Optional[bool] = Query(None),
     ignore_quote_filter: bool = Query(False),
     limit: Optional[int] = None,
@@ -1056,8 +1057,11 @@ def list_work_orders(
     from sqlalchemy.orm import selectinload
 
     q = db.query(WorkOrder).filter(WorkOrder.organization_id == current_admin.organization_id)
-    
-    if ignore_quote_filter:
+    if ids:
+        id_list = [i.strip() for i in ids.split(",") if i.strip()]
+        if id_list:
+            q = q.filter(WorkOrder.id.in_(id_list))
+    elif ignore_quote_filter:
         pass # Fetch everything without filtering on is_quote
     elif is_quote is not None:
         q = q.filter(WorkOrder.is_quote == is_quote)

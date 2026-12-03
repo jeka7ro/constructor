@@ -341,7 +341,7 @@ export default function HeaderDynamicIsland() {
             if (typeof document === 'undefined' || document.visibilityState === 'visible') {
                 void fetchIslandData()
             }
-        }, 8000)
+        }, 30000)
 
         const handleRefresh = () => { void fetchIslandData() }
         window.addEventListener('refresh-notifications', handleRefresh)

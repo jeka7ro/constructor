@@ -152,7 +152,7 @@ export default function DataTable({
 
             {/* Mobile Card View */}
             {mobileCard && (
-                <div className="md:hidden flex flex-col divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700">
+                <div className="md:hidden flex flex-col bg-slate-50/50 dark:bg-slate-900/50 border-t border-slate-200/80 dark:border-slate-800 py-1">
                     {loading ? (
                         <div className="py-10 text-center text-sm text-slate-400">{t('common.loading')}</div>
                     ) : slice.length === 0 ? (

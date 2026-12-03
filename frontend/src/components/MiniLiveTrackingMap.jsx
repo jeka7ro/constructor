@@ -605,20 +605,34 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = [], t
             return;
         }
         let cancelled = false;
+        let teamsLoaded = false;
         const loadPlanningContext = async () => {
+            if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
             try {
-                const [woRes, teamRes] = await Promise.all([
-                    api.get('/admin/work-orders?slim=true'),
-                    api.get('/admin/teams/')
-                ]);
+                const { todayStr } = getBelgiumDateTime();
+                // Include 3 days prior so multi-day jobs still active today are matched cleanly
+                const startDt = new Date(todayStr + 'T12:00:00Z');
+                startDt.setUTCDate(startDt.getUTCDate() - 3);
+                const startStr = startDt.toISOString().split('T')[0];
+                const reqs = [
+                    api.get(`/admin/work-orders?start_date=${startStr}&end_date=${todayStr}&slim=true`)
+                ];
+                if (!teamsLoaded) {
+                    reqs.push(api.get('/admin/teams/'));
+                }
+                const [woRes, teamRes] = await Promise.all(reqs);
                 if (!cancelled) {
-                    if (Array.isArray(woRes.data)) setFetchedWorkOrders(woRes.data);
-                    if (Array.isArray(teamRes.data)) setFetchedTeams(teamRes.data);
+                    const woList = Array.isArray(woRes.data) ? woRes.data : (woRes.data?.items || []);
+                    setFetchedWorkOrders(woList);
+                    if (teamRes && Array.isArray(teamRes.data)) {
+                        setFetchedTeams(teamRes.data);
+                        teamsLoaded = true;
+                    }
                 }
             } catch (_) {}
         };
         loadPlanningContext();
-        const ctxTimer = setInterval(loadPlanningContext, 30000);
+        const ctxTimer = setInterval(loadPlanningContext, 60000);
         return () => {
             cancelled = true;
             clearInterval(ctxTimer);
@@ -690,7 +704,7 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = [], t
     const center = [51.2, 4.4]; // Belgium default
 
     return (
-        <div ref={containerRef} className={`flex flex-col bg-white dark:bg-slate-900 overflow-hidden shadow-sm ${isMapFull ? "tms-map-fullscreen fixed inset-0 z-[9999] rounded-none border-none w-screen h-screen" : "w-full h-full rounded-xl border border-slate-200 dark:border-slate-700"}`}>
+        <div ref={containerRef} className={`flex flex-col bg-white dark:bg-slate-900 overflow-hidden shadow-sm ${isMapFull ? "tms-map-fullscreen fixed inset-0 z-[9999] rounded-none border-none w-screen h-screen" : "w-full h-full rounded-none md:rounded-xl border-0 md:border border-slate-200 dark:border-slate-700"}`}>
             <div className={`flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 shrink-0 bg-gradient-to-b from-white to-slate-50/90 dark:from-slate-900 dark:to-slate-900 ${isMapFull ? "px-6 py-3.5" : "px-2.5 py-1.5 md:px-4 md:py-2.5"}`}>
                 <h3 className={`font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 md:gap-2.5 uppercase tracking-wide shrink-0 ${isMapFull ? "text-base" : "text-xs md:text-sm"}`}>
                     <span className="relative flex items-center justify-center w-5 h-5 md:w-6 md:h-6 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200/70 dark:border-blue-800/60">

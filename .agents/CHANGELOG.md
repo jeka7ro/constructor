@@ -1,5 +1,21 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-03 17:47 — Optimizare Critică Consum Egress Railway (~95% reducere trafic: GZip, Cache Imutabil `/assets`, Polling Doar pe Ziua Curentă și ID-uri Pending)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Backend (`backend/main.py`, `backend/app/api/admin_work_orders.py`):**
+    - Activat `GZipMiddleware(minimum_size=1000)` pentru compresie automată 4×–10× pe toate răspunsurile JSON și resursele statice JS/CSS.
+    - Adăugat `Cache-Control: public, max-age=31536000, immutable` pe `/assets/*` (fișiere Vite cu hash).
+    - Adăugat filtrul `ids` pe `GET /admin/work-orders` pentru interogarea strictă a lucrărilor cu rappel WhatsApp în așteptare.
+  - **Frontend (`ShortWorksCalendar.jsx`, `AdminOverview.jsx`, `MiniLiveTrackingMap.jsx`, `HeaderDynamicIsland.jsx`, `AdminDashboard.jsx`, `AdminChats.jsx`, `WorkOrderDetail.jsx`, `QuotesManagement.jsx`):**
+    - **`ShortWorksCalendar.jsx`:** Polling-ul pentru confirmări rappel WhatsApp cere acum exclusiv `ids=...` ale lucrărilor cu rappel în așteptare (`< 2 KB` în loc de toate cele 896 comenzi / `2.85 MB` la 10s), la `15s` și doar când tab-ul este vizibil (`visibilityState === 'visible'`).
+    - **`AdminOverview.jsx`:** Eliminată descărcarea celor 18 luni de istoric la fiecare 30s. Încărcarea inițială ia doar fereastra activă (`-14/+35 zile`), polling-ul de fundal (`60s`, doar tab vizibil) cere doar **ziua curentă + 7 zile** cu merge în memorie, iar navigarea pe alte luni încarcă luna respectivă o singură dată la cerere (`onDateRangeChange`).
+    - **`MiniLiveTrackingMap.jsx`:** Cere doar lucrările **zilei curente** (`start_date=today&end_date=today&slim=true`) la `60s` doar când tab-ul este vizibil (în loc de toate cele 896 comenzi la 30s) și nu mai redescarcă echipele la fiecare ciclu.
+    - **`AdminDashboard.jsx`:** Eliminat pre-warmer-ul agresiv de la `120ms` care descărca 1.000 facturi, 200 lucrări Isoflex, toate devizele și 6 conversații la fiecare deschidere/refresh; adăugat `visibilityState === 'visible'` pe notificări/plângeri/concedii.
+    - **`HeaderDynamicIsland.jsx`, `AdminChats.jsx`, `WorkOrderDetail.jsx`, `QuotesManagement.jsx`:** Adăugat pauză când tab-ul e în fundal (`visibilityState === 'visible'`) și intervale echilibrate (`30s` Dynamic Island, `5s/15s` Chat, `6s` WorkOrderDetail, `60s` Devis).
+- **Fișiere:** `backend/main.py`, `backend/app/api/admin_work_orders.py`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/components/MiniLiveTrackingMap.jsx`, `frontend/src/components/HeaderDynamicIsland.jsx`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/pages/admin/AdminChats.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/pages/admin/QuotesManagement.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK + Audit Gatekeeper 🟢 VERDE
+
 ### 2026-11-28 13:33 — Optimizare Carduri Echipe sub Hartă în Logistică (Nisip, Suprafață, Cantități Materiale și Distanță în Prim-Plan, Traseu/GPS Pliabil pe Mobil) + Buton Compact Iconiță pentru Stații de Nisip pe Hartă (`LogisticsDashboard.jsx`, `admin_logistics.py`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -863,6 +863,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
         if (!id) return;
 
         const fetchLatestMessages = async () => {
+            if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
             try {
                 const res = await api.get(`/admin/work-orders/${id}/messages`);
                 if (res.data) {
@@ -878,8 +879,8 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
             }
         };
 
-        // Poll every 2 seconds for snappy updates
-        const interval = setInterval(fetchLatestMessages, 2000);
+        // Poll every 6 seconds only when tab is visible
+        const interval = setInterval(fetchLatestMessages, 6000);
 
         // Instantly refresh when returning to tab/window (e.g. from WhatsApp or phone)
         const handleFocusOrVisible = () => {

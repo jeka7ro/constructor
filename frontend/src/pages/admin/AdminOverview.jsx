@@ -532,14 +532,14 @@ export default function AdminOverview() {
         refreshTimer.current = setInterval(() => {
             if (document.visibilityState !== 'visible') return
             fetchPendingQuotes()
-            if (isShortTerm) fetchWorkOrdersStats()
+            if (isShortTerm) fetchWorkOrdersStats({ backgroundTodayOnly: true })
             if (!isScreeds) {
                 fetchStats(true)
                 fetchActiveWorkers(true)
                 fetchChartData(true)
                 fetchComplaints()
             }
-        }, 30000)
+        }, 60000)
 
         return () => clearInterval(refreshTimer.current)
     }, [globalSiteFilter, isShortTerm, isScreeds])
@@ -560,41 +560,129 @@ export default function AdminOverview() {
         finally { setStatsLoading(false) }
     }
 
-    const getFastDateParams = () => {
+    const loadedMonthKeysRef = useRef(new Set())
+    const activeCalendarDateRef = useRef(new Date())
+
+    const getTodayWindowParams = () => {
+        const now = new Date();
+        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+        return `?start_date=${start.toISOString().split('T')[0]}&end_date=${end.toISOString().split('T')[0]}&slim=true`;
+    }
+
+    const getFastDateBounds = () => {
         const now = new Date();
         const start = new Date(now);
         start.setDate(now.getDate() - 14);
         const end = new Date(now);
         end.setDate(now.getDate() + 35);
-        return `?start_date=${start.toISOString().split('T')[0]}&end_date=${end.toISOString().split('T')[0]}&slim=true&_t=${Date.now()}`;
+        return {
+            startStr: start.toISOString().split('T')[0],
+            endStr: end.toISOString().split('T')[0]
+        };
     }
 
-    const getDateParams = () => {
-        const now = new Date();
-        const start = new Date(now.getFullYear(), now.getMonth() - 6, 1);
-        const end = new Date(now.getFullYear(), now.getMonth() + 12, 28);
-        // slim=true: planning nu are nevoie de calcul preț, documente sau poze
-        return `?start_date=${start.toISOString().split('T')[0]}&end_date=${end.toISOString().split('T')[0]}&slim=true&_t=${Date.now()}`;
+    const getFastDateParams = () => {
+        const { startStr, endStr } = getFastDateBounds();
+        return `?start_date=${startStr}&end_date=${endStr}&slim=true`;
     }
 
-    const fetchWorkOrdersStats = async () => {
+    const mergeWorkOrders = (prevList, incomingList, windowStart = null, windowEnd = null) => {
+        const incomingMap = new Map(incomingList.map(w => [String(w.id), w]))
+        const merged = []
+        const seen = new Set()
+        prevList.forEach(w => {
+            const idStr = String(w.id)
+            if (incomingMap.has(idStr)) {
+                merged.push(incomingMap.get(idStr))
+                seen.add(idStr)
+            } else if (windowStart && windowEnd) {
+                const ds = (w.start_date || w.deadline_date || '').split('T')[0]
+                // Drop deleted/moved orders that were inside the refreshed window and are no longer returned
+                if (!ds || ds < windowStart || ds > windowEnd) {
+                    merged.push(w)
+                    seen.add(idStr)
+                }
+            } else {
+                merged.push(w)
+                seen.add(idStr)
+            }
+        })
+        incomingList.forEach(w => {
+            const idStr = String(w.id)
+            if (!seen.has(idStr)) {
+                merged.push(w)
+                seen.add(idStr)
+            }
+        })
+        return merged
+    }
+
+    const fetchMonthWindow = useCallback(async (dateObj, force = false) => {
+        if (!dateObj || isNaN(dateObj.getTime())) return
+        activeCalendarDateRef.current = dateObj
+        const monthKey = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}`
+        if (!force && loadedMonthKeysRef.current.has(monthKey)) return
+        loadedMonthKeysRef.current.add(monthKey)
         try {
-            // Fast path: fetch current active 7-week window first (~25 orders, < 30ms) so Planning renders instantaneously
-            if (!window.__adminPlanningOrdersCache || window.__adminPlanningOrdersCache.length === 0) {
-                try {
-                    const fastRes = await api.get(`/admin/work-orders${getFastDateParams()}`)
-                    const fastItems = fastRes.data?.items || fastRes.data || []
-                    if (Array.isArray(fastItems) && fastItems.length > 0 && Date.now() - lastMutationTime.current >= 5000) {
-                        setAllWorkOrders(prev => prev.length > fastItems.length ? prev : fastItems)
-                        try {
-                            localStorage.setItem('pontaj_planning_fast_cache_v1', JSON.stringify(fastItems))
-                        } catch (_) {}
+            const start = new Date(dateObj.getFullYear(), dateObj.getMonth(), 1)
+            start.setDate(start.getDate() - 7)
+            const end = new Date(dateObj.getFullYear(), dateObj.getMonth() + 1, 0)
+            end.setDate(end.getDate() + 7)
+            const sd = start.toISOString().split('T')[0]
+            const ed = end.toISOString().split('T')[0]
+            const res = await api.get(`/admin/work-orders?start_date=${sd}&end_date=${ed}&slim=true`)
+            const items = res.data?.items || res.data || []
+            if (Array.isArray(items)) {
+                setAllWorkOrders(prev => {
+                    const next = mergeWorkOrders(prev, items, sd, ed)
+                    if (typeof window !== 'undefined') window.__adminPlanningOrdersCache = next
+                    return next
+                })
+            }
+        } catch (_) {}
+    }, [])
+
+    const handleCalendarDateRangeChange = useCallback((dateObj) => {
+        void fetchMonthWindow(dateObj, false)
+    }, [fetchMonthWindow])
+
+    const fetchWorkOrdersStats = async ({ backgroundTodayOnly = false } = {}) => {
+        try {
+            // Background polling: fetch ONLY current day + next 7 days (a few KB instead of 18 months / 2.85 MB!)
+            if (backgroundTodayOnly) {
+                const now = new Date()
+                const startStr = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString().split('T')[0]
+                const endStr = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7).toISOString().split('T')[0]
+                const res = await api.get(`/admin/work-orders${getTodayWindowParams()}`)
+                if (Date.now() - lastMutationTime.current < 5000) return
+                const incoming = res.data?.items || res.data || []
+                if (Array.isArray(incoming)) {
+                    let newlyFoundReschedules = []
+                    incoming.forEach(w => {
+                        if (w.reschedule_requested && !knownReschedulesRef.current.has(String(w.id))) {
+                            knownReschedulesRef.current.add(String(w.id))
+                            newlyFoundReschedules.push(w)
+                        }
+                    })
+                    if (newlyFoundReschedules.length > 0) {
+                        setRescheduleAlerts(prev => [...prev, ...newlyFoundReschedules])
                     }
-                } catch (_) {}
+                    setAllWorkOrders(prev => {
+                        const next = mergeWorkOrders(prev, incoming, startStr, endStr)
+                        if (typeof window !== 'undefined') window.__adminPlanningOrdersCache = next
+                        return next
+                    })
+                }
+                return
             }
 
-            // Full 18-month historical range in background
-            const res = await api.get(`/admin/work-orders${getDateParams()}`)
+            // Initial load / post-mutation refresh: fetch ONLY active 7-week window (-14d to +35d), NEVER 18 months!
+            const now = new Date()
+            const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+            loadedMonthKeysRef.current.add(currentMonthKey)
+            const { startStr: fastStartStr, endStr: fastEndStr } = getFastDateBounds()
+            const res = await api.get(`/admin/work-orders${getFastDateParams()}`)
             
             // Daca s-a facut o mutare/editare in ultimele 5 secunde, ignoram polling-ul pentru a nu suprascrie UI-ul cu date vechi
             if (Date.now() - lastMutationTime.current < 5000) {
@@ -626,25 +714,25 @@ export default function AdminOverview() {
                     setRescheduleAlerts(prev => [...prev, ...newlyFoundReschedules])
                 }
 
-                if (typeof window !== 'undefined') {
-                    window.__adminPlanningOrdersCache = all
-                }
                 try {
-                    const now = new Date()
-                    const minStr = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14).toISOString().split('T')[0]
-                    const maxStr = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 35).toISOString().split('T')[0]
-                    const fastSlice = all.filter(w => {
-                        const ds = (w.start_date || w.deadline_date || '').split('T')[0]
-                        return ds >= minStr && ds <= maxStr
-                    })
-                    if (fastSlice.length > 0) {
-                        localStorage.setItem('pontaj_planning_fast_cache_v1', JSON.stringify(fastSlice))
-                    }
+                    localStorage.setItem('pontaj_planning_fast_cache_v1', JSON.stringify(all))
                 } catch (_) {}
 
-                setAllWorkOrders(all)
-                // Recentele = primele 50 din aceeasi lista (sortate desc)
+                setAllWorkOrders(prev => {
+                    const next = prev.length > 0 ? mergeWorkOrders(prev, all, fastStartStr, fastEndStr) : all
+                    if (typeof window !== 'undefined') window.__adminPlanningOrdersCache = next
+                    return next
+                })
                 setRecentWorkOrders(all.slice(0, 50))
+
+                // If user is currently viewing another month outside the default window, keep that month fresh too
+                const viewedDate = activeCalendarDateRef.current
+                if (viewedDate) {
+                    const viewedKey = `${viewedDate.getFullYear()}-${String(viewedDate.getMonth() + 1).padStart(2, '0')}`
+                    if (viewedKey !== currentMonthKey) {
+                        void fetchMonthWindow(viewedDate, true)
+                    }
+                }
             }
         } catch {}
     }
@@ -1327,6 +1415,7 @@ export default function AdminOverview() {
                             teams={teams}
                             clients={clients}
                             apiBasePath="/admin/work-orders"
+                            onDateRangeChange={handleCalendarDateRangeChange}
                             onOrderRescheduled={handleOrderRescheduled} 
                             onTeamDrop={handleTeamDropOnOrder}
                             onClientDrop={handleClientDropOnOrder}

@@ -112,64 +112,8 @@ export default function AdminDashboard() {
         return () => clearInterval(timer)
     }, [])
 
-    // Background cache pre-warmer so navigating to Chats, Isoflex, Reports, Invoicing, or Quotes is 0ms instant
-    // Delayed to 3500ms so it NEVER competes with Planning calendar initial load on Safari's 6-connection pool
-    useEffect(() => {
-        if (typeof window === 'undefined') return
-        const isMobile = window.innerWidth < 768
-        const tId = setTimeout(() => {
-            if (!window.__adminTeamsCache) {
-                api.get('/admin/teams').then(res => {
-                    const data = res.data
-                    const tms = Array.isArray(data) ? data : (data?.teams || data?.items || [])
-                    if (tms.length > 0) window.__adminTeamsCache = tms
-                }).catch(() => {})
-            }
-            if (!window.__adminQuotesCache) {
-                api.get('/admin/work-orders?is_quote=true&slim=true').then(res => {
-                    const list = Array.isArray(res.data) ? res.data.filter(q => q.status !== 'cancelled') : []
-                    window.__adminQuotesCache = list
-                }).catch(() => {})
-            }
-            if (!window.__adminChatsCache) {
-                api.get('/admin/chats').then(res => {
-                    const list = Array.isArray(res.data) ? res.data : []
-                    window.__adminChatsCache = list
-                    if (!isMobile) {
-                        if (!window.__adminChatMessagesCache) window.__adminChatMessagesCache = new Map()
-                        list.slice(0, 4).forEach(c => {
-                            const wid = String(c.work_order_id)
-                            if (wid && !window.__adminChatMessagesCache.has(wid)) {
-                                api.get(`/admin/work-orders/${wid}/messages`)
-                                    .then(mRes => {
-                                        const arr = Array.isArray(mRes.data) ? mRes.data : (mRes.data?.data || mRes.data?.messages || [])
-                                        window.__adminChatMessagesCache.set(wid, arr)
-                                    })
-                                    .catch(() => {})
-                            }
-                        })
-                    }
-                }).catch(() => {})
-            }
-            if (!isMobile && !window.__adminIsoflexCache) {
-                api.get('/admin/robaws-history', { params: { page: 0, limit: 200 } }).then(res => {
-                    window.__adminIsoflexCache = { items: res.data?.items || [], teams: res.data?.teams || [] }
-                }).catch(() => {})
-            }
-            if (!isMobile && !window.__adminInvoiceOrdersCache) {
-                api.get('/admin/work-orders?limit=1000&invoice_mode=true').then(res => {
-                    const wos = (Array.isArray(res.data) ? res.data : (res.data?.items || [])).filter(w => w.status !== 'deleted')
-                    window.__adminInvoiceOrdersCache = wos
-                }).catch(() => {})
-            }
-            if (!window.__adminPricingSettingsCache) {
-                api.get('/admin/pricing-settings').then(res => {
-                    if (res.data) window.__adminPricingSettingsCache = res.data
-                }).catch(() => {})
-            }
-        }, 3500)
-        return () => clearTimeout(tId)
-    }, [])
+    // Background pre-warmer removed for heavy endpoints (1000 invoices / 200 Isoflex / 4 chats) to eliminate wasted Railway egress;
+    // each page fetches and caches its own data on demand.
 
     // Live weather + timezone for the user's current location (auto-detected via geolocation/IP, cached in localStorage + MET Norway fallback so it never disappears on Open-Meteo 429)
     const [userWeather, setUserWeather] = useState(() => {
@@ -427,7 +371,9 @@ export default function AdminDashboard() {
 
     useEffect(() => {
         fetchNotifications()
-        const t = setInterval(fetchNotifications, 30000)
+        const t = setInterval(() => {
+            if (document.visibilityState === 'visible') fetchNotifications()
+        }, 60000)
         return () => clearInterval(t)
     }, [])
 
@@ -479,7 +425,9 @@ export default function AdminDashboard() {
     }
     useEffect(() => {
         fetchComplaintsCount()
-        const t = setInterval(fetchComplaintsCount, 60000)
+        const t = setInterval(() => {
+            if (document.visibilityState === 'visible') fetchComplaintsCount()
+        }, 60000)
         return () => clearInterval(t)
     }, [])
 
@@ -493,7 +441,9 @@ export default function AdminDashboard() {
     }
     useEffect(() => {
         fetchLeavesCount()
-        const t = setInterval(fetchLeavesCount, 60000)
+        const t = setInterval(() => {
+            if (document.visibilityState === 'visible') fetchLeavesCount()
+        }, 60000)
         return () => clearInterval(t)
     }, [])
 

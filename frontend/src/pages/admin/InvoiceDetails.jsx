@@ -212,9 +212,10 @@ export default function InvoiceDetails() {
                         <span className="text-slate-500 font-medium">#{wo.id}</span>
                     </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     {wo.token && (
                         <button
+                            type="button"
                             onClick={() => {
                                 const clientLink = wo.is_invoiced 
                                     ? `${window.location.origin}/public/proforma/${wo.token}?type=invoice`
@@ -222,20 +223,24 @@ export default function InvoiceDetails() {
                                 navigator.clipboard.writeText(clientLink)
                                 showToast(t('quotes.link_copied', 'Le lien du client a été copié dans le presse-papiers !'));
                             }}
-                            className="flex items-center gap-2 px-4 h-9 rounded-full bg-blue-100 text-blue-700 text-sm font-bold hover:bg-blue-200 transition-colors shadow-sm shrink-0"
+                            aria-label={t('quotes.copy_link', 'Copier le lien client')}
+                            className="flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-4 rounded-full bg-blue-100 text-blue-700 text-sm font-bold hover:bg-blue-200 transition-colors shadow-sm shrink-0 whitespace-nowrap"
                             title={wo.is_invoiced ? t('quotes.copy_link_invoice', 'Copier le lien de la facture') : t('quotes.copy_link_desc', 'Envoyer ce lien au client pour signature')}
                         >
-                            <Link className="w-3.5 h-3.5" />
-                            {t('quotes.copy_link', 'Copier le lien client')}
+                            <Link className="w-3.5 h-3.5 shrink-0" />
+                            <span className="hidden sm:inline">{t('quotes.copy_link', 'Copier le lien client')}</span>
                         </button>
                     )}
                     {wo.is_quote && (
                         <button
+                            type="button"
                             onClick={() => navigate(`/admin/quotes/${wo.id}/pdf`)}
-                            className="flex items-center gap-2 px-4 h-9 rounded-full bg-purple-600 text-white text-sm font-bold hover:bg-purple-700 transition-colors shadow-sm shrink-0"
+                            aria-label="Devis PDF"
+                            title="Devis PDF"
+                            className="flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-4 rounded-full bg-purple-600 text-white text-sm font-bold hover:bg-purple-700 transition-colors shadow-sm shrink-0 whitespace-nowrap"
                         >
-                            <FileText className="w-3.5 h-3.5" />
-                            Devis PDF
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            <span className="hidden sm:inline">Devis PDF</span>
                         </button>
                     )}
                 </div>
@@ -377,8 +382,9 @@ export default function InvoiceDetails() {
                                         </button>
                                     </div>
                                 ) : <div />}
-                                <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
                                     <button 
+                                        type="button"
                                         onClick={() => {
                                             const iframe = document.getElementById('invoice-iframe');
                                             if (iframe) {
@@ -386,28 +392,36 @@ export default function InvoiceDetails() {
                                                 iframe.contentWindow.print();
                                             }
                                         }} 
-                                        className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-full shadow-sm font-bold text-sm transition-transform hover:scale-105"
+                                        aria-label={t('invoicing.print_pdf', 'Imprimer le PDF')}
+                                        title={t('invoicing.print_pdf', 'Imprimer le PDF')}
+                                        className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white w-9 h-9 sm:w-auto sm:px-5 sm:py-2 rounded-full shadow-sm font-bold text-sm transition-transform hover:scale-105 whitespace-nowrap shrink-0"
                                     >
-                                        <Printer className="w-4 h-4" />
-                                        {t('invoicing.print_pdf', 'Imprimer le PDF')}
+                                        <Printer className="w-4 h-4 shrink-0" />
+                                        <span className="hidden sm:inline">{t('invoicing.print_pdf', 'Imprimer le PDF')}</span>
                                     </button>
                                     {!wo.is_invoiced && !wo.is_quote && wo.proforma_path && (
                                         <button
+                                            type="button"
                                             onClick={handleMarkInvoiced}
-                                            className="flex items-center gap-2 px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm shrink-0 transition-transform hover:scale-105"
+                                            aria-label={t('invoicing.issue_invoice', 'Émettre la Facture')}
+                                            title={t('invoicing.issue_invoice', 'Émettre la Facture')}
+                                            className="flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-5 sm:py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm shrink-0 transition-transform hover:scale-105 whitespace-nowrap"
                                         >
-                                            <CheckCircle2 className="w-4 h-4" />
-                                            {t('invoicing.issue_invoice', 'Émettre la Facture')}
+                                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                            <span className="hidden sm:inline">{t('invoicing.issue_invoice', 'Émettre la Facture')}</span>
                                         </button>
                                     )}
                                     {wo.is_invoiced && (
                                         <button
+                                            type="button"
                                             onClick={handleSendToBilltobox}
                                             disabled={isSendingToBilltobox || wo.billtobox_status === 'sent'}
-                                            className={`flex items-center gap-2 px-5 py-2 rounded-full text-sm font-bold shadow-sm shrink-0 transition-transform hover:scale-105 ${wo.billtobox_status === 'sent' ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50'}`}
+                                            aria-label={wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}
+                                            title={wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}
+                                            className={`flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-5 sm:py-2 rounded-full text-sm font-bold shadow-sm shrink-0 transition-transform hover:scale-105 whitespace-nowrap ${wo.billtobox_status === 'sent' ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50'}`}
                                         >
-                                            {isSendingToBilltobox ? <Loader2 className="w-4 h-4 animate-spin" /> : (wo.billtobox_status === 'sent' ? <CheckCircle2 className="w-4 h-4" /> : <Send className="w-4 h-4" />)}
-                                            {wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}
+                                            {isSendingToBilltobox ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : (wo.billtobox_status === 'sent' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <Send className="w-4 h-4 shrink-0" />)}
+                                            <span className="hidden sm:inline">{wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}</span>
                                         </button>
                                     )}
                                 </div>

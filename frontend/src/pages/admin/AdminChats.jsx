@@ -154,12 +154,12 @@ export default function AdminChats() {
 
     useEffect(() => {
         loadChats()
-        // Keep left sidebar updated in real time (every 6 seconds, non-overlapping)
+        // Keep left sidebar updated in real time (every 15 seconds, only when visible)
         const chatListInterval = setInterval(() => {
             if (document.visibilityState === 'visible') {
                 loadChats(true)
             }
-        }, 6000)
+        }, 15000)
 
         const handleFocusOrVisible = () => {
             if (document.visibilityState === 'visible') {
@@ -242,12 +242,12 @@ export default function AdminChats() {
 
         loadChatDetails()
 
-        // Auto-refresh chat every 2 seconds so incoming messages appear near-instantly
+        // Auto-refresh active chat every 5 seconds only when tab is visible
         const interval = setInterval(() => {
-            if (activeWoId && !isCancelled) {
+            if (activeWoId && !isCancelled && document.visibilityState === 'visible') {
                 loadChatDetails(true)
             }
-        }, 2000)
+        }, 5000)
 
         const handleFocusOrVisible = () => {
             if (document.visibilityState === 'visible' && activeWoId && !isCancelled) {

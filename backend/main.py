@@ -1,5 +1,6 @@
 from fastapi import FastAPI, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from contextlib import asynccontextmanager
@@ -227,6 +228,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# GZip compression: shrinks JSON responses (8-10x) & JS/CSS bundles (4x) to drastically cut Railway egress
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 from app.context import request_user_agent_ctx
 
@@ -236,6 +239,9 @@ async def capture_user_agent(request: Request, call_next):
     token = request_user_agent_ctx.set(user_agent)
     try:
         response = await call_next(request)
+        # Cache content-hashed Vite bundles aggressively in browsers so they aren't re-downloaded on every visit
+        if request.url.path.startswith("/assets/") and response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
     finally:
         request_user_agent_ctx.reset(token)

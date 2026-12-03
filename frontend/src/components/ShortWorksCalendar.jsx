@@ -133,6 +133,7 @@ export default function ShortWorksCalendar({
     onOrderClick,
     onOrderEdit,
     onOrderComplete,
+    onDateRangeChange,
     isPartner = false,
     apiClient = api,
     apiBasePath = '/admin/work-orders'
@@ -233,18 +234,29 @@ export default function ShortWorksCalendar({
         return { isConfirmed, isSent, issueType, requestedDate, issueMessage };
     };
 
-    // Poll every 10s when there is any order in the calendar with a sent reminder awaiting client confirmation
+    // Notify parent when user navigates to another month/date so it can lazy-load that window on demand
+    useEffect(() => {
+        if (typeof onDateRangeChange === 'function' && currentDate) {
+            onDateRangeChange(currentDate);
+        }
+    }, [currentDate, onDateRangeChange]);
+
+    // Poll every 15s ONLY for the specific pending-reminder IDs (a few KB, not all 896 orders!) and ONLY when tab is visible
     useEffect(() => {
         if (isPartner) return;
-        const hasPendingReminder = (workOrders || []).some(wo => {
-            const { isConfirmed, isSent } = getOrderReminderState(wo);
-            return isSent && !isConfirmed;
-        });
-        if (!hasPendingReminder) return;
+        const pendingReminderIds = (workOrders || [])
+            .filter(wo => {
+                const { isConfirmed, isSent } = getOrderReminderState(wo);
+                return isSent && !isConfirmed;
+            })
+            .map(wo => wo.id)
+            .filter(Boolean);
+        if (pendingReminderIds.length === 0) return;
 
         const timer = setInterval(async () => {
+            if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
             try {
-                const res = await apiClient.get(`${apiBasePath}?slim=true`);
+                const res = await apiClient.get(`${apiBasePath}?slim=true&ids=${encodeURIComponent(pendingReminderIds.join(','))}`);
                 const list = Array.isArray(res.data) ? res.data : [];
                 const newlyConfirmed = [];
                 list.forEach(item => {
@@ -267,7 +279,7 @@ export default function ShortWorksCalendar({
                     });
                 }
             } catch (e) {}
-        }, 10000);
+        }, 15000);
 
         return () => clearInterval(timer);
     }, [workOrders, remindedOrderIds, confirmedOrderIds, unconfirmedOrderIds, isPartner, apiBasePath]);
@@ -912,10 +924,13 @@ export default function ShortWorksCalendar({
 
     return (
         <>
-            {/* MOBILE VIEW - COMPLETELY UNRESTRICTED */}
-            <div className="block md:hidden w-full min-h-[calc(100vh-200px)] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+            {/* MOBILE VIEW - COMPLETELY UNRESTRICTED (Apple Rounded Cards, Protected from Accidental Drag + 4-State WhatsApp Rappel) */}
+            <div className="block md:hidden w-full min-h-[calc(100dvh-110px)] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-x-hidden touch-pan-y select-none">
                 <MobileAgenda 
                     orders={weeklyOrders}
+                    isPartner={isPartner}
+                    getOrderReminderState={getOrderReminderState}
+                    onOpenReminderModal={handleOpenReminderModal}
                     onOrderClick={(wo) => {
                         if (isSelectingForHolding) {
                             const dateStr = wo.start_date || wo.deadline_date;

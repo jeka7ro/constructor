@@ -490,10 +490,12 @@ export default function QuotesManagement() {
         fetchActivities()
         fetchTeams()
 
-        // Auto-refresh: poll every 30s pentru devize noi (fara F5)
+        // Auto-refresh: poll every 60s only when tab is visible
         const interval = setInterval(() => {
-            fetchQuotes(true)
-        }, 30000)
+            if (document.visibilityState === 'visible') {
+                fetchQuotes(true)
+            }
+        }, 60000)
         return () => clearInterval(interval)
     }, [viewMode])
 
