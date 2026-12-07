@@ -560,7 +560,10 @@ export default function AdminOverview() {
         finally { setStatsLoading(false) }
     }
 
-    const loadedMonthKeysRef = useRef(new Set())
+    const loadedMonthKeysRef = useRef((() => {
+        const now = new Date()
+        return new Set([`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`])
+    })())
     const activeCalendarDateRef = useRef(new Date())
 
     const getTodayWindowParams = () => {

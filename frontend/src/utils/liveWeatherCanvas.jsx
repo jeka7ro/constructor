@@ -726,7 +726,9 @@ function matchNearestStationWeather(lat, lng, stations) {
     return best;
 }
 
-export function LiveMapWeatherOverlay({ showCard, onToggleCard, showRadarFx, workOrders = [], isMapFull = false }) {
+const EMPTY_WORK_ORDERS = [];
+
+export function LiveMapWeatherOverlay({ showCard, onToggleCard, showRadarFx, workOrders = EMPTY_WORK_ORDERS, isMapFull = false }) {
     const map = useMap();
     const { t, i18n } = useTranslation();
     const [internalShowHud, setInternalShowHud] = useState(true);

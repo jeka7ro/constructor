@@ -288,7 +288,9 @@ function extractShortCity(address) {
     return chosen.replace(/\d+/g, '').replace(/\s+/g, ' ').trim() || chosen;
 }
 
-export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = [], teams: propTeams = [] }) {
+const EMPTY_ARRAY = [];
+
+export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY_ARRAY, teams: propTeams = EMPTY_ARRAY }) {
     const { t } = useTranslation();
     const tenant = useTenantStore(s => s.tenant);
     const isDavideChape = !tenant || (tenant?.slug || '').toLowerCase().includes('davide') || (tenant?.name || '').toLowerCase().includes('davide');
@@ -600,8 +602,12 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = [], t
             .catch(() => {});
     }, [isDavideChape]);
 
+    const hasPropPlanningContext =
+        Array.isArray(propWorkOrders) && propWorkOrders.length > 0 &&
+        Array.isArray(propTeams) && propTeams.length > 0;
+
     useEffect(() => {
-        if (Array.isArray(propWorkOrders) && propWorkOrders.length > 0 && Array.isArray(propTeams) && propTeams.length > 0) {
+        if (hasPropPlanningContext) {
             return;
         }
         let cancelled = false;
@@ -637,7 +643,7 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = [], t
             cancelled = true;
             clearInterval(ctxTimer);
         };
-    }, [propWorkOrders, propTeams]);
+    }, [hasPropPlanningContext]);
 
     const fetchLive = useCallback(async () => {
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;

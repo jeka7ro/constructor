@@ -1,5 +1,15 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-07 18:42 — Fix Buclă Infinită Live Tracking + Eliminare Dublu-Fetch Planning + Watchdog Live Bucle/Egress/500 + Detector Static Bucle Pre-Push
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Fix buclă infinită (`MiniLiveTrackingMap.jsx` + `ShortWorksCalendar.jsx`, `DataTable.jsx`, `SiteMap.jsx`, `liveWeatherCanvas.jsx`):** Înlocuit default props instabile (`= []`) cu constante `EMPTY_ARRAY` și dependință booleană stabilă `hasPropPlanningContext` în `MiniLiveTrackingMap.jsx`, eliminând complet bucla infinită de `2 req/sec` pe `/admin/tracking` (acum 1 singur apel la mount + 1/60s).
+  - **Eliminare dublu-fetch pe `/admin/planning` (`AdminOverview.jsx`):** Inițializat `loadedMonthKeysRef` cu luna curentă la mount, eliminând a doua cerere duplicat de 71 lucrări la deschidere.
+  - **Watchdog Real-Time în Backend (`backend/app/services/watchdog.py`, `backend/main.py`):** Middleware 100% în memorie (0 apeluri DB extra) care detectează instant buclele (`>= 35 req/min` per IP/rută), spike-urile de egress (`>= 15 MB/min`) și erorile HTTP `500` / excepții neprinse și trimite alertă automată **principal pe Telegram** (`WATCHDOG_TELEGRAM_BOT_TOKEN`/`TELEGRAM_BOT_TOKEN` + `WATCHDOG_TELEGRAM_CHAT_ID`/`TELEGRAM_CHAT_ID`, cu fallback Brevo email `jeka7ro@gmail.com`) cu cooldown 15 min + `GET /api/admin/watchdog/status` și `POST /api/admin/watchdog/test-telegram`.
+  - **Upgrade Audit Gatekeeper (`.agents/skills/audit-gatekeeper/scripts/run_prepush_audit.py`):** Adăugat verificarea #6 (`Protecție Egress, Polling & Scroll-Trap`) care blochează automat la pre-push lipsa GZip/Watchdog, polling nefiltrat pe `work-orders`, `setInterval` fără `visibilityState`, `overscroll-behavior: contain` pe `.overflow-auto` și orice prop default instabil `= []`/`= {}` folosit în dependențe de hook React.
+- **Fișiere:** `backend/app/services/watchdog.py`, `backend/main.py`, `frontend/src/components/MiniLiveTrackingMap.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/components/DataTable.jsx`, `frontend/src/components/SiteMap.jsx`, `frontend/src/utils/liveWeatherCanvas.jsx`, `.agents/skills/audit-gatekeeper/scripts/run_prepush_audit.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK (`7.28s`), Playwright E2E 5s pe `/admin/tracking` (1 apel în loc de buclă 5+/2.5s) & `/admin/planning` (1 apel, 0 dubluri, 48 KB total), test Watchdog buclă simulată PASS + Audit Gatekeeper 🟢 VERDE (6/6)
+
 ### 2026-12-04 00:12 — Fix Critic Scroll Calendar Planning + Ascundere Iconițe Rappel WhatsApp pe Lucrările din Trecut
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -14,9 +14,11 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50, 100]
  *   defaultPageSize?: number
  *   emptyText?: string
  */
+const EMPTY_ARRAY = []
+
 export default function DataTable({
-    columns = [],
-    data = [],
+    columns = EMPTY_ARRAY,
+    data = EMPTY_ARRAY,
     loading = false,
     defaultPageSize = 25,
     emptyText,

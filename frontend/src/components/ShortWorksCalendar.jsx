@@ -118,12 +118,14 @@ export const formatAddressCityFirst = (address) => {
     return address;
 };
 
+const EMPTY_ARRAY = [];
+
 export default function ShortWorksCalendar({ 
     isCalendarFull,
     toggleCalendarFullscreen,
-    workOrders = [], 
-    teams = [],
-    clients = [],
+    workOrders = EMPTY_ARRAY, 
+    teams = EMPTY_ARRAY,
+    clients = EMPTY_ARRAY,
     onOrderRescheduled, 
     onTeamDrop, 
     onClientDrop,

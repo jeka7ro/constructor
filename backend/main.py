@@ -232,19 +232,52 @@ app.add_middleware(
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 from app.context import request_user_agent_ctx
+from app.services import watchdog as _watchdog
+from app.api.admin_auth import get_current_admin
 
 @app.middleware("http")
 async def capture_user_agent(request: Request, call_next):
     user_agent = request.headers.get("user-agent", "")
     token = request_user_agent_ctx.set(user_agent)
+    _t0 = _keepalive_time.perf_counter()
     try:
         response = await call_next(request)
         # Cache content-hashed Vite bundles aggressively in browsers so they aren't re-downloaded on every visit
         if request.url.path.startswith("/assets/") and response.status_code == 200:
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        try:
+            if request.url.path.startswith("/api/"):
+                cl = response.headers.get("content-length")
+                resp_bytes = int(cl) if (cl and cl.isdigit()) else 0
+                _watchdog.record_request(request, response.status_code, resp_bytes, (_keepalive_time.perf_counter() - _t0) * 1000.0)
+        except Exception:
+            pass
         return response
+    except Exception as exc:
+        try:
+            if request.url.path.startswith("/api/"):
+                _watchdog.record_exception(request, exc)
+        except Exception:
+            pass
+        raise
     finally:
         request_user_agent_ctx.reset(token)
+
+
+@app.get("/api/admin/watchdog/status")
+def get_watchdog_status(current_admin=Depends(get_current_admin)):
+    """Live in-memory loop / egress / 500 error monitor (zero DB overhead)."""
+    return _watchdog.get_watchdog_snapshot()
+
+
+@app.post("/api/admin/watchdog/test-telegram")
+def test_watchdog_telegram(current_admin=Depends(get_current_admin)):
+    """Send a one-shot test alert to Telegram to verify bot token + chat_id."""
+    ok, detail = _watchdog.send_telegram_alert(
+        "Test Watchdog OK ✅",
+        "Watchdog-ul Davide Chape este conectat la Telegram și monitorizează buclele, egress-ul și erorile 500."
+    )
+    return {"ok": ok, "detail": detail}
 
 
 @app.get("/api")

@@ -326,6 +326,92 @@ def check_static_rules():
         )
 
 
+# ── 5. EGRESS, POLLING & SCROLL-TRAP GUARD (RAILWAY / SUPABASE PROTECTION) ──
+def check_egress_and_ui_guards():
+    issues = []
+
+    # 6a. Ensure GZipMiddleware + immutable /assets/ caching + Watchdog remain enabled in backend/main.py
+    main_py_path = os.path.join(BACKEND_DIR, "main.py")
+    if os.path.exists(main_py_path):
+        main_src = open(main_py_path, encoding="utf-8").read()
+        if "GZipMiddleware" not in main_src:
+            issues.append("backend/main.py: lipsește GZipMiddleware (crește egress Railway 4x-10x)")
+        if "max-age=31536000, immutable" not in main_src:
+            issues.append("backend/main.py: lipsește Cache-Control immutable pe /assets/")
+        if "_watchdog.record_request" not in main_src:
+            issues.append("backend/main.py: lipsește middleware-ul Watchdog (detectare bucle/500)")
+
+    # 6b. Scan ALL frontend files for unbounded /admin/work-orders polling inside setInterval
+    #     AND for unstable default []/{} props referenced inside React hook dependency arrays (infinite render-fetch loop!)
+    fe_files = (
+        glob.glob(os.path.join(FRONTEND_DIR, "src", "**", "*.jsx"), recursive=True)
+        + glob.glob(os.path.join(FRONTEND_DIR, "src", "**", "*.js"), recursive=True)
+    )
+    for f in fe_files:
+        try:
+            src = open(f, encoding="utf-8").read()
+            lines = src.splitlines(keepends=True)
+        except Exception:
+            continue
+        rel = os.path.relpath(f, ROOT_DIR)
+        for m in re.finditer(r"function\s+\w+\s*\(\s*\{([^}]+)\}", src):
+            params = m.group(1)
+            for _, var_name, def_val in re.findall(r"(?:(\w+)\s*:\s*)?(\w+)\s*=\s*(\[\]|\{\})", params):
+                for dep_m in re.finditer(r"use(?:Effect|Callback|Memo)\s*\([\s\S]*?,\s*\[([^\]]*)\]", src):
+                    if re.search(r"\b" + re.escape(var_name) + r"\b", dep_m.group(1)):
+                        issues.append(f"{rel}: Prop instabil '{var_name} = {def_val}' folosit în dependențe hook (risc BUCLĂ INFINITĂ!)")
+                        break
+        for idx, line in enumerate(lines):
+            if "setInterval(" not in line:
+                continue
+            block = "".join(lines[idx : min(len(lines), idx + 30)])
+            # Look for work-orders list fetches inside setInterval without any filter
+            for m in re.finditer(r"(\/admin\/work-orders|\$\{apiBasePath\})([^`\"'\n]*)", block):
+                tail = m.group(2)
+                # Ignore single-order detail routes like /admin/work-orders/${id}
+                if tail.startswith("/"):
+                    continue
+                has_filter = any(
+                    k in tail
+                    for k in ("start_date", "ids=", "limit=", "is_quote=", "status=", "getTodayWindowParams", "getFastDateParams")
+                )
+                if not has_filter:
+                    issues.append(f"{rel}:{idx + 1}: Polling nefiltrat pe work-orders (risc Egress masiv!): {m.group(0)[:70]}")
+
+    # 6c. Guard against re-introducing overscroll-behavior: contain on generic inner .overflow-auto/.custom-scrollbar
+    css_path = os.path.join(FRONTEND_DIR, "src", "index.css")
+    if os.path.exists(css_path):
+        css_src = open(css_path, encoding="utf-8").read()
+        if re.search(r"\[class\*=\"overflow-auto\"\][^{]*\{[^}]*overscroll-behavior:\s*contain", css_src, re.S):
+            issues.append("frontend/src/index.css: overscroll-behavior: contain pe .overflow-auto blochează scroll-ul paginii!")
+
+    # 6d. Check git diff HEAD for any NEW setInterval calling API without visibilityState guard
+    try:
+        diff_out = subprocess.check_output(
+            ["git", "diff", "HEAD", "--unified=12", "--", "frontend/src"],
+            cwd=ROOT_DIR,
+            text=True,
+        )
+        for hunk in diff_out.split("@@"):
+            added_in_hunk = "\n".join(
+                l[1:] for l in hunk.splitlines() if l.startswith("+") and not l.startswith("+++")
+            )
+            if "setInterval(" in added_in_hunk and re.search(r"\b(api\.get|apiClient\.get|fetch\()", added_in_hunk):
+                if "visibilityState" not in hunk:
+                    issues.append("Diff nou cu setInterval + API fără gardă document.visibilityState === 'visible'")
+    except Exception:
+        pass
+
+    if issues:
+        record("6. Protecție Egress, Polling & Scroll-Trap", False, "; ".join(issues))
+    else:
+        record(
+            "6. Protecție Egress, Polling & Scroll-Trap",
+            True,
+            "GZip & cache active, 0 polling-uri work-orders nefiltrate, 0 blocaje overscroll-behavior",
+        )
+
+
 if __name__ == "__main__":
     print("=" * 78)
     print("🛡️  AUDIT GATEKEEPER — RAPORT DE VERIFICARE PRE-PUSH (100% READ-ONLY)")
@@ -334,6 +420,7 @@ if __name__ == "__main__":
     check_pydantic_resilience()
     check_database_integrity()
     check_static_rules()
+    check_egress_and_ui_guards()
 
     for icon, name, detail in results:
         print(f"{icon} | {name}\n       └─ {detail}")

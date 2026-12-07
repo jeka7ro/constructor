@@ -16,7 +16,9 @@ L.Icon.Default.mergeOptions({
     shadowUrl: new URL('leaflet/dist/images/marker-shadow.png', import.meta.url).href,
 })
 
-export default function SiteMap({ selectedSiteId, onSiteSelect, workers = [], onWorkerSelect }) {
+const EMPTY_ARRAY = []
+
+export default function SiteMap({ selectedSiteId, onSiteSelect, workers = EMPTY_ARRAY, onWorkerSelect }) {
     const { t } = useTranslation()
     const mapRef = useRef(null)
     const mapInstanceRef = useRef(null)
