@@ -231,6 +231,7 @@ export default function EmployeeFleetMap() {
   });
   const intervalRef = useRef(null);
   const mapRef = useRef(null);
+  const userLocRef = useRef(null);
 
   useEffect(() => {
       localStorage.setItem('employeemap_nisip_toggle', JSON.stringify(showSandStations));
@@ -255,7 +256,11 @@ export default function EmployeeFleetMap() {
   useEffect(() => {
     if ('geolocation' in navigator) {
       const watchId = navigator.geolocation.watchPosition(
-        (pos) => setUserLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        (pos) => {
+          const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          userLocRef.current = loc;
+          setUserLoc(loc);
+        },
         (err) => console.warn('Geolocation error:', err),
         { enableHighAccuracy: true, maximumAge: 10000, timeout: 5000 }
       );
@@ -263,23 +268,29 @@ export default function EmployeeFleetMap() {
     }
   }, []);
 
+  // Load sand stations ONCE on mount (static locations — never re-fetch on every GPS tick or 30s poll!)
+  useEffect(() => {
+    if (!isDavideChape) return;
+    api.get('/worker/orders/sand-stations')
+      .then(res => {
+        if (res.data) setSandStations(res.data);
+      })
+      .catch(() => {});
+  }, [isDavideChape]);
+
   const fetchLive = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     try {
-      const [resVehicles, resStations] = await Promise.all([
-          api.get('/admin/vehicles/live'),
-          isDavideChape ? api.get('/worker/orders/sand-stations').catch(() => ({ data: [] })) : Promise.resolve({ data: [] })
-      ]);
+      const resVehicles = await api.get('/admin/vehicles/live');
       let data = resVehicles.data || [];
-      if (isDavideChape && resStations.data) {
-          setSandStations(resStations.data);
-      }
-      if (userLoc) {
-        const roadDists = await getRoadDistances(userLoc, data);
+      const currentLoc = userLocRef.current;
+      if (currentLoc) {
+        const roadDists = await getRoadDistances(currentLoc, data);
         data = data.map(v => ({
           ...v,
           distance: roadDists && roadDists[v.id] != null 
             ? roadDists[v.id] 
-            : haversineDist(userLoc.lat, userLoc.lng, v.lat, v.lng)
+            : haversineDist(currentLoc.lat, currentLoc.lng, v.lat, v.lng)
         })).sort((a, b) => a.distance - b.distance);
       }
       setVehicles(data);
@@ -288,7 +299,7 @@ export default function EmployeeFleetMap() {
     } finally {
       setLoading(false);
     }
-  }, [userLoc]);
+  }, []);
 
   useEffect(() => {
     fetchLive();

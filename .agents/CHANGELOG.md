@@ -1,5 +1,12 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-08 09:03 — Fix Buclă GPS pe Harta Flotei Angajați (`EmployeeFleetMap.jsx`, prinsă live de Watchdog Telegram)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/pages/employee/EmployeeFleetMap.jsx`:** Scos `userLoc` din dependențele `useCallback` ale `fetchLive` (citit acum din `userLocRef`), mutat încărcarea `/worker/orders/sand-stations` o singură dată la mount și adăugat garda `document.visibilityState === 'visible'` — eliminând complet bucla de `35+ req/min` declanșată de fiecare tick GPS al iPhone-ului șoferilor în mers (acum strict 1 apel `/admin/vehicles/live` la 30s + 1 apel `sand-stations` la deschidere).
+- **Fișiere:** `frontend/src/pages/employee/EmployeeFleetMap.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK + Audit Gatekeeper 🟢 VERDE (6/6)
+
 ### 2026-12-07 18:42 — Fix Buclă Infinită Live Tracking + Eliminare Dublu-Fetch Planning + Watchdog Live Bucle/Egress/500 + Detector Static Bucle Pre-Push
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
