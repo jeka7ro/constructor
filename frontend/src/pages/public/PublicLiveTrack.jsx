@@ -360,11 +360,31 @@ export default function PublicLiveTrack() {
     const prevLivePosRef = useRef(null)
     const lastRouteKeyRef = useRef('')
 
+    const isDemoMode = useMemo(() => {
+        if (token === 'demo') return true
+        if (typeof window === 'undefined') return false
+        const h = window.location.hostname
+        const isLocal = h === 'localhost' || h === '127.0.0.1' || h.endsWith('.localhost')
+        return isLocal && searchParams.get('preview') === 'en_route'
+    }, [token, searchParams])
+
     const handleSendQuickMessage = async (e) => {
         e.preventDefault()
         if (!token || !msgText.trim() || sendingMsg) return
         setSendingMsg(true)
         setMsgFeedback(null)
+        if (token === 'demo') {
+            setTimeout(() => {
+                setMsgText('')
+                setMsgFeedback('sent')
+                setSendingMsg(false)
+                setTimeout(() => {
+                    setShowMsgBox(false)
+                    setMsgFeedback(null)
+                }, 2200)
+            }, 350)
+            return
+        }
         try {
             const resp = await fetch(`/api/public/work-orders/${encodeURIComponent(token)}/messages`, {
                 method: 'POST',
@@ -388,16 +408,30 @@ export default function PublicLiveTrack() {
         }
     }
 
-    const isLocalPreview = useMemo(() => {
-        if (typeof window === 'undefined') return false
-        const h = window.location.hostname
-        const isLocal = h === 'localhost' || h === '127.0.0.1' || h.endsWith('.localhost')
-        return isLocal && searchParams.get('preview') === 'en_route'
-    }, [searchParams])
-
     const fetchLive = useCallback(async (isManual = false) => {
         if (!token) return
         if (isManual) setRefreshing(true)
+        if (token === 'demo') {
+            setData({
+                available: true,
+                status: 'en_route',
+                org_name: tenant?.name || 'Davide Chape',
+                org_logo: tenant?.logo_url || null,
+                org_primary_color: tenant?.primary_color || '#007EA7',
+                org_phone: '+32493370777',
+                site_lat: 50.8284,
+                site_lng: 4.3674,
+                site_city: 'Ixelles',
+                truck_lat: 50.7604,
+                truck_lng: 4.2754,
+                estimated_road_km: 14.2,
+                eta_minutes: 16,
+            })
+            setLastUpdated(new Date())
+            setLoading(false)
+            setRefreshing(false)
+            return
+        }
         const isLocalHost = typeof window !== 'undefined' && (
             window.location.hostname === 'localhost' ||
             window.location.hostname === '127.0.0.1' ||
@@ -500,9 +534,9 @@ export default function PublicLiveTrack() {
         return () => { cancelled = true }
     }, [isEnRoute, data?.truck_lat, data?.truck_lng, data?.site_lat, data?.site_lng])
 
-    // On localhost ?preview=en_route ONLY: smoothly drive the truck along the real OSRM road route so user can see Uber-style movement
+    // On /track/demo or localhost ?preview=en_route: smoothly drive the truck along the real OSRM road route
     useEffect(() => {
-        if (!isLocalPreview || !osrmRoute?.points || osrmRoute.points.length < 3) return
+        if (!isDemoMode || !osrmRoute?.points || osrmRoute.points.length < 3) return
         setDemoIndex(0)
         const totalPts = osrmRoute.points.length
         const step = Math.max(1, Math.floor(totalPts / 80))
@@ -513,7 +547,7 @@ export default function PublicLiveTrack() {
             })
         }, 900)
         return () => clearInterval(id)
-    }, [isLocalPreview, osrmRoute?.points])
+    }, [isDemoMode, osrmRoute?.points])
 
     const c = COPY[lang] || COPY.fr
 
@@ -524,24 +558,24 @@ export default function PublicLiveTrack() {
 
     const truckPos = useMemo(() => {
         if (!isEnRoute) return null
-        if (isLocalPreview && osrmRoute?.points && osrmRoute.points.length >= 2) {
+        if (isDemoMode && osrmRoute?.points && osrmRoute.points.length >= 2) {
             const idx = Math.min(demoIndex, osrmRoute.points.length - 1)
             return osrmRoute.points[idx]
         }
         return [Number(data.truck_lat), Number(data.truck_lng)]
-    }, [isEnRoute, isLocalPreview, osrmRoute, demoIndex, data?.truck_lat, data?.truck_lng])
+    }, [isEnRoute, isDemoMode, osrmRoute, demoIndex, data?.truck_lat, data?.truck_lng])
 
     const activeRoutePoints = useMemo(() => {
         if (!isEnRoute || !truckPos || !sitePos) return null
         if (osrmRoute?.points && osrmRoute.points.length >= 2) {
-            if (isLocalPreview) {
+            if (isDemoMode) {
                 const idx = Math.min(demoIndex, osrmRoute.points.length - 2)
                 return osrmRoute.points.slice(idx)
             }
             return osrmRoute.points
         }
         return [truckPos, sitePos]
-    }, [isEnRoute, isLocalPreview, demoIndex, truckPos, sitePos, osrmRoute])
+    }, [isEnRoute, isDemoMode, demoIndex, truckPos, sitePos, osrmRoute])
 
     // Update smooth compass heading from route geometry or consecutive GPS positions
     useEffect(() => {
@@ -565,7 +599,7 @@ export default function PublicLiveTrack() {
         prevLivePosRef.current = truckPos
     }, [truckPos?.[0], truckPos?.[1], activeRoutePoints, sitePos])
 
-    const previewRatio = (isLocalPreview && osrmRoute?.points?.length > 1)
+    const previewRatio = (isDemoMode && osrmRoute?.points?.length > 1)
         ? Math.max(0.08, 1 - demoIndex / (osrmRoute.points.length - 1))
         : 1
     const baseEta = osrmRoute?.durationMin || data?.eta_minutes || null

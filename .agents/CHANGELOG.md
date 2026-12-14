@@ -1,5 +1,11 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-14 23:14 — Rută Demo Live `/track/demo` pe Producție (Midnight Liquid Glass + animație camion pe șosele)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Adăugat ruta dedicată `/track/demo` în `PublicLiveTrack.jsx` (fără a afecta tokenurile reale ale clienților, 0 interogări DB) pentru prezentări și testare direct pe telefon la `https://davidechape.pontaj.app/track/demo?lang=fr`.
+- **Fișiere:** `frontend/src/pages/public/PublicLiveTrack.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` OK (`5.50s`), Audit Gatekeeper 🟢 VERDE (6/6)
+
 ### 2026-12-14 22:18 — Poziție Live Camion pe Linkul Public al Clientului (`/confirm/:token`, strict azi & doar până la sosire)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
