@@ -1,7 +1,7 @@
 import MobileAgenda from "./MobileAgenda";
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, MapPin, Hand, Sun, CloudSun, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudSnow, CloudLightning, Loader2, AlertTriangle, Edit2, Trash2, Plus, CheckCircle2, Maximize2, Minimize2, Scan, Shrink, Truck, Building2, Star, Search, X, Move, Layers, MessageCircle, Send, Check, CheckCheck } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, MapPin, Hand, Sun, CloudSun, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudSnow, CloudLightning, Loader2, AlertTriangle, Edit2, Trash2, Plus, CheckCircle2, Maximize2, Minimize2, Scan, Shrink, Truck, Building2, Star, Search, X, Move, Layers, MessageCircle, Send, Check, CheckCheck, Copy } from 'lucide-react';
 import { format, addDays, startOfWeek, isSameDay, isSameWeek } from 'date-fns';
 import { ro, enUS, nl, fr, de } from 'date-fns/locale';
 import { useNavigate } from 'react-router-dom';
@@ -169,6 +169,7 @@ export default function ShortWorksCalendar({
     const [resizingOrder, setResizingOrder] = useState(null); // { id, duration }
     const [reminderModalOrder, setReminderModalOrder] = useState(null);
     const [reminderLang, setReminderLang] = useState('fr');
+    const [reminderMode, setReminderMode] = useState('reminder'); // 'reminder' | 'live_track'
     const [reminderText, setReminderText] = useState('');
     const [sendingReminder, setSendingReminder] = useState(false);
     const [togglingConfirm, setTogglingConfirm] = useState(false);
@@ -311,13 +312,35 @@ export default function ShortWorksCalendar({
         return `Bonjour ${clientName},\n\nNous vous rappelons que vos travaux de chape sont planifiés pour le ${dateFormatted}.\n\nVous pouvez répondre directement à ce message WhatsApp :\n✅ Répondez OK pour confirmer la date\n📅 Répondez REPORT + la date souhaitée (ex: REPORT 28.11 ou 2 déc) pour demander une autre date (sous réserve de confirmation par notre équipe)\n❌ Répondez ANNULER pour annuler l'intervention\n\n🔗 Ou gérez votre rendez-vous en ligne :\n${confirmUrl}\n\nCordialement,\nL'équipe Davide Chape`;
     };
 
+    const getLiveTrackUrl = (wo, langCode) => {
+        const trackKey = wo?.token || wo?.id;
+        return `https://davidechape.pontaj.app/track/${trackKey}?lang=${langCode}`;
+    };
+
+    const buildLiveTrackMessage = (wo, langCode) => {
+        const clientName = (wo.client_name && wo.client_name !== 'None') ? wo.client_name : (wo.title || 'Client');
+        const trackUrl = getLiveTrackUrl(wo, langCode);
+        if (langCode === 'nl') {
+            return `Hallo ${clientName},\n\nOns team is onderweg naar uw werf! 🚛\n\nVolg de aankomst van onze vrachtwagen live op de kaart (tijdelijke link, enkel vandaag geldig tot aankomst) :\n${trackUrl}\n\nMet vriendelijke groet,\nHet Davide Chape Team`;
+        }
+        if (langCode === 'en') {
+            return `Hello ${clientName},\n\nOur team is on the way to your site! 🚛\n\nTrack our truck's arrival live on the map (temporary link, valid today only until arrival):\n${trackUrl}\n\nBest regards,\nThe Davide Chape Team`;
+        }
+        return `Bonjour ${clientName},\n\nNotre équipe est en route vers votre chantier ! 🚛\n\nSuivez l'arrivée de notre camion en direct sur la carte (lien temporaire, valable uniquement aujourd'hui jusqu'à l'arrivée) :\n${trackUrl}\n\nCordialement,\nL'équipe Davide Chape`;
+    };
+
     const handleOpenReminderModal = (wo, e) => {
         e.stopPropagation();
         e.preventDefault();
         const rawLang = (wo.client_language || 'fr').toLowerCase().split('-')[0].trim();
         const initLang = ['fr', 'nl', 'en'].includes(rawLang) ? rawLang : 'fr';
+        const woDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0];
+        const todayStr = format(new Date(), 'yyyy-MM-dd');
+        const { isConfirmed } = getOrderReminderState(wo);
+        const initMode = (woDateStr === todayStr && isConfirmed) ? 'live_track' : 'reminder';
         setReminderLang(initLang);
-        setReminderText(buildReminderMessage(wo, initLang));
+        setReminderMode(initMode);
+        setReminderText(initMode === 'live_track' ? buildLiveTrackMessage(wo, initLang) : buildReminderMessage(wo, initLang));
         setReminderModalOrder(wo);
     };
 
@@ -325,14 +348,19 @@ export default function ShortWorksCalendar({
         if (!reminderModalOrder || !reminderText.trim() || sendingReminder) return;
         setSendingReminder(true);
         try {
+            const isLiveMode = reminderMode === 'live_track';
             await apiClient.post(`/admin/work-orders/${reminderModalOrder.id}/messages`, {
                 message: reminderText.trim(),
                 target_lang: 'none',
-                is_reminder: true
+                is_reminder: !isLiveMode
             });
-            setRemindedOrderIds(prev => new Set(prev).add(reminderModalOrder.id));
+            if (!isLiveMode) {
+                setRemindedOrderIds(prev => new Set(prev).add(reminderModalOrder.id));
+            }
             showToast(
-                t('planning.reminder_sent_success', 'Rappel envoyé au client par WhatsApp et Email !'),
+                isLiveMode
+                    ? t('planning.live_track_sent_success', 'Lien de suivi en direct envoyé au client !')
+                    : t('planning.reminder_sent_success', 'Rappel envoyé au client par WhatsApp et Email !'),
                 'success'
             );
             setReminderModalOrder(null);
@@ -785,17 +813,59 @@ export default function ShortWorksCalendar({
     }, [weeklyOrders]);
 
     const [bases, setBases] = useState([]);
-    const getDistanceTextForOrder = (wo) => {
+    const extractSegCity = (label) => {
+        if (!label) return '';
+        const trimmed = String(label).trim();
+        if (/^(baza|base|dépôt|depot)$/i.test(trimmed)) return trimmed;
+        const afterDash = trimmed.includes(' - ') ? trimmed.split(' - ').slice(1).join(' - ') : trimmed;
+        const city = formatAddressCityFirst(afterDash);
+        return city || trimmed;
+    };
+
+    const getDistanceInfoForOrder = (wo) => {
         // REGULĂ STRICTĂ: Totul se citește din baza de date
         const rawDist = wo.route_distance_km || (wo.prices?.distance_km ? parseFloat(wo.prices.distance_km) * 2 : 0);
-        if (!rawDist || rawDist === 0) return null;
-        
-        const dist = Math.round(rawDist);
+        const segs = Array.isArray(wo.route_segments) ? wo.route_segments : [];
+        if ((!rawDist || rawDist === 0) && segs.length === 0) return null;
+
         const orderIndex = teamDailyOrderIndices[wo.id] || 0;
-        
-        // Dacă e a doua (sau următoarea) lucrare pe ziua respectivă pentru această echipă, se adaugă '+'
-        const isLeg = orderIndex > 0; 
-        return isLeg ? `+ ${dist} km` : `${dist} km`;
+        const isLeg = orderIndex > 0;
+
+        // Build detailed hover tooltip from saved route_segments (e.g. "Namur → Perwez: 21 km · Baza: 55 km")
+        let tooltip = '';
+        if (segs.length > 0) {
+            const parts = segs
+                .filter(s => s && parseFloat(s.km) > 0)
+                .map(s => {
+                    const fromC = extractSegCity(s.from);
+                    const toC = extractSegCity(s.to);
+                    const kmR = Math.round(parseFloat(s.km));
+                    if (/^(baza|base|dépôt|depot)$/i.test(toC)) {
+                        return `${toC}: ${kmR} km`;
+                    }
+                    return `${fromC} → ${toC}: ${kmR} km`;
+                });
+            tooltip = parts.join(' · ');
+        }
+
+        // For 2nd+ job of the same team on the same day, show ONLY the leg distance from previous job -> this job
+        if (isLeg && segs.length > 0) {
+            const legSeg = segs.find(s => s && parseFloat(s.km) > 0 && !/^(baza|base|dépôt|depot)$/i.test(String(s.to || '').trim())) || segs[0];
+            const legKm = parseFloat(legSeg?.km) || 0;
+            if (legKm > 0) {
+                return {
+                    text: `+ ${Math.round(legKm)} km`,
+                    tooltip: tooltip || undefined,
+                };
+            }
+        }
+
+        const dist = Math.round(rawDist || segs.reduce((acc, s) => acc + (parseFloat(s?.km) || 0), 0));
+        if (!dist) return null;
+        return {
+            text: isLeg ? `+ ${dist} km` : `${dist} km`,
+            tooltip: tooltip || undefined,
+        };
     };
 
 
@@ -970,6 +1040,7 @@ export default function ShortWorksCalendar({
                     isPartner={isPartner}
                     getOrderReminderState={getOrderReminderState}
                     onOpenReminderModal={handleOpenReminderModal}
+                    todayPresence={todayPresence}
                     onOrderClick={(wo) => {
                         if (isSelectingForHolding) {
                             const dateStr = wo.start_date || wo.deadline_date;
@@ -1245,8 +1316,8 @@ export default function ShortWorksCalendar({
                     ))}
                 </div>
 
-                {/* Days Columns */}
-                <div className={`flex-1 ${showTwoWeeks ? 'min-w-[1280px]' : 'min-w-[700px]'}`}>
+                {/* Days Columns — generous minimum column width (~200px/day) so full client names fit comfortably */}
+                <div className={`flex-1 ${showTwoWeeks ? 'min-w-[2400px]' : 'min-w-[1320px]'}`}>
 
                     {/* Header: Days */}
                     <div className="grid border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 sticky top-0 z-30" style={{ gridTemplateColumns: gridColsTemplate }}>
@@ -1513,8 +1584,8 @@ export default function ShortWorksCalendar({
                                 }
                                 
                                 const baseLeftPercent = (startFr / totalFr) * 100;
-                                let leftValue = `calc(${baseLeftPercent}% + 5px)`;
-                                let widthValue = `calc(${(spanFr / totalFr) * 100}% - 10px)`;
+                                let leftValue = `calc(${baseLeftPercent}% + 3px)`;
+                                let widthValue = `calc(${(spanFr / totalFr) * 100}% - 6px)`;
                                 
                                 const overlappingWos = (dayOccupancy[wo.dayIndex] && dayOccupancy[wo.dayIndex][wo.rowStart]) || [wo.id];
                                 const overlapCount = overlappingWos.length;
@@ -1717,7 +1788,7 @@ export default function ShortWorksCalendar({
                                         {staticMapLoc && (
                                             <div 
                                                 className="absolute right-0 bottom-0 w-[62%] pointer-events-none overflow-hidden rounded-br-xl opacity-60 dark:opacity-18 mix-blend-multiply dark:mix-blend-normal dark:invert dark:hue-rotate-180 dark:contrast-125 z-0" 
-                                                style={{ top: hasGpsPill ? '46px' : '27px', WebkitMaskImage: 'linear-gradient(to right, transparent, black 52%)', maskImage: 'linear-gradient(to right, transparent, black 52%)' }}
+                                                style={{ top: '46px', WebkitMaskImage: 'linear-gradient(to right, transparent, black 52%)', maskImage: 'linear-gradient(to right, transparent, black 52%)' }}
                                             >
                                                 <img 
                                                     src={`https://static-maps.yandex.ru/1.x/?ll=${lng},${lat}&size=400,300&z=14&l=map`} 
@@ -1729,16 +1800,16 @@ export default function ShortWorksCalendar({
                                             </div>
                                         )}
                                         <div className="flex flex-col flex-1 w-full relative z-10 justify-between">
-                                            {/* TOP HEADER: Name + Surface (+ clean GPS status sub-row on TODAY cards) */}
-                                            <div className={`flex flex-col -mx-1.5 -mt-1.5 px-1.5 border-b rounded-t-xl ${hasGpsPill ? 'py-1.5 gap-1' : 'py-1'}`} style={{ backgroundColor: borderLeftColorVal + '38', borderColor: borderLeftColorVal + '80' }}>
-                                                <div className="flex items-center justify-between gap-1 min-w-0">
-                                                    <div className="flex items-center gap-1 min-w-0 flex-1">
+                                            {/* TOP HEADER: Uniform height & top-aligned name + m² across ALL cards (past, today, future) */}
+                                            <div className="flex flex-col justify-start gap-1 -mx-1.5 -mt-1.5 px-1.5 py-1.5 min-h-[46px] border-b rounded-t-xl" style={{ backgroundColor: borderLeftColorVal + '38', borderColor: borderLeftColorVal + '80' }}>
+                                                <div className="flex items-start justify-between gap-1.5 min-w-0">
+                                                    <div className="flex items-start gap-1 min-w-0 flex-1">
                                                         {isCompleted ? (
-                                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                                                         ) : isExternalSource ? (
-                                                            <div className="w-2 h-2 rounded-full shrink-0 shadow-sm" style={{ backgroundColor: clientColorHex }} title="Sursă externă / Partener" />
+                                                            <div className="w-2 h-2 rounded-full shrink-0 shadow-sm mt-1" style={{ backgroundColor: clientColorHex }} title="Sursă externă / Partener" />
                                                         ) : null}
-                                                        <span className="text-[12px] font-extrabold text-slate-950 dark:text-white tracking-tight leading-[1.12] line-clamp-1 truncate">
+                                                        <span className="text-[12px] font-extrabold text-slate-950 dark:text-white tracking-tight leading-[1.15] break-words">
                                                             {(wo.client_name && wo.client_name !== 'None' ? wo.client_name : wo.title)}
                                                         </span>
                                                     </div>
@@ -1809,15 +1880,15 @@ export default function ShortWorksCalendar({
                                                 })()}
                                             </div>
 
-                                            {/* WhatsApp Reminder Button (4 states: Netrimis / Trimis / Confirmat / Alertă Reprogramare sau Anulare) — ONLY for today/future non-completed orders */}
-                                            {!isPartner && !isCompleted && !isPast && (() => {
+                                            {/* WhatsApp Reminder Button — hidden on past, completed/closed, cancelled, or GPS-arrived/done orders */}
+                                            {!isPartner && !isCompleted && wo.status !== 'done' && wo.status !== 'cancelled' && !isPast && gpsPres?.state !== 'departed' && gpsPres?.state !== 'at_site' && (() => {
                                                 const { isConfirmed, isSent, issueType, requestedDate } = getOrderReminderState(wo);
                                                 return (
                                                     <button
                                                         type="button"
                                                         onMouseDown={(e) => e.stopPropagation()}
                                                         onClick={(e) => handleOpenReminderModal(wo, e)}
-                                                        className={`absolute right-0 ${hasGpsPill ? 'top-[47px]' : 'top-[28px]'} z-20 w-[26px] h-[26px] rounded-lg flex items-center justify-center transition-all shadow-sm cursor-pointer border ${
+                                                        className={`absolute right-0 top-[47px] z-20 w-[26px] h-[26px] rounded-lg flex items-center justify-center transition-all shadow-sm cursor-pointer border ${
                                                             issueType
                                                                 ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 ring-1 ring-white/90 animate-pulse'
                                                                 : isConfirmed
@@ -1928,17 +1999,20 @@ export default function ShortWorksCalendar({
                                                         ) : null;
                                                     })()}
                                                     {(() => {
-                                                        const distText = getDistanceTextForOrder(wo);
-                                                        return distText ? (
-                                                            <span className="text-[11px] text-fuchsia-700 dark:text-fuchsia-300 font-extrabold bg-white/90 dark:bg-slate-900/80 px-1.5 py-0.5 rounded border border-fuchsia-200/70 dark:border-fuchsia-800/40 shadow-2xs tabular-nums leading-none whitespace-nowrap">
-                                                                {distText}
+                                                        const distInfo = getDistanceInfoForOrder(wo);
+                                                        return distInfo ? (
+                                                            <span
+                                                                title={distInfo.tooltip}
+                                                                className="text-[11px] text-fuchsia-700 dark:text-fuchsia-300 font-extrabold bg-white/90 dark:bg-slate-900/80 px-1.5 py-0.5 rounded border border-fuchsia-200/70 dark:border-fuchsia-800/40 shadow-2xs tabular-nums leading-none whitespace-nowrap"
+                                                            >
+                                                                {distInfo.text}
                                                             </span>
                                                         ) : null;
                                                     })()}
                                                 </div>
                                                 
                                                 <div className="flex items-center shrink-0">
-                                                    {!isCompleted && (
+                                                    {!isCompleted && wo.status !== 'done' && wo.status !== 'cancelled' && gpsPres?.state !== 'departed' && (
                                                         <span className="text-[11px] text-slate-900 dark:text-slate-100 font-extrabold bg-white/90 dark:bg-slate-900/80 px-1.5 py-0.5 rounded border border-slate-200/80 dark:border-slate-700/60 shadow-2xs leading-none">
                                                             <WeatherWidget lat={wo.site_latitude || 50.8503} lon={wo.site_longitude || 4.3517} dateStr={(wo.start_date || wo.deadline_date) + (wo.start_time ? `T${wo.start_time}` : '')} compact={true} />
                                                         </span>
@@ -2282,8 +2356,62 @@ export default function ShortWorksCalendar({
                                 );
                             })()}
 
+                            {/* Mode Switcher: Reminder vs Live Truck Position (Uber-style dedicated page) */}
+                            <div className="grid grid-cols-2 gap-1 p-1 mt-3.5 rounded-[12px] bg-slate-100 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setReminderMode('reminder');
+                                        setReminderText(buildReminderMessage(reminderModalOrder, reminderLang));
+                                    }}
+                                    className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                        reminderMode === 'reminder'
+                                            ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-2xs'
+                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                    }`}
+                                >
+                                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="truncate">{t('planning.whatsapp_mode_reminder', 'Rappel & Confirmation')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setReminderMode('live_track');
+                                        setReminderText(buildLiveTrackMessage(reminderModalOrder, reminderLang));
+                                    }}
+                                    className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                        reminderMode === 'live_track'
+                                            ? 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 shadow-2xs'
+                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                    }`}
+                                >
+                                    <Truck className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="truncate">{t('planning.whatsapp_mode_live_track', 'Position Live (Uber)')}</span>
+                                </button>
+                            </div>
+
+                            {reminderMode === 'live_track' && (
+                                <div className="mt-2.5 px-2.5 py-2 rounded-[10px] bg-sky-500/10 border border-sky-500/25 flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-semibold text-sky-900 dark:text-sky-200 leading-snug">
+                                        {t('planning.live_track_temp_hint', "Page dédiée sans prix — valable uniquement le jour du chantier jusqu'à l'arrivée du camion.")}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const url = getLiveTrackUrl(reminderModalOrder, reminderLang);
+                                            navigator.clipboard?.writeText(url);
+                                            showToast(t('planning.live_link_copied', 'Lien live copié !'), 'success');
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-sky-50 border border-sky-300/80 dark:border-sky-600/60 text-sky-700 dark:text-sky-300 text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                    >
+                                        <Copy className="w-3 h-3" />
+                                        <span>{t('planning.copy_live_link', 'Copier le lien')}</span>
+                                    </button>
+                                </div>
+                            )}
+
                             {/* Language Switcher (FR | NL | EN) */}
-                            <div className="flex items-center justify-between mt-4 mb-2">
+                            <div className="flex items-center justify-between mt-3.5 mb-2">
                                 <span className="text-[11.5px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                                     {t('planning.reminder_language', 'Langue du message')}
                                 </span>
@@ -2298,7 +2426,11 @@ export default function ShortWorksCalendar({
                                             type="button"
                                             onClick={() => {
                                                 setReminderLang(l.code);
-                                                setReminderText(buildReminderMessage(reminderModalOrder, l.code));
+                                                setReminderText(
+                                                    reminderMode === 'live_track'
+                                                        ? buildLiveTrackMessage(reminderModalOrder, l.code)
+                                                        : buildReminderMessage(reminderModalOrder, l.code)
+                                                );
                                             }}
                                             className={`min-w-[44px] h-6 px-2.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
                                                 reminderLang === l.code
@@ -2340,8 +2472,12 @@ export default function ShortWorksCalendar({
                                     <Loader2 className="w-4 h-4 animate-spin" />
                                 ) : (
                                     <>
-                                        <Send className="w-3.5 h-3.5" />
-                                        <span>{t('planning.send_reminder_btn', 'Envoyer le rappel')}</span>
+                                        {reminderMode === 'live_track' ? <Truck className="w-4 h-4" /> : <Send className="w-3.5 h-3.5" />}
+                                        <span>
+                                            {reminderMode === 'live_track'
+                                                ? t('planning.send_live_track_btn', 'Envoyer le suivi live')
+                                                : t('planning.send_reminder_btn', 'Envoyer le rappel')}
+                                        </span>
                                     </>
                                 )}
                             </button>

@@ -777,7 +777,32 @@
     "average": "Durchschnitt:",
     "km": "Kilometer",
     "team_report_title": "Team-Vergleichsbericht",
-    "company_analysis": "Berichte & Vergleichsanalyse"
+    "company_analysis": "Berichte & Vergleichsanalyse",
+    "gps_tab_label": "GPS: Dauer & Km",
+    "gps_title": "Tatsächliche Baustellendauer & Reale Km (GPS) vs. Geschätzt",
+    "gps_subtitle": "Reale Stunden vor Ort (Wartezeitnachweis), Durchschnittsdauer/Baustelle und reale Flespi-km vs. Angebote.",
+    "gps_avg_duration": "Ø Dauer / Baustelle",
+    "gps_avg_productivity": "Ø Produktivität",
+    "gps_real_vs_est_km": "Reale km (GPS) vs. geschätzt",
+    "gps_km_diff": "Kilometerdifferenz",
+    "gps_sub_orders": "Reale Dauer pro Baustelle",
+    "gps_sub_vehicles": "Reale vs. Geschätzte Km (LKW)",
+    "gps_retention_note": "Flespi GPS-Verlauf umfasst die letzten 14 Tage",
+    "gps_verified_jobs": "GPS-bestätigte Aufträge",
+    "gps_col_order": "Auftrag / Kunde",
+    "gps_col_date": "Datum",
+    "gps_col_interval": "GPS-Zeitraum",
+    "gps_col_duration": "Reale Dauer",
+    "gps_col_productivity": "Fläche / Rate",
+    "gps_col_est_km": "Gesch. Km",
+    "gps_col_vehicle": "LKW / Team",
+    "gps_col_jobs": "GPS-Aufträge",
+    "gps_col_avg_time": "Ø / Baustelle",
+    "gps_col_real_km": "Reale Km (GPS)",
+    "gps_col_diff_km": "Km-Differenz",
+    "gps_other_truck": "Anderer LKW",
+    "gps_no_data": "Keine GPS-Daten für den gewählten Zeitraum.",
+    "gps_loading": "Flespi GPS-Daten werden berechnet..."
   },
   "auth": {
     "login": "Anmelden",
@@ -2987,7 +3012,14 @@
     "gps_departed_done": "Team war vor Ort und ist bereits abgefahren (GPS)",
     "gps_en_route": "Unterwegs",
     "gps_en_route_tip": "Team ist unterwegs zur Baustelle (GPS)",
-    "gps_done_pill": "Fertig"
+    "gps_done_pill": "Fertig",
+    "whatsapp_mode_reminder": "Erinnerung & Bestätigung",
+    "whatsapp_mode_live_track": "Live-Position (Uber)",
+    "send_live_track_btn": "Live-Tracking senden",
+    "live_track_sent_success": "Live-Tracking-Link an den Kunden gesendet!",
+    "copy_live_link": "Link kopieren",
+    "live_link_copied": "Live-Link kopiert!",
+    "live_track_temp_hint": "Eigene Karten-Seite ohne Preise — nur am Einsatztag bis zur Ankunft gültig."
   },
   "calculator": {
     "address_placeholder": "Vollständige Baustellenadresse",
@@ -3522,6 +3554,16 @@
     "new_quote_title": "Neues Angebot",
     "new_quote_subtitle": "Neues ausstehendes Angebot",
     "route_today_prefix": "Route heute",
-    "estimated_short": "geschätzt"
+    "estimated_short": "geschätzt",
+    "today_sites_title": "Heutige Baustellen",
+    "done_short": "fertig",
+    "completed_of_total": "abgeschlossen",
+    "in_progress_short": "in Arbeit",
+    "en_route_short": "Unterwegs",
+    "upcoming_short": "Geplant",
+    "est_short": "ca.",
+    "no_jobs_today": "Heute keine Baustellen geplant",
+    "open_planning": "Planung",
+    "team_rate_tooltip": "Geschätzt nach Teamleistung"
   }
 }

@@ -85,6 +85,7 @@ const EmployeeInventory = lazy(() => import('./pages/employee/EmployeeInventory'
 const WorkerOrdersPage = lazy(() => import('./pages/employee/WorkerOrdersPage'))
 const EmployeeFleetMap = lazy(() => import('./pages/employee/EmployeeFleetMap'))
 const WorkOrderConfirm = lazy(() => import('./pages/public/WorkOrderConfirm'))
+const PublicLiveTrack = lazy(() => import('./pages/public/PublicLiveTrack'))
 const QuoteCalculator = lazy(() => import('./pages/public/QuoteCalculator'))
 import EmployeeLayout from './components/layout/EmployeeLayout'
 import { DialogOverlay } from './components/ui/DialogOverlay'
@@ -383,6 +384,7 @@ function App() {
 
                     {/* Public Order Routes */}
                     <Route path="/confirm/:token" element={<WorkOrderConfirm />} />
+                    <Route path="/track/:token" element={<PublicLiveTrack />} />
                     <Route path="/public/quotes/:token/pdf" element={<DevisView />} />
                     <Route path="/calculator" element={<PublicCalculator />} />
 

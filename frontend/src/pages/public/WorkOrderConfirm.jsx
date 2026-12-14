@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { FileText, CheckCircle2, ClipboardList, MapPin, Calendar, User, AlertCircle, Loader2, Pen, RotateCcw, Camera, Paperclip, X, ChevronLeft, ChevronRight, MessageSquare, Send, Trash2, Smile, Edit2, ShieldAlert, ExternalLink } from 'lucide-react'
+import { FileText, CheckCircle2, ClipboardList, MapPin, Calendar, User, AlertCircle, Loader2, Pen, RotateCcw, Camera, Paperclip, X, ChevronLeft, ChevronRight, MessageSquare, Send, Trash2, Smile, Edit2, ShieldAlert, ExternalLink, Truck } from 'lucide-react'
 import DocumentPreviewModal from '../../components/DocumentPreviewModal'
 import api from '../../lib/api'
 import MapView from '../../components/MapView'
@@ -179,6 +179,9 @@ const LANG_DICT = {
         noMessages: 'No messages yet.',
         writeMessage: 'Write to Davide Chape...',
         you: 'You (Client)',
+        truckEnRoute: 'Our team is on the way',
+        truckArrived: 'Our team has arrived on site',
+        etaApprox: 'approx.',
     },
     fr: {
         workOrder: 'Bon de travail',
@@ -241,6 +244,9 @@ const LANG_DICT = {
         noMessages: 'Aucun message pour le moment.',
         writeMessage: 'Écrivez à Davide Chape...',
         you: 'Vous (Client)',
+        truckEnRoute: 'Votre équipe est en route',
+        truckArrived: 'Votre équipe est arrivée sur place',
+        etaApprox: 'env.',
     },
     de: {
         workOrder: 'Arbeitsauftrag',
@@ -300,6 +306,9 @@ const LANG_DICT = {
         noMessages: 'Noch keine Nachrichten.',
         writeMessage: 'Schreiben Sie an Davide Chape...',
         you: 'Sie (Kunde)',
+        truckEnRoute: 'Unser Team ist unterwegs',
+        truckArrived: 'Unser Team ist vor Ort eingetroffen',
+        etaApprox: 'ca.',
     },
     nl: {
         workOrder: 'Werkbon',
@@ -359,6 +368,9 @@ const LANG_DICT = {
         noMessages: 'Nog geen berichten.',
         writeMessage: 'Schrijf naar Davide Chape...',
         you: 'U (Klant)',
+        truckEnRoute: 'Ons team is onderweg',
+        truckArrived: 'Ons team is ter plaatse aangekomen',
+        etaApprox: 'ong.',
     },
     ru: {
         workOrder: 'Заказ-наряд',
@@ -404,6 +416,9 @@ const LANG_DICT = {
         noMessages: 'Нет сообщений.',
         writeMessage: 'Напишите Davide Chape...',
         you: 'Вы (Клиент)',
+        truckEnRoute: 'Наша бригада в пути',
+        truckArrived: 'Наша бригада прибыла на объект',
+        etaApprox: 'ок.',
     }
 }
 
@@ -539,6 +554,54 @@ export default function WorkOrderConfirm({ hideMap = false }) {
     // Address Edit
     const [isEditingAddress, setIsEditingAddress] = useState(false)
     const [editAddressData, setEditAddressData] = useState({ address: '', lat: null, lon: null })
+
+    // Live Truck Tracking (STRICTLY on the day of the intervention, ONLY until truck arrives <= 1 km)
+    const [liveTruckInfo, setLiveTruckInfo] = useState(null)
+
+    useEffect(() => {
+        if (!token || !order) return
+        if (['completed', 'cancelled', 'deleted', 'pending'].includes(order.status)) {
+            setLiveTruckInfo(null)
+            return
+        }
+        let todayBeStr = ''
+        try {
+            todayBeStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date())
+        } catch (_) {
+            todayBeStr = new Date().toISOString().split('T')[0]
+        }
+        const woStart = String(order.start_date || '').split('T')[0].split(' ')[0]
+        const woDead = String(order.deadline_date || '').split('T')[0].split(' ')[0]
+        if (woStart !== todayBeStr && woDead !== todayBeStr) {
+            setLiveTruckInfo(null)
+            return
+        }
+
+        let cancelled = false
+        let timerId = null
+
+        const fetchLiveTruck = async () => {
+            if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+            try {
+                const res = await api.get(`/public/work-orders/${token}/live-truck`)
+                if (cancelled || !res?.data) return
+                const info = res.data
+                setLiveTruckInfo(info)
+                // Stop polling immediately once arrived, completed, or not eligible today
+                if (['arrived', 'completed', 'not_today', 'unavailable'].includes(info.status) && timerId) {
+                    clearInterval(timerId)
+                    timerId = null
+                }
+            } catch (_) {}
+        }
+
+        fetchLiveTruck()
+        timerId = setInterval(fetchLiveTruck, 25000)
+        return () => {
+            cancelled = true
+            if (timerId) clearInterval(timerId)
+        }
+    }, [token, order?.id, order?.status, order?.start_date, order?.deadline_date])
 
     
     const translateItemName = (name, targetLang) => {
@@ -1300,8 +1363,40 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                                                 </button>
                                             )}
                                         </div>
+                                        {liveTruckInfo?.status === 'en_route' && liveTruckInfo?.available && (
+                                            <div className="mb-2.5 px-3 py-2 rounded-xl bg-sky-50 border border-sky-200/90 flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span className="w-6 h-6 rounded-full bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                                                        <Truck className="w-3.5 h-3.5" />
+                                                    </span>
+                                                    <span className="text-xs font-extrabold text-sky-900 truncate flex items-center gap-1.5">
+                                                        <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse shrink-0" />
+                                                        <span className="truncate">{t.truckEnRoute || 'Votre équipe est en route'}</span>
+                                                    </span>
+                                                </div>
+                                                <span className="text-[11.5px] font-black text-sky-700 bg-white px-2 py-0.5 rounded-full border border-sky-200 tabular-nums whitespace-nowrap shrink-0">
+                                                    ~{Math.round(liveTruckInfo.estimated_road_km || 0)} km · {t.etaApprox || 'env.'} {liveTruckInfo.eta_minutes} min
+                                                </span>
+                                            </div>
+                                        )}
+                                        {liveTruckInfo?.status === 'arrived' && (
+                                            <div className="mb-2.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200/90 flex items-center gap-2">
+                                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                                                <span className="text-xs font-extrabold text-emerald-800">
+                                                    {t.truckArrived || 'Votre équipe est arrivée sur place'}
+                                                </span>
+                                            </div>
+                                        )}
                                         <div className="rounded-[15px] overflow-hidden border border-slate-200/90 w-full flex-1 min-h-[190px]">
-                                            <MapView latitude={order.site_lat} longitude={order.site_lon} address={displayAddr} height="100%" zoom={15} markerType="pin" />
+                                            <MapView
+                                                latitude={order.site_lat}
+                                                longitude={order.site_lon}
+                                                address={displayAddr}
+                                                height="100%"
+                                                zoom={15}
+                                                markerType="pin"
+                                                liveTruck={liveTruckInfo?.available && liveTruckInfo?.status === 'en_route' ? { lat: liveTruckInfo.truck_lat, lng: liveTruckInfo.truck_lng } : null}
+                                            />
                                         </div>
                                     </div>
                                 );

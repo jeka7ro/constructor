@@ -54,7 +54,7 @@ function OsrmDistance({ lat1, lon1, lat2, lon2, label }) {
     return <span>• {distance} km {label}</span>;
 }
 
-export default function MobileAgenda({ orders, onOrderClick, currentDate, setCurrentDate, isHistory = false, showTeamName = true, isPartner = false, getOrderReminderState, onOpenReminderModal }) {
+export default function MobileAgenda({ orders, onOrderClick, currentDate, setCurrentDate, isHistory = false, showTeamName = true, isPartner = false, getOrderReminderState, onOpenReminderModal, todayPresence = null }) {
     const { t, i18n } = useTranslation();
     const isFrench = i18n.language === 'fr';
     const locale = isFrench ? fr : ro;
@@ -418,11 +418,18 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                                     </div>
                                                                 </div>
                                                                 <div className="shrink-0 flex items-center justify-end">
-                                                                    {(lat && lng) && (
-                                                                        <div className="scale-110 origin-right pr-1">
-                                                                            <WeatherWidget lat={lat} lon={lng} dateStr={wo.start_date || dateStr} />
-                                                                        </div>
-                                                                    )}
+                                                                    {(() => {
+                                                                        const isFinishedOrder = wo.status === 'completed' || wo.status === 'done' || wo.status === 'cancelled';
+                                                                        const woDateStrOnly = (wo.start_date || wo.deadline_date || '').split('T')[0];
+                                                                        const todayStrOnly = format(new Date(), 'yyyy-MM-dd');
+                                                                        const gpsState = (woDateStrOnly === todayStrOnly && todayPresence) ? todayPresence[String(wo.id)]?.state : null;
+                                                                        if (isFinishedOrder || gpsState === 'departed' || !(lat && lng)) return null;
+                                                                        return (
+                                                                            <div className="scale-110 origin-right pr-1">
+                                                                                <WeatherWidget lat={lat} lon={lng} dateStr={wo.start_date || dateStr} />
+                                                                            </div>
+                                                                        );
+                                                                    })()}
                                                                 </div>
                                                             </div>
 
@@ -476,10 +483,12 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                                     )}
                                                                 </div>
 
-                                                                {!isPartner && wo.status !== 'completed' && wo.status !== 'done' && getOrderReminderState && onOpenReminderModal && (() => {
+                                                                {!isPartner && wo.status !== 'completed' && wo.status !== 'done' && wo.status !== 'cancelled' && getOrderReminderState && onOpenReminderModal && (() => {
                                                                     const woDateStrOnly = (wo.start_date || wo.deadline_date || '').split('T')[0];
                                                                     const todayStrOnly = format(new Date(), 'yyyy-MM-dd');
                                                                     if (woDateStrOnly && woDateStrOnly < todayStrOnly) return null;
+                                                                    const gpsState = (woDateStrOnly === todayStrOnly && todayPresence) ? todayPresence[String(wo.id)]?.state : null;
+                                                                    if (gpsState === 'departed' || gpsState === 'at_site') return null;
                                                                     const { isConfirmed, isSent, issueType } = getOrderReminderState(wo);
                                                                     return (
                                                                         <button

@@ -10,8 +10,25 @@ import {
     Sparkles,
     Bell,
     X,
+    Check,
 } from 'lucide-react'
 import api from '../lib/api'
+
+function formatDurationCompact(minutes) {
+    const m = Math.max(0, Math.round(Number(minutes) || 0))
+    if (m < 60) return `${m}m`
+    const h = Math.floor(m / 60)
+    const rem = m % 60
+    return rem > 0 ? `${h}h ${rem}m` : `${h}h`
+}
+
+function getLocalTodayStr() {
+    const now = new Date()
+    const y = now.getFullYear()
+    const m = String(now.getMonth() + 1).padStart(2, '0')
+    const d = String(now.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+}
 
 function extractCityShort(address) {
     if (!address) return ''
@@ -72,6 +89,7 @@ export default function HeaderDynamicIsland() {
     const { t } = useTranslation()
     const navigate = useNavigate()
     const [isOpen, setIsOpen] = useState(false)
+    const [activeSectionTab, setActiveSectionTab] = useState('today') // 'today' | 'quotes'
     // On mobile (< 768px): stay strictly as a small circular icon, opening ONLY on click/tap
     const [isMobileViewport, setIsMobileViewport] = useState(() => {
         if (typeof window === 'undefined') return false
@@ -123,8 +141,14 @@ export default function HeaderDynamicIsland() {
         totalKmToday: 0,
         todayEstimatedKm: 0,
         todayJobsCount: 0,
+        todayDoneCount: 0,
+        todayLiveCount: 0,
+        todayDoneM2: 0,
         todayTotalM2: 0,
+        todayDonePct: 0,
+        todayLivePct: 0,
         todaySandTons: 0,
+        todayProgressJobs: [],
         pendingQuotesTotal: 0,
         recentPendingQuotes: [],
         latestQuote: null,
@@ -155,14 +179,15 @@ export default function HeaderDynamicIsland() {
 
     const fetchIslandData = useCallback(async () => {
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
-        const todayStr = new Date().toISOString().split('T')[0]
+        const todayStr = getLocalTodayStr()
 
         try {
-            const [resVeh, resMsgs, resPending, resToday] = await Promise.all([
+            const [resVeh, resMsgs, resPending, resToday, resPresence] = await Promise.all([
                 api.get('/admin/vehicles/live').catch(() => ({ data: [] })),
                 api.get('/admin/chat-notifications/unread').catch(() => ({ data: { unread_count: 0, messages: [] } })),
                 api.get('/admin/work-orders?status=draft,pending,confirmed&is_quote=true&slim=true').catch(() => ({ data: [] })),
                 api.get(`/admin/work-orders?start_date=${todayStr}&end_date=${todayStr}&slim=true`).catch(() => ({ data: { items: [] } })),
+                api.get('/admin/work-orders/today-presence').catch(() => ({ data: { presence: {}, productivity: {} } })),
             ])
 
             const vehicles = Array.isArray(resVeh.data) ? resVeh.data : []
@@ -219,10 +244,18 @@ export default function HeaderDynamicIsland() {
                 const dStr = (w.start_date || w.deadline_date || '').split('T')[0]
                 return dStr === todayStr && !['cancelled', 'pending'].includes(w.status)
             })
+            const presenceMap = (resPresence.data && typeof resPresence.data.presence === 'object' && resPresence.data.presence) || {}
+            const productivity = (resPresence.data && typeof resPresence.data.productivity === 'object' && resPresence.data.productivity) || {}
+            const globalRate = Number(productivity.global_sqm_per_hour) > 0 ? Number(productivity.global_sqm_per_hour) : 25.0
+            const byTeamRate = productivity.by_team_id || {}
+            const byVehRate = productivity.by_vehicle_name || {}
+
             const todayJobsCount = todayActiveJobs.length
             let calcTodayM2 = 0
             let calcTodaySandTons = 0
             let calcTodayKm = 0
+            const todayProgressJobs = []
+
             todayActiveJobs.forEach(w => {
                 const vols = Array.isArray(w.volumes) ? w.volumes : []
                 let jobSqm = 0
@@ -266,10 +299,90 @@ export default function HeaderDynamicIsland() {
                     jobKm = w.route_segments.reduce((s, seg) => s + (parseFloat(seg.km) || 0), 0) * 2
                 }
                 calcTodayKm += jobKm
+
+                const pres = presenceMap[String(w.id)] || null
+                const isManualDone = w.status === 'completed' || w.status === 'done'
+                const state = (isManualDone || pres?.state === 'departed')
+                    ? 'done'
+                    : pres?.state === 'at_site'
+                        ? 'live'
+                        : pres?.state === 'en_route'
+                            ? 'en_route'
+                            : 'planned'
+
+                const rawTeam = pres?.vehicle_name || w.team?.name || w.assigned_team_name || ''
+                const teamName = String(rawTeam).replace(/^echip[aă]\s*/i, '').trim()
+                const teamKeyLower = teamName.toLowerCase()
+                const assignedTeamId = w.assigned_team_id ? String(w.assigned_team_id) : ''
+                const teamRate = Number(byVehRate[teamKeyLower]) || Number(byTeamRate[assignedTeamId]) || globalRate
+
+                const roundedSqm = Math.round(jobSqm)
+                const estimatedMinutes = roundedSqm > 0
+                    ? Math.max(45, Math.round((roundedSqm / teamRate) * 60))
+                    : 120
+                const elapsedMinutes = pres?.elapsed_minutes ? Number(pres.elapsed_minutes) : null
+
+                let progressPct = 0
+                let isOvertime = false
+                if (state === 'done') {
+                    progressPct = 100
+                } else if (state === 'live') {
+                    if (elapsedMinutes && estimatedMinutes > 0) {
+                        const rawPct = Math.round((elapsedMinutes / estimatedMinutes) * 100)
+                        progressPct = Math.min(100, Math.max(6, rawPct))
+                        isOvertime = elapsedMinutes > estimatedMinutes * 1.15
+                    } else {
+                        progressPct = 20
+                    }
+                } else if (state === 'en_route') {
+                    progressPct = 8
+                }
+
+                todayProgressJobs.push({
+                    id: w.id,
+                    clientName: (w.client_name && w.client_name !== 'None') ? w.client_name : (w.title || 'Client'),
+                    city: extractCityShort(w.site_address || w.address),
+                    sqm: roundedSqm,
+                    startTime: w.start_time || '99:99',
+                    teamName,
+                    teamRate: Number(teamRate.toFixed(1)),
+                    state,
+                    progressPct,
+                    isOvertime,
+                    estimatedMinutes,
+                    elapsedMinutes,
+                    arrivedAt: pres?.arrived_at || null,
+                    departedAt: pres?.departed_at || null,
+                    estimatedRoadKm: pres?.estimated_road_km ? Math.round(pres.estimated_road_km) : null,
+                })
             })
+
+            const stateOrder = { live: 0, en_route: 1, planned: 2, done: 3 }
+            todayProgressJobs.sort((a, b) => {
+                const diff = (stateOrder[a.state] ?? 9) - (stateOrder[b.state] ?? 9)
+                if (diff !== 0) return diff
+                return String(a.startTime).localeCompare(String(b.startTime))
+            })
+
             const todayTotalM2 = Math.round(calcTodayM2)
             const todaySandTons = Number(calcTodaySandTons.toFixed(1))
             const todayEstimatedKm = Math.round(calcTodayKm)
+            const todayDoneCount = todayProgressJobs.filter(j => j.state === 'done').length
+            const todayLiveCount = todayProgressJobs.filter(j => j.state === 'live').length
+            const todayDoneM2 = todayProgressJobs.filter(j => j.state === 'done').reduce((s, j) => s + j.sqm, 0)
+            const todayLiveWeightedM2 = todayProgressJobs
+                .filter(j => j.state === 'live')
+                .reduce((s, j) => s + (j.sqm * (j.progressPct / 100)), 0)
+
+            let todayDonePct = 0
+            let todayLivePct = 0
+            if (todayTotalM2 > 0) {
+                todayDonePct = Math.min(100, Math.round((todayDoneM2 / todayTotalM2) * 100))
+                todayLivePct = Math.min(100 - todayDonePct, Math.round((todayLiveWeightedM2 / todayTotalM2) * 100))
+            } else if (todayJobsCount > 0) {
+                todayDonePct = Math.min(100, Math.round((todayDoneCount / todayJobsCount) * 100))
+                todayLivePct = Math.min(100 - todayDonePct, Math.round((todayLiveCount / todayJobsCount) * 50))
+            }
 
             const newestMsgId = unreadMessages[0]?.id || unreadMessages[0]?.created_at || null
             const newestQuoteId = recentPendingQuotes[0]?.id || null
@@ -292,8 +405,14 @@ export default function HeaderDynamicIsland() {
                 totalKmToday,
                 todayEstimatedKm,
                 todayJobsCount,
+                todayDoneCount,
+                todayLiveCount,
+                todayDoneM2,
                 todayTotalM2,
+                todayDonePct,
+                todayLivePct,
                 todaySandTons,
+                todayProgressJobs,
                 pendingQuotesTotal,
                 recentPendingQuotes,
                 latestQuote,
@@ -359,46 +478,34 @@ export default function HeaderDynamicIsland() {
             : 'max-width 460ms cubic-bezier(0.32, 0.72, 0, 1), opacity 160ms ease-in, transform 460ms cubic-bezier(0.32, 0.72, 0, 1)',
     }
 
-    // Build broadcast notifications queue (prioritizing latest unread messages & latest pending quotes)
+    // Build summary headline (prioritize unread messages, then today's live site progress)
     const tickerItems = [
-        ...(summary.unreadMessages.slice(0, 2).map((msg, idx) => ({
+        ...(summary.unreadMessages.slice(0, 1).map((msg, idx) => ({
             key: `msg_${msg.id || idx}`,
             dotClass: 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.45)]',
             text: `${msg.work_order_title || msg.sender_name || 'Client'}: ${(msg.message || '').slice(0, 26)}`,
         }))),
-        ...(summary.unreadMessagesCount > 0
+        ...(summary.todayJobsCount > 0
             ? [{
-                key: 'unread_msgs_total',
-                dotClass: 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.45)]',
-                text: `${summary.unreadMessagesCount} ${t('dynamic_island.unread_msgs_short', 'messages non lus')}`,
-            }]
-            : []),
-        ...(summary.latestQuote
-            ? [{
-                key: 'latest_quote',
-                dotClass: 'bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.45)]',
-                text: `${t('dynamic_island.latest_quote_prefix', 'Dernier devis')}: ${summary.latestQuote.quote_number || ''}${summary.latestQuoteSqm > 0 ? ` · ${summary.latestQuoteSqm} m²` : ` · ${(summary.latestQuote.client_name || summary.latestQuote.title || '').slice(0, 14)}`}`,
+                key: 'today_progress',
+                dotClass: summary.todayLiveCount > 0
+                    ? 'bg-emerald-500 animate-pulse shadow-[0_0_6px_rgba(16,185,129,0.55)]'
+                    : 'bg-[#34C759] shadow-[0_0_6px_rgba(52,199,89,0.45)]',
+                text: `${t('dynamic_island.today', "Aujourd'hui")}: ${summary.todayDoneCount}/${summary.todayJobsCount} ${t('dynamic_island.done_short', 'faits')}${summary.todayLiveCount > 0 ? ` · ${summary.todayLiveCount} LIVE` : ` · ${summary.todayTotalM2} m²`}`,
             }]
             : []),
         ...(summary.pendingQuotesTotal > 0
             ? [{
                 key: 'pending_quotes',
-                dotClass: 'bg-violet-500 shadow-[0_0_6px_rgba(139,92,246,0.45)]',
+                dotClass: 'bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.45)]',
                 text: `${t('dynamic_island.pending', 'En attente')}: ${summary.pendingQuotesTotal} ${t('dynamic_island.quotes_short', 'devis')}`,
             }]
             : []),
         {
-            key: 'today_jobs',
+            key: 'today_jobs_fallback',
             dotClass: 'bg-[#34C759] shadow-[0_0_6px_rgba(52,199,89,0.45)]',
-            text: `${t('dynamic_island.today', "Aujourd'hui")}: ${summary.todayJobsCount} ${t('dynamic_island.jobs_short', 'chantiers')} · ${summary.todayTotalM2} m²`,
+            text: `${t('dynamic_island.today', "Aujourd'hui")}: ${summary.todayJobsCount} ${t('dynamic_island.jobs_short', 'chantiers')}`,
         },
-        ...(summary.todayEstimatedKm > 0
-            ? [{
-                key: 'today_est_km',
-                dotClass: 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.45)]',
-                text: `${t('dynamic_island.route_today_prefix', 'Traseu azi')}: ${summary.todayEstimatedKm} km ${t('dynamic_island.estimated_short', 'estimați')}`,
-            }]
-            : []),
     ]
 
     // Static ticker (no 5s automatic rotation — stays completely calm after initial refresh)
@@ -559,10 +666,19 @@ export default function HeaderDynamicIsland() {
                             {t('dynamic_island.today', "Aujourd'hui")}
                         </div>
                         <div className="mt-0.5 text-[17px] font-black tracking-tight text-slate-950 dark:text-white tabular-nums leading-tight">
-                            {summary.todayJobsCount} <span className="text-[12px] font-bold text-slate-700 dark:text-slate-300">{t('dynamic_island.jobs_short', 'chantiers')}</span>
+                            {summary.todayJobsCount > 0 ? (
+                                <>
+                                    <span className="text-emerald-600 dark:text-emerald-400">{summary.todayDoneCount}</span>
+                                    <span className="text-slate-400 dark:text-slate-500">/</span>
+                                    {summary.todayJobsCount}{' '}
+                                    <span className="text-[11.5px] font-bold text-slate-700 dark:text-slate-300">{t('dynamic_island.done_short', 'faits')}</span>
+                                </>
+                            ) : (
+                                <>0 <span className="text-[12px] font-bold text-slate-700 dark:text-slate-300">{t('dynamic_island.jobs_short', 'chantiers')}</span></>
+                            )}
                         </div>
                         <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 tabular-nums truncate">
-                            {summary.todayTotalM2} m² · {summary.todaySandTons} T {t('dynamic_island.sand_short', 'nisip')}
+                            {summary.todayTotalM2} m² · {summary.todaySandTons} T
                         </div>
                     </div>
 
@@ -657,61 +773,265 @@ export default function HeaderDynamicIsland() {
                     </div>
                 </div>
 
-                {/* 3. Latest Pending Quotes — True Apple iOS/macOS Inset Grouped List */}
+                {/* 3. Segmented Switcher: Azi (Today's Live Site Progress) / Devize (Pending Quotes) */}
                 <div>
-                    <div className="flex items-center justify-between px-1.5 mb-1.5">
-                        <span className="text-[12px] font-bold text-slate-800 dark:text-slate-200">
-                            {t('dynamic_island.latest_pending_quotes', 'Derniers devis en attente')}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => { closePopover(); navigate('/admin/quotes') }}
-                            className="text-[12px] font-bold text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300 cursor-pointer"
-                        >
-                            {t('dynamic_island.view_all', 'Voir tout')} ({summary.pendingQuotesTotal})
-                        </button>
+                    <div className="flex items-center justify-between gap-2 px-0.5 mb-2">
+                        <div className="inline-flex items-center rounded-[10px] bg-slate-200/85 dark:bg-slate-800 p-0.5 border border-slate-300/70 dark:border-slate-700/80">
+                            <button
+                                type="button"
+                                onClick={() => setActiveSectionTab('today')}
+                                className={`px-2.5 py-1 rounded-[8px] text-[11.5px] font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
+                                    activeSectionTab === 'today'
+                                        ? 'bg-white dark:bg-slate-700 text-slate-950 dark:text-white shadow-2xs'
+                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                                }`}
+                            >
+                                <span>{t('dynamic_island.today', "Aujourd'hui")}</span>
+                                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
+                                    activeSectionTab === 'today'
+                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-slate-300/70 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                                }`}>
+                                    {summary.todayJobsCount > 0 ? `${summary.todayDoneCount}/${summary.todayJobsCount}` : 0}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setActiveSectionTab('quotes')}
+                                className={`px-2.5 py-1 rounded-[8px] text-[11.5px] font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
+                                    activeSectionTab === 'quotes'
+                                        ? 'bg-white dark:bg-slate-700 text-slate-950 dark:text-white shadow-2xs'
+                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                                }`}
+                            >
+                                <span className="capitalize">{t('dynamic_island.quotes_short', 'Devis')}</span>
+                                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
+                                    activeSectionTab === 'quotes'
+                                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                        : 'bg-slate-300/70 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                                }`}>
+                                    {summary.pendingQuotesTotal}
+                                </span>
+                            </button>
+                        </div>
+
+                        {activeSectionTab === 'today' ? (
+                            <button
+                                type="button"
+                                onClick={() => { closePopover(); navigate('/admin/planning') }}
+                                className="text-[12px] font-bold text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300 cursor-pointer shrink-0"
+                            >
+                                {t('dynamic_island.open_planning', 'Planning')}
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => { closePopover(); navigate('/admin/quotes') }}
+                                className="text-[12px] font-bold text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300 cursor-pointer shrink-0 tabular-nums"
+                            >
+                                {t('dynamic_island.view_all', 'Voir tout')} ({summary.pendingQuotesTotal})
+                            </button>
+                        )}
                     </div>
-                    <div className="rounded-[14px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] divide-y divide-slate-200 dark:divide-slate-700 overflow-hidden">
-                        {summary.recentPendingQuotes.map(q => {
-                            const city = extractCityShort(q.site_address)
-                            const vol = q.volumes?.[0] || {}
-                            const isOnline = q.source_system === 'devis_online'
-                            const isWeR = q.source_system === 'calculator_public' || q.source_system === 'we-r'
-                            return (
-                                <div
-                                    key={q.id}
-                                    onClick={() => {
-                                        closePopover()
-                                        navigate(`/admin/work-orders/${q.id}`)
-                                    }}
-                                    className="px-3.5 py-2.5 hover:bg-slate-50 dark:hover:bg-white/[0.08] cursor-pointer transition-colors flex items-center justify-between gap-2.5"
-                                >
-                                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                                        <span
-                                            className={`w-2 h-2 rounded-full shrink-0 ${isWeR ? 'bg-amber-500' : isOnline ? 'bg-sky-500' : 'bg-slate-500'
-                                                }`}
-                                        />
-                                        <span className="text-[13px] font-bold text-slate-950 dark:text-white truncate">
-                                            {q.client_name || q.title || 'Client'}
+
+                    {activeSectionTab === 'today' ? (
+                    <div className="rounded-[14px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] overflow-hidden">
+                        {summary.todayProgressJobs.length === 0 ? (
+                            <div
+                                onClick={() => { closePopover(); navigate('/admin/planning') }}
+                                className="px-3.5 py-3 text-[12.5px] font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer transition-colors"
+                            >
+                                <span>{t('dynamic_island.no_jobs_today', "Aucun chantier planifié aujourd'hui")}</span>
+                                <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                            </div>
+                        ) : (
+                            <>
+                                {/* Overall Day Progress Bar */}
+                                <div className="px-3.5 py-2.5 bg-slate-50/75 dark:bg-slate-900/45 border-b border-slate-200 dark:border-slate-700">
+                                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold tabular-nums mb-1.5">
+                                        <span className="text-slate-700 dark:text-slate-200 truncate">
+                                            {summary.todayDoneCount}/{summary.todayJobsCount} {t('dynamic_island.completed_of_total', 'terminés')}
+                                            {summary.todayTotalM2 > 0 ? ` · ${summary.todayDoneM2}/${summary.todayTotalM2} m²` : ''}
                                         </span>
-                                        {city && (
-                                            <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 truncate">
-                                                · {city}
-                                            </span>
-                                        )}
+                                        <span className="text-emerald-700 dark:text-emerald-400 font-black shrink-0">
+                                            {Math.min(100, summary.todayDonePct + summary.todayLivePct)}%
+                                        </span>
                                     </div>
-                                    <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                                        {vol.quantity && (
-                                            <span className="text-[12px] font-bold text-slate-700 dark:text-slate-200">
-                                                {vol.quantity} m²{vol.thickness ? ` · ${vol.thickness} cm` : ''}
-                                            </span>
+                                    <div className="h-2 w-full rounded-full bg-slate-200/90 dark:bg-slate-700/80 overflow-hidden flex">
+                                        {summary.todayDonePct > 0 && (
+                                            <div
+                                                className="h-full bg-emerald-500 transition-all duration-500"
+                                                style={{ width: `${summary.todayDonePct}%` }}
+                                            />
                                         )}
-                                        <ChevronRight className="w-4 h-4 text-slate-500" />
+                                        {summary.todayLivePct > 0 && (
+                                            <div
+                                                className="h-full bg-sky-500/85 animate-pulse transition-all duration-500"
+                                                style={{ width: `${summary.todayLivePct}%` }}
+                                            />
+                                        )}
                                     </div>
                                 </div>
-                            )
-                        })}
+
+                                {/* Per-Job Progress List */}
+                                <div className="max-h-[250px] overflow-y-auto overscroll-contain divide-y divide-slate-200 dark:divide-slate-700">
+                                    {summary.todayProgressJobs.map(job => {
+                                        const isDone = job.state === 'done'
+                                        const isLive = job.state === 'live'
+                                        const isEnRoute = job.state === 'en_route'
+                                        const barColorClass = isDone
+                                            ? 'bg-emerald-500'
+                                            : isLive
+                                                ? (job.isOvertime ? 'bg-amber-500' : 'bg-sky-500')
+                                                : isEnRoute
+                                                    ? 'bg-rose-500'
+                                                    : 'bg-slate-300 dark:bg-slate-600'
+
+                                        let rightMeta = ''
+                                        if (isDone) {
+                                            const durStr = job.elapsedMinutes ? formatDurationCompact(job.elapsedMinutes) : ''
+                                            const spanStr = (job.arrivedAt && job.departedAt) ? `${job.arrivedAt}–${job.departedAt}` : ''
+                                            rightMeta = [job.teamName, spanStr || durStr, (spanStr && durStr) ? `(${durStr})` : ''].filter(Boolean).join(' · ')
+                                        } else if (isLive) {
+                                            const elap = job.elapsedMinutes ? formatDurationCompact(job.elapsedMinutes) : '—'
+                                            const est = formatDurationCompact(job.estimatedMinutes)
+                                            rightMeta = `${job.teamName ? `${job.teamName} · ` : ''}${elap} / ~${est}`
+                                        } else if (isEnRoute) {
+                                            const kmPart = job.estimatedRoadKm ? `~${job.estimatedRoadKm} km` : t('dynamic_island.en_route_short', 'En route')
+                                            rightMeta = `${job.teamName ? `${job.teamName} · ` : ''}${kmPart} · ${t('dynamic_island.est_short', 'est.')} ~${formatDurationCompact(job.estimatedMinutes)}`
+                                        } else {
+                                            rightMeta = `${job.teamName ? `${job.teamName} · ` : ''}${t('dynamic_island.est_short', 'est.')} ~${formatDurationCompact(job.estimatedMinutes)}`
+                                        }
+
+                                        const paceTitle = `${t('dynamic_island.team_rate_tooltip', "Estimé selon la cadence de l'équipe")}: ${job.teamRate} m²/h`
+
+                                        return (
+                                            <div
+                                                key={job.id}
+                                                onClick={() => {
+                                                    closePopover()
+                                                    navigate(`/admin/work-orders/${job.id}`)
+                                                }}
+                                                title={paceTitle}
+                                                className="px-3.5 py-2.5 hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer transition-colors"
+                                            >
+                                                <div className="flex items-center justify-between gap-2 min-w-0">
+                                                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                                        {isLive ? (
+                                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-black uppercase tracking-wide shrink-0 leading-none">
+                                                                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                                                LIVE
+                                                            </span>
+                                                        ) : isEnRoute ? (
+                                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-black uppercase tracking-wide shrink-0 leading-none">
+                                                                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                                                {t('dynamic_island.en_route_short', 'En route')}
+                                                            </span>
+                                                        ) : isDone ? (
+                                                            <span className="w-4 h-4 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                                                                <Check className="w-2.5 h-2.5 stroke-[3.2]" />
+                                                            </span>
+                                                        ) : (
+                                                            <span className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0 ml-1" />
+                                                        )}
+                                                        <span className="text-[12.5px] font-bold text-slate-950 dark:text-white truncate">
+                                                            {job.clientName}
+                                                        </span>
+                                                        {job.city && (
+                                                            <span className="text-[11.5px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                                                                · {job.city}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex items-center gap-1 shrink-0 tabular-nums">
+                                                        {job.sqm > 0 && (
+                                                            <span className="text-[11.5px] font-extrabold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                                                                {job.sqm} m²
+                                                            </span>
+                                                        )}
+                                                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                    </div>
+                                                </div>
+
+                                                {/* Individual Job Progress Bar + Team / Elapsed / Estimated Time */}
+                                                <div className="mt-1.5 flex items-center gap-2.5">
+                                                    <div className="flex-1 h-1.5 rounded-full bg-slate-200/85 dark:bg-slate-700/80 overflow-hidden">
+                                                        <div
+                                                            className={`h-full rounded-full transition-all duration-500 ${barColorClass}`}
+                                                            style={{ width: `${job.progressPct}%` }}
+                                                        />
+                                                    </div>
+                                                    <span className={`text-[10.5px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                                                        isLive
+                                                            ? (job.isOvertime ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-sky-700 dark:text-sky-300 font-bold')
+                                                            : isDone
+                                                                ? 'text-emerald-700 dark:text-emerald-400'
+                                                                : isEnRoute
+                                                                    ? 'text-rose-600 dark:text-rose-400 font-bold'
+                                                                    : 'text-slate-500 dark:text-slate-400'
+                                                    }`}>
+                                                        {rightMeta}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        )
+                                    })}
+                                </div>
+                            </>
+                        )}
                     </div>
+                    ) : (
+                    <div className="rounded-[14px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] divide-y divide-slate-200 dark:divide-slate-700 overflow-hidden max-h-[250px] overflow-y-auto overscroll-contain">
+                        {summary.recentPendingQuotes.length === 0 ? (
+                            <div
+                                onClick={() => { closePopover(); navigate('/admin/quotes') }}
+                                className="px-3.5 py-3 text-[12.5px] font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer transition-colors"
+                            >
+                                <span>{t('dynamic_island.latest_pending_quotes', 'Derniers devis en attente')} (0)</span>
+                                <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                            </div>
+                        ) : (
+                            summary.recentPendingQuotes.map(q => {
+                                const city = extractCityShort(q.site_address)
+                                const vol = q.volumes?.[0] || {}
+                                const isOnline = q.source_system === 'devis_online'
+                                const isWeR = q.source_system === 'calculator_public' || q.source_system === 'we-r'
+                                return (
+                                    <div
+                                        key={q.id}
+                                        onClick={() => {
+                                            closePopover()
+                                            navigate(`/admin/work-orders/${q.id}`)
+                                        }}
+                                        className="px-3.5 py-2.5 hover:bg-slate-50 dark:hover:bg-white/[0.08] cursor-pointer transition-colors flex items-center justify-between gap-2.5"
+                                    >
+                                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                                            <span
+                                                className={`w-2 h-2 rounded-full shrink-0 ${isWeR ? 'bg-amber-500' : isOnline ? 'bg-sky-500' : 'bg-slate-500'}`}
+                                            />
+                                            <span className="text-[13px] font-bold text-slate-950 dark:text-white truncate">
+                                                {q.client_name || q.title || 'Client'}
+                                            </span>
+                                            {city && (
+                                                <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                                                    · {city}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                                            {vol.quantity && (
+                                                <span className="text-[12px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                                    {vol.quantity} m²{vol.thickness ? ` · ${vol.thickness} cm` : ''}
+                                                </span>
+                                            )}
+                                            <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                                        </div>
+                                    </div>
+                                )
+                            })
+                        )}
+                    </div>
+                    )}
                 </div>
 
                 {/* 4. Upcoming Belgian Public Holidays — Moved from Calendar Bar into Dynamic Island */}

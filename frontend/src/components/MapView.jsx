@@ -50,7 +50,7 @@ const _globalMapRouteCache = {};
  * MapView — hartă read-only folosind Google Maps.
  * Dacă latitude/longitude sunt nule, geocodează automat `address` via Google Geocoder.
  */
-const MapView = ({ latitude, longitude, address, height = 300, zoom = 15, geofenceRadius, label, routeSegments, baseName, navButtons, sandStations = [], leftPanelContent, onRouteCalculated, teamColor = '#2563eb', markerType = 'truck', overlayTopRight, overlayBottomRight, overlayBottomLeft }) => {
+const MapView = ({ latitude, longitude, address, height = 300, zoom = 15, geofenceRadius, label, routeSegments, baseName, navButtons, sandStations = [], leftPanelContent, onRouteCalculated, teamColor = '#2563eb', markerType = 'truck', overlayTopRight, overlayBottomRight, overlayBottomLeft, liveTruck = null }) => {
     const { t } = useTranslation();
     const mapRef = useRef(null);
     const detailMapRef = useRef(null);
@@ -64,7 +64,10 @@ const MapView = ({ latitude, longitude, address, height = 300, zoom = 15, geofen
         detailMarker: null,
         directionsRenderer: null,
         sandStationMarkers: [],
-        infoWindow: null
+        infoWindow: null,
+        liveTruckMarker: null,
+        liveTruckLine: null,
+        liveTruckFitted: false
     });
 
     const [geocoding, setGeocoding] = useState(false);
@@ -120,12 +123,14 @@ const MapView = ({ latitude, longitude, address, height = 300, zoom = 15, geofen
     };
 
     const clearMapElements = () => {
-        const { marker, circle, baseMarker, detailMarker, directionsRenderer, sandStationMarkers, infoWindow } = elementsRef.current;
+        const { marker, circle, baseMarker, detailMarker, directionsRenderer, sandStationMarkers, infoWindow, liveTruckMarker, liveTruckLine } = elementsRef.current;
         if (marker) marker.setMap(null);
         if (circle) circle.setMap(null);
         if (baseMarker) baseMarker.setMap(null);
         if (detailMarker) detailMarker.setMap(null);
         if (directionsRenderer) directionsRenderer.setMap(null);
+        if (liveTruckMarker) liveTruckMarker.setMap(null);
+        if (liveTruckLine) liveTruckLine.setMap(null);
         if (infoWindow) infoWindow.close();
         sandStationMarkers.forEach(m => m.setMap(null));
         
@@ -136,7 +141,10 @@ const MapView = ({ latitude, longitude, address, height = 300, zoom = 15, geofen
             detailMarker: null,
             directionsRenderer: null,
             sandStationMarkers: [],
-            infoWindow: new window.google.maps.InfoWindow()
+            infoWindow: new window.google.maps.InfoWindow(),
+            liveTruckMarker: null,
+            liveTruckLine: null,
+            liveTruckFitted: false
         };
     };
 
@@ -457,6 +465,76 @@ const MapView = ({ latitude, longitude, address, height = 300, zoom = 15, geofen
             }
         }
     }, [latitude, longitude, address, zoom, geofenceRadius, routeSegmentsStr]);
+
+    // Smoothly render optional live approaching truck marker (client public link — today only, until arrival)
+    useEffect(() => {
+        if (!mapInstance.current || !window.google || !window.google.maps) return;
+        const tLat = liveTruck?.lat != null ? parseFloat(liveTruck.lat) : null;
+        const tLng = liveTruck?.lng != null ? parseFloat(liveTruck.lng) : null;
+        const sLat = latitude != null ? parseFloat(latitude) : null;
+        const sLng = longitude != null ? parseFloat(longitude) : null;
+
+        if (tLat == null || tLng == null || isNaN(tLat) || isNaN(tLng)) {
+            if (elementsRef.current.liveTruckMarker) {
+                elementsRef.current.liveTruckMarker.setMap(null);
+                elementsRef.current.liveTruckMarker = null;
+            }
+            if (elementsRef.current.liveTruckLine) {
+                elementsRef.current.liveTruckLine.setMap(null);
+                elementsRef.current.liveTruckLine = null;
+            }
+            if (elementsRef.current.liveTruckFitted && sLat != null && sLng != null && !isNaN(sLat) && !isNaN(sLng)) {
+                mapInstance.current.setCenter({ lat: sLat, lng: sLng });
+                mapInstance.current.setZoom(zoom);
+                elementsRef.current.liveTruckFitted = false;
+            }
+            return;
+        }
+
+        const truckPos = { lat: tLat, lng: tLng };
+        if (!elementsRef.current.liveTruckMarker) {
+            elementsRef.current.liveTruckMarker = new window.google.maps.Marker({
+                position: truckPos,
+                map: mapInstance.current,
+                icon: {
+                    url: getTruckSvg('#0284c7'),
+                    scaledSize: new window.google.maps.Size(38, 38),
+                    anchor: new window.google.maps.Point(19, 19),
+                },
+                zIndex: 999,
+            });
+        } else {
+            elementsRef.current.liveTruckMarker.setPosition(truckPos);
+        }
+
+        if (sLat != null && sLng != null && !isNaN(sLat) && !isNaN(sLng)) {
+            const path = [truckPos, { lat: sLat, lng: sLng }];
+            if (!elementsRef.current.liveTruckLine) {
+                elementsRef.current.liveTruckLine = new window.google.maps.Polyline({
+                    path,
+                    geodesic: true,
+                    strokeColor: '#0284c7',
+                    strokeOpacity: 0,
+                    icons: [{
+                        icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.75, scale: 3 },
+                        offset: '0',
+                        repeat: '14px',
+                    }],
+                    map: mapInstance.current,
+                });
+            } else {
+                elementsRef.current.liveTruckLine.setPath(path);
+            }
+
+            if (!elementsRef.current.liveTruckFitted) {
+                const bounds = new window.google.maps.LatLngBounds();
+                bounds.extend(truckPos);
+                bounds.extend({ lat: sLat, lng: sLng });
+                mapInstance.current.fitBounds(bounds, { top: 36, right: 36, bottom: 36, left: 36 });
+                elementsRef.current.liveTruckFitted = true;
+            }
+        }
+    }, [liveTruck?.lat, liveTruck?.lng, latitude, longitude, zoom]);
 
     // Render Sand Stations
     useEffect(() => {

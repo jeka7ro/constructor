@@ -52,6 +52,19 @@ _notified_today: set[tuple[str, str]] = set()
 _hydrated_date: str = ""
 _last_eval_ts: float = 0.0
 
+# Historical team/vehicle productivity cache (m²/hour from last 10 days of Flespi GPS visits)
+DEFAULT_SQM_PER_HOUR = 30.0
+_PRODUCTIVITY_TTL_SEC = 6 * 3600.0
+_productivity_lock = threading.Lock()
+_productivity_ts: float = 0.0
+_productivity_refreshing: bool = False
+_productivity_cache: dict = {
+    "global_sqm_per_hour": DEFAULT_SQM_PER_HOUR,
+    "by_team_id": {},
+    "by_vehicle_name": {},
+    "sample_jobs": 0,
+}
+
 
 def _belgium_now() -> datetime:
     try:
@@ -303,7 +316,9 @@ def _hydrate_today_from_flespi(db, today_str: str, wos, vehicles):
                             _today_presence[wo_id] = {
                                 "state": "at_site",
                                 "arrived_at": _hm_from_ts(ts_val),
+                                "arrived_ts": float(ts_val) if ts_val is not None else time.time(),
                                 "departed_at": None,
+                                "departed_ts": None,
                                 "vehicle_id": v_id,
                                 "vehicle_name": v_name,
                                 "same_team": same_team,
@@ -322,6 +337,7 @@ def _hydrate_today_from_flespi(db, today_str: str, wos, vehicles):
                             if curr["state"] == "departed":
                                 curr["state"] = "at_site"
                                 curr["departed_at"] = None
+                                curr["departed_ts"] = None
                             curr["distance_km"] = round(d_km, 2)
                             curr["updated_ts"] = time.time()
                     elif d_km > DEPARTURE_RADIUS_KM and v_id in at_set:
@@ -329,6 +345,7 @@ def _hydrate_today_from_flespi(db, today_str: str, wos, vehicles):
                         if curr is not None and curr["state"] == "at_site" and len(at_set) == 0:
                             curr["state"] = "departed"
                             curr["departed_at"] = _hm_from_ts(ts_val)
+                            curr["departed_ts"] = float(ts_val) if ts_val is not None else time.time()
                             curr["distance_km"] = round(d_km, 2)
                             curr["updated_ts"] = time.time()
                             _notified_today.add((wo_id, "departed"))
@@ -422,7 +439,9 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                     _today_presence[wo_id] = {
                         "state": "at_site",
                         "arrived_at": now_hm,
+                        "arrived_ts": now_ts,
                         "departed_at": None,
+                        "departed_ts": None,
                         "vehicle_id": best_v["id"],
                         "vehicle_name": best_v["name"],
                         "same_team": best_same_team,
@@ -437,6 +456,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                     if curr["state"] == "departed":
                         curr["state"] = "at_site"
                         curr["departed_at"] = None
+                        curr["departed_ts"] = None
                     if (curr.get("is_crane") and not best_v["is_crane"]) or (not curr.get("same_team") and best_same_team and not best_v["is_crane"]):
                         curr["vehicle_id"] = best_v["id"]
                         curr["vehicle_name"] = best_v["name"]
@@ -453,6 +473,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                         break
                 curr["state"] = "departed"
                 curr["departed_at"] = now_hm
+                curr["departed_ts"] = now_ts
                 curr["distance_km"] = round(primary_dist, 2)
                 curr["updated_ts"] = now_ts
                 if allow_notifications and (wo_id, "departed") not in _notified_today:
@@ -519,17 +540,268 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
     return get_today_presence_snapshot()
 
 
+def _extract_wo_sqm(volumes, actual_surface_m2) -> float:
+    total = 0.0
+    if isinstance(volumes, list):
+        for v in volumes:
+            if not isinstance(v, dict):
+                continue
+            try:
+                q = float(v.get("actual_quantity") or v.get("quantity") or 0)
+                if q > 0:
+                    total += q
+            except Exception:
+                pass
+    if total <= 0 and actual_surface_m2:
+        try:
+            total = float(actual_surface_m2)
+        except Exception:
+            pass
+    return total
+
+
+def _refresh_productivity_rates_worker():
+    """
+    Background 6h refresher (read-only) computing real weighted m²/h per team & per vehicle
+    from the last 10 days of Flespi GPS visits. Never blocks HTTP requests.
+    """
+    global _productivity_ts, _productivity_refreshing, _productivity_cache
+    db = None
+    try:
+        import json
+        import httpx
+        from app.database import SessionLocal
+
+        flespi_token = os.getenv("FLESPI_TOKEN", "").strip()
+        if not flespi_token:
+            return
+
+        be_now = _belgium_now()
+        tz_be = be_now.tzinfo or timezone.utc
+        end_d = be_now.date()
+        start_d = end_d - timedelta(days=10)
+
+        db = SessionLocal()
+        wos = db.execute(
+            sqlt("""
+                SELECT id, start_date, deadline_date, site_latitude, site_longitude,
+                       volumes, actual_surface_m2, assigned_team_id, assigned_vehicle_id
+                FROM saas_app.work_orders
+                WHERE status NOT IN ('cancelled', 'pending', 'deleted')
+                  AND site_latitude IS NOT NULL
+                  AND site_longitude IS NOT NULL
+                  AND (
+                      (start_date >= :d_from AND start_date <= :d_to)
+                      OR (start_date IS NULL AND deadline_date >= :d_from AND deadline_date <= :d_to)
+                  )
+            """),
+            {"d_from": start_d, "d_to": end_d},
+        ).fetchall()
+
+        vehicles = db.execute(
+            sqlt("""
+                SELECT v.id, v.imei, v.name, v.type,
+                       COALESCE(t_direct.id, t_leader.id, recent_team.team_id) AS team_id,
+                       COALESCE(t_direct.name, t_leader.name, recent_team.team_name, u_direct.full_name, v.name) AS driver_name
+                FROM saas_app.vehicles v
+                LEFT JOIN saas_app.vehicle_user_assignments vua ON vua.vehicle_id = v.id AND vua.is_active = true
+                LEFT JOIN saas_app.users u_direct ON u_direct.id = vua.user_id
+                LEFT JOIN saas_app.team_members tm ON tm.user_id = vua.user_id AND tm.is_active = true
+                LEFT JOIN saas_app.teams t_direct ON t_direct.id = tm.team_id
+                LEFT JOIN saas_app.teams t_leader ON t_leader.team_leader_id = vua.user_id
+                LEFT JOIN (
+                    SELECT DISTINCT ON (wo.assigned_vehicle_id)
+                           wo.assigned_vehicle_id, t.id AS team_id, t.name AS team_name
+                    FROM saas_app.work_orders wo
+                    JOIN saas_app.teams t ON t.id = wo.assigned_team_id
+                    WHERE wo.created_at >= CURRENT_DATE - INTERVAL '14 days'
+                      AND wo.assigned_vehicle_id IS NOT NULL
+                    ORDER BY wo.assigned_vehicle_id, wo.created_at DESC
+                ) recent_team ON recent_team.assigned_vehicle_id = v.id
+                WHERE v.imei IS NOT NULL
+            """)
+        ).fetchall()
+
+        if not wos or not vehicles:
+            return
+
+        imei_to_veh = {str(v.imei): v for v in vehicles if v.imei}
+        ts_from = int(datetime(start_d.year, start_d.month, start_d.day, 0, 0, 0, tzinfo=tz_be).astimezone(timezone.utc).timestamp())
+        ts_to = int(time.time())
+
+        resp = httpx.get(
+            "https://flespi.io/gw/devices/all/messages",
+            headers={"Authorization": f"FlespiToken {flespi_token}", "Accept": "application/json"},
+            params={
+                "data": json.dumps({
+                    "from": ts_from,
+                    "to": ts_to,
+                    "fields": "ident,timestamp,position.latitude,position.longitude,position.speed",
+                })
+            },
+            timeout=12.0,
+        )
+        if resp.status_code != 200:
+            return
+
+        msgs = resp.json().get("result") or []
+        by_ident_day: dict[tuple[str, str], list[tuple[float, float, float, float]]] = {}
+        for m in msgs:
+            ident = str(m.get("ident") or "")
+            if ident not in imei_to_veh:
+                continue
+            la = m.get("position.latitude")
+            lo = m.get("position.longitude")
+            ts_val = m.get("timestamp")
+            if la is None or lo is None or ts_val is None:
+                continue
+            ts_f = float(ts_val)
+            day_str = datetime.fromtimestamp(ts_f, tz=timezone.utc).astimezone(tz_be).strftime("%Y-%m-%d")
+            by_ident_day.setdefault((ident, day_str), []).append((ts_f, float(la), float(lo), float(m.get("position.speed") or 0.0)))
+
+        for pts in by_ident_day.values():
+            pts.sort(key=lambda x: x[0])
+
+        team_totals: dict[str, list[float]] = {}  # team_id -> [total_m2, total_hours, count]
+        veh_totals: dict[str, list[float]] = {}   # vehicle_name_lower -> [total_m2, total_hours, count]
+        global_m2 = 0.0
+        global_hours = 0.0
+        sample_jobs = 0
+
+        for wo in wos:
+            sqm = _extract_wo_sqm(wo.volumes, wo.actual_surface_m2)
+            if sqm < 15.0:
+                continue
+            wo_d = wo.start_date or wo.deadline_date
+            d_str = str(wo_d)[:10] if wo_d else ""
+            if not d_str:
+                continue
+
+            best = None
+            for ident, v in imei_to_veh.items():
+                if _is_crane(v):
+                    continue
+                pts = by_ident_day.get((ident, d_str))
+                if not pts:
+                    continue
+                first_ts = None
+                last_at_ts = None
+                departed_ts = None
+                in_site = False
+                for ts_f, la, lo, spd in pts:
+                    d_km = _haversine_km(la, lo, wo.site_latitude, wo.site_longitude)
+                    if d_km <= ARRIVAL_RADIUS_KM and spd < ARRIVAL_MAX_SPEED_KMH:
+                        if first_ts is None:
+                            first_ts = ts_f
+                        last_at_ts = ts_f
+                        in_site = True
+                        departed_ts = None
+                    elif in_site and d_km > DEPARTURE_RADIUS_KM:
+                        in_site = False
+                        departed_ts = ts_f
+                if first_ts is not None and departed_ts is not None:
+                    dur_min = (departed_ts - first_ts) / 60.0
+                    if 20.0 <= dur_min <= 720.0:
+                        same_team = _vehicle_matches_wo_team(str(v.id), str(v.team_id) if v.team_id else None, wo)
+                        cand = (0 if same_team else 1, -dur_min, v, dur_min)
+                        if best is None or cand < best:
+                            best = cand
+
+            if best is not None:
+                _, _, v_obj, dur_min = best
+                hours = dur_min / 60.0
+                global_m2 += sqm
+                global_hours += hours
+                sample_jobs += 1
+                v_name_key = _clean_driver_name(v_obj.driver_name, v_obj.name or "").lower()
+                if v_name_key:
+                    vt = veh_totals.setdefault(v_name_key, [0.0, 0.0, 0.0])
+                    vt[0] += sqm
+                    vt[1] += hours
+                    vt[2] += 1
+                t_key = str(v_obj.team_id) if v_obj.team_id else (str(wo.assigned_team_id) if wo.assigned_team_id else "")
+                if t_key:
+                    tt = team_totals.setdefault(t_key, [0.0, 0.0, 0.0])
+                    tt[0] += sqm
+                    tt[1] += hours
+                    tt[2] += 1
+
+        if sample_jobs > 0 and global_hours > 0:
+            global_rate = round(max(15.0, min(85.0, global_m2 / global_hours)), 1)
+            by_team = {
+                tid: round(max(12.0, min(95.0, vals[0] / vals[1])), 1)
+                for tid, vals in team_totals.items()
+                if vals[1] > 0 and vals[2] >= 1
+            }
+            by_veh = {
+                vname: round(max(12.0, min(95.0, vals[0] / vals[1])), 1)
+                for vname, vals in veh_totals.items()
+                if vals[1] > 0 and vals[2] >= 1
+            }
+            with _productivity_lock:
+                _productivity_cache = {
+                    "global_sqm_per_hour": global_rate,
+                    "by_team_id": by_team,
+                    "by_vehicle_name": by_veh,
+                    "sample_jobs": sample_jobs,
+                }
+                _productivity_ts = time.time()
+    except Exception as exc:
+        logger.warning(f"Productivity background refresh skipped: {exc}")
+    finally:
+        if db is not None:
+            try:
+                db.close()
+            except Exception:
+                pass
+        with _productivity_lock:
+            _productivity_refreshing = False
+            if _productivity_ts == 0.0:
+                # Backoff 10 min on transient error before retrying
+                _productivity_ts = time.time() - _PRODUCTIVITY_TTL_SEC + 600.0
+
+
+def _maybe_trigger_productivity_refresh():
+    global _productivity_refreshing
+    now_ts = time.time()
+    with _productivity_lock:
+        if _productivity_refreshing or (now_ts - _productivity_ts) < _PRODUCTIVITY_TTL_SEC:
+            return
+        _productivity_refreshing = True
+    threading.Thread(target=_refresh_productivity_rates_worker, daemon=True).start()
+
+
+def get_productivity_snapshot() -> dict:
+    _maybe_trigger_productivity_refresh()
+    with _productivity_lock:
+        return {
+            "global_sqm_per_hour": _productivity_cache["global_sqm_per_hour"],
+            "by_team_id": dict(_productivity_cache["by_team_id"]),
+            "by_vehicle_name": dict(_productivity_cache["by_vehicle_name"]),
+            "sample_jobs": _productivity_cache["sample_jobs"],
+        }
+
+
 def get_today_presence_snapshot() -> dict:
     today_str = _today_be_str()
+    now_ts = time.time()
+    prod = get_productivity_snapshot()
     with _lock:
         if _state_date != today_str:
-            return {"date": today_str, "presence": {}}
+            return {"date": today_str, "presence": {}, "productivity": prod}
         merged = {k: dict(v) for k, v in _today_en_route.items()}
         for k, v in _today_presence.items():
-            merged[k] = dict(v)
+            item = dict(v)
+            arr_ts = item.get("arrived_ts")
+            dep_ts = item.get("departed_ts")
+            if arr_ts:
+                end_ts = dep_ts if (item.get("state") == "departed" and dep_ts) else now_ts
+                item["elapsed_minutes"] = max(1, int(round((end_ts - float(arr_ts)) / 60.0)))
+            merged[k] = item
         return {
             "date": _state_date,
             "presence": merged,
+            "productivity": prod,
         }
 
 

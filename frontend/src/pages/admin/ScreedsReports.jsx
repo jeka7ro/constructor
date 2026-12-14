@@ -606,7 +606,27 @@ export default function ScreedsReports() {
     const [heatmapMode, setHeatmapMode] = useState('team_weekday') // 'team_weekday' | 'hour_weekday'
     const [rankingMode, setRankingMode] = useState('cities') // 'cities' | 'clients'
     const [structureTab, setStructureTab] = useState('teams') // 'teams' | 'services' | 'sizes' | 'channels'
-    const [activeTableTab, setActiveTableTab] = useState('teams') // 'teams' | 'orders' | 'real_thickness'
+    const [activeTableTab, setActiveTableTab] = useState('teams') // 'teams' | 'orders' | 'real_thickness' | 'gps_audit'
+    const [gpsAuditSubTab, setGpsAuditSubTab] = useState('orders') // 'orders' | 'vehicles'
+    const [gpsAuditData, setGpsAuditData] = useState(null)
+    const [gpsAuditLoading, setGpsAuditLoading] = useState(false)
+
+    useEffect(() => {
+        if (activeTableTab !== 'gps_audit' || !dateFrom || !dateTo) return
+        let cancelled = false
+        setGpsAuditLoading(true)
+        api.get('/admin/reports/gps-site-metrics', { params: { date_from: dateFrom, date_to: dateTo } })
+            .then(res => {
+                if (!cancelled) setGpsAuditData(res.data || null)
+            })
+            .catch(() => {
+                if (!cancelled) setGpsAuditData(null)
+            })
+            .finally(() => {
+                if (!cancelled) setGpsAuditLoading(false)
+            })
+        return () => { cancelled = true }
+    }, [activeTableTab, dateFrom, dateTo])
 
     useEffect(() => {
         applyPreset('current_month')
@@ -1121,6 +1141,160 @@ export default function ScreedsReports() {
                 </button>
             )
         }
+    ]
+
+    const gpsOrderColumns = [
+        {
+            key: 'client_name',
+            label: t('reports.gps_col_order', 'Chantier / Client'),
+            sortable: true,
+            render: r => (
+                <div className="cursor-pointer group min-w-0" onClick={() => navigate(`/admin/work-orders/${r.id}`)}>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-black text-[color:var(--tenant-bg)] group-hover:underline text-[15px]">
+                            {r.quote_number} — {r.client_name}
+                        </span>
+                        {r.gps_verified && r.same_team === false && (
+                            <span className="text-[10.5px] font-extrabold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 whitespace-nowrap">
+                                {t('reports.gps_other_truck', 'Autre camion')}: {r.vehicle_name}
+                            </span>
+                        )}
+                    </div>
+                    <span className="text-[12px] text-slate-500 block truncate max-w-[320px]">{r.site_address || '—'}</span>
+                </div>
+            )
+        },
+        {
+            key: 'date',
+            label: t('reports.gps_col_date', 'Date'),
+            sortable: true,
+            render: r => <span className="font-bold text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap">{r.date}</span>
+        },
+        {
+            key: 'arrived_at',
+            label: t('reports.gps_col_interval', 'Plage GPS'),
+            sortable: true,
+            render: r => r.gps_verified ? (
+                <div className="inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap">
+                    {r.still_live ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[11px] font-black">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                            {r.arrived_at} – LIVE
+                        </span>
+                    ) : (
+                        <span className="font-extrabold text-emerald-700 dark:text-emerald-400 text-[13.5px]">
+                            {r.arrived_at} – {r.departed_at}
+                        </span>
+                    )}
+                </div>
+            ) : <span className="text-slate-400 text-xs">—</span>
+        },
+        {
+            key: 'duration_minutes',
+            label: t('reports.gps_col_duration', 'Durée Réelle'),
+            sortable: true,
+            render: r => (
+                <span className={`font-black text-[15px] tabular-nums whitespace-nowrap ${r.duration_minutes ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`}>
+                    {r.duration_label || '—'}
+                </span>
+            )
+        },
+        {
+            key: 'surface_m2',
+            label: t('reports.gps_col_productivity', 'Surface / Rythme'),
+            sortable: true,
+            render: r => (
+                <div className="tabular-nums whitespace-nowrap">
+                    <span className="font-extrabold text-slate-800 dark:text-slate-200 text-[13.5px] block">
+                        {r.surface_m2 > 0 ? `${r.surface_m2} m²` : '—'}
+                    </span>
+                    {r.sqm_per_hour != null && (
+                        <span className="text-[11.5px] font-bold text-sky-600 dark:text-sky-400">
+                            {r.sqm_per_hour} m²/h
+                        </span>
+                    )}
+                </div>
+            )
+        },
+        {
+            key: 'estimated_km',
+            label: t('reports.gps_col_est_km', 'Km Estimés'),
+            sortable: true,
+            render: r => (
+                <span className="font-bold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                    {r.estimated_km > 0 ? `${r.estimated_km} km` : '—'}
+                </span>
+            )
+        },
+    ]
+
+    const gpsVehicleColumns = [
+        {
+            key: 'vehicle_name',
+            label: t('reports.gps_col_vehicle', 'Camion / Équipe'),
+            sortable: true,
+            render: r => (
+                <div>
+                    <span className="font-black text-slate-900 dark:text-white text-[15px] block">{r.vehicle_name}</span>
+                    {r.plate_number && <span className="text-[11.5px] font-bold text-slate-500 tabular-nums">{r.plate_number}</span>}
+                </div>
+            )
+        },
+        {
+            key: 'jobs_count',
+            label: t('reports.gps_col_jobs', 'Chantiers GPS'),
+            sortable: true,
+            render: r => <span className="font-black text-slate-800 dark:text-slate-200 text-[15px] tabular-nums">{r.jobs_count}</span>
+        },
+        {
+            key: 'avg_site_minutes',
+            label: t('reports.gps_col_avg_time', 'Moyenne / Chantier'),
+            sortable: true,
+            render: r => (
+                <div className="tabular-nums whitespace-nowrap">
+                    <span className="font-black text-[color:var(--tenant-bg)] text-[15px] block">{r.avg_site_label || '—'}</span>
+                    {r.total_site_minutes > 0 && (
+                        <span className="text-[11.5px] font-semibold text-slate-500">Total: {r.total_site_label}</span>
+                    )}
+                </div>
+            )
+        },
+        {
+            key: 'real_gps_km',
+            label: t('reports.gps_col_real_km', 'Km Réels (GPS)'),
+            sortable: true,
+            render: r => (
+                <span className="font-black text-slate-900 dark:text-white text-[15.5px] tabular-nums whitespace-nowrap">
+                    {r.real_gps_km} km
+                </span>
+            )
+        },
+        {
+            key: 'estimated_orders_km',
+            label: t('reports.gps_col_est_km', 'Km Estimés'),
+            sortable: true,
+            render: r => (
+                <span className="font-bold text-slate-600 dark:text-slate-300 text-[14.5px] tabular-nums whitespace-nowrap">
+                    {r.estimated_orders_km} km
+                </span>
+            )
+        },
+        {
+            key: 'diff_km',
+            label: t('reports.gps_col_diff_km', 'Différence Km'),
+            sortable: true,
+            render: r => {
+                const isHigh = r.diff_km > 80
+                const isPos = r.diff_km > 0
+                return (
+                    <span className={`font-black text-[14.5px] tabular-nums whitespace-nowrap ${
+                        isHigh ? 'text-rose-600 dark:text-rose-400' : isPos ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
+                    }`}>
+                        {isPos ? `+${r.diff_km} km` : `${r.diff_km} km`}
+                    </span>
+                )
+            }
+        },
     ]
 
     const realThicknessOrders = useMemo(() => currentItems.filter(i => i.chapeSqm > 0 && i.sandTons > 0), [currentItems])
@@ -2171,14 +2345,18 @@ export default function ScreedsReports() {
                                             ? t('reports.team_report_title', 'Raport Comparativ pe Echipe')
                                             : activeTableTab === 'orders'
                                                 ? 'Jurnal Detaliat pe Lucrări din Perioadă'
-                                                : 'Verificare Grosime Reală & Consum Nisip (Nisip / m² / 16)'}
+                                                : activeTableTab === 'gps_audit'
+                                                    ? t('reports.gps_title', 'Durée Réelle sur Chantier & Km Réels (GPS) vs. Estimés')
+                                                    : 'Verificare Grosime Reală & Consum Nisip (Nisip / m² / 16)'}
                                     </h3>
                                     <p className="text-[13.5px] text-slate-500 font-medium">
                                         {activeTableTab === 'teams'
                                             ? 'Compară performanța echipelor după suprafață turnată, șantiere, materiale, kilometraj și valoare generată.'
                                             : activeTableTab === 'orders'
                                                 ? 'Toate lucrările din perioada selectată — apăsați pe orice rând pentru a deschide fișa lucrării.'
-                                                : 'Calculul grosimii pe baza cantității de nisip și a suprafeței turnate.'}
+                                                : activeTableTab === 'gps_audit'
+                                                    ? t('reports.gps_subtitle', "Heures réelles passées chez le client (preuve d'attente), durée moyenne/chantier et kilométrage réel Flespi vs. devis.")
+                                                    : 'Calculul grosimii pe baza cantității de nisip și a suprafeței turnate.'}
                                     </p>
                                 </div>
                             </div>
@@ -2220,6 +2398,18 @@ export default function ScreedsReports() {
                                     <Activity className="w-3.5 h-3.5 shrink-0" />
                                     <span>Tabel Calcul Șapă ({realThicknessOrders.length})</span>
                                 </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTableTab('gps_audit')}
+                                    className={`h-8 px-3.5 rounded-full text-[13px] font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                                        activeTableTab === 'gps_audit'
+                                            ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 hover:bg-white/70'
+                                    }`}
+                                >
+                                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{t('reports.gps_tab_label', 'GPS : Durée & Km')}</span>
+                                </button>
                             </div>
                         </div>
 
@@ -2237,6 +2427,110 @@ export default function ScreedsReports() {
                                 searchPlaceholder="Caută după deviz, client, oraș, adresă sau echipă..."
                                 emptyText={t('reports.no_data', 'Nu există lucrări.')}
                             />
+                        ) : activeTableTab === 'gps_audit' ? (
+                            <div className="p-5 space-y-5">
+                                {gpsAuditLoading ? (
+                                    <div className="py-12 flex flex-col items-center justify-center gap-3 text-slate-500">
+                                        <Loader2 className="w-7 h-7 animate-spin text-[color:var(--tenant-bg)]" />
+                                        <span className="text-sm font-bold">{t('reports.gps_loading', 'Calcul des données GPS Flespi...')}</span>
+                                    </div>
+                                ) : gpsAuditData ? (
+                                    <>
+                                        {/* Summary KPI Strip */}
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                                            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 p-4">
+                                                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">{t('reports.gps_avg_duration', 'Durée moyenne / chantier')}</div>
+                                                <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white tabular-nums">{gpsAuditData.summary?.avg_site_label || '—'}</div>
+                                                <div className="mt-0.5 text-xs font-semibold text-slate-500 tabular-nums">
+                                                    {gpsAuditData.summary?.verified_jobs_count || 0} {t('reports.gps_verified_jobs', 'chantiers confirmés GPS')}
+                                                </div>
+                                            </div>
+                                            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 p-4">
+                                                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">{t('reports.gps_avg_productivity', 'Productivité moyenne')}</div>
+                                                <div className="mt-1 text-2xl font-black text-sky-600 dark:text-sky-400 tabular-nums">
+                                                    {gpsAuditData.summary?.avg_sqm_per_hour != null ? `${gpsAuditData.summary.avg_sqm_per_hour} m²/h` : '—'}
+                                                </div>
+                                                <div className="mt-0.5 text-xs font-semibold text-slate-500 tabular-nums">
+                                                    {gpsAuditData.effective_from} → {gpsAuditData.effective_to}
+                                                </div>
+                                            </div>
+                                            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 p-4">
+                                                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">{t('reports.gps_real_vs_est_km', 'Km réels (GPS) vs. estimés')}</div>
+                                                <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                                    {gpsAuditData.summary?.total_real_km_trucks ?? 0} km
+                                                </div>
+                                                <div className="mt-0.5 text-xs font-semibold text-slate-500 tabular-nums">
+                                                    {t('reports.gps_col_est_km', 'Km Estimés')}: {gpsAuditData.summary?.total_estimated_km ?? 0} km
+                                                </div>
+                                            </div>
+                                            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 p-4">
+                                                <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">{t('reports.gps_km_diff', 'Différence kilométrage')}</div>
+                                                <div className={`mt-1 text-2xl font-black tabular-nums whitespace-nowrap ${
+                                                    (gpsAuditData.summary?.diff_km_trucks || 0) > 150
+                                                        ? 'text-rose-600 dark:text-rose-400'
+                                                        : (gpsAuditData.summary?.diff_km_trucks || 0) > 0
+                                                            ? 'text-amber-600 dark:text-amber-400'
+                                                            : 'text-emerald-600 dark:text-emerald-400'
+                                                }`}>
+                                                    {(gpsAuditData.summary?.diff_km_trucks || 0) > 0 ? `+${gpsAuditData.summary.diff_km_trucks} km` : `${gpsAuditData.summary?.diff_km_trucks ?? 0} km`}
+                                                </div>
+                                                {gpsAuditData.clamped_to_flespi_retention && (
+                                                    <div className="mt-0.5 text-[11px] font-semibold text-slate-500">
+                                                        {t('reports.gps_retention_note', "L'historique GPS Flespi couvre les 14 derniers jours")}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Sub-Tab Switcher: Site Duration vs Vehicle KM Comparison */}
+                                        <div className="flex items-center justify-between gap-3 flex-wrap">
+                                            <div className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setGpsAuditSubTab('orders')}
+                                                    className={`h-8 px-3.5 rounded-full text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                                                        gpsAuditSubTab === 'orders'
+                                                            ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                                                    }`}
+                                                >
+                                                    {t('reports.gps_sub_orders', 'Durée Réelle par Chantier')} ({(gpsAuditData.orders || []).length})
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setGpsAuditSubTab('vehicles')}
+                                                    className={`h-8 px-3.5 rounded-full text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                                                        gpsAuditSubTab === 'vehicles'
+                                                            ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                                                    }`}
+                                                >
+                                                    {t('reports.gps_sub_vehicles', 'Km Réels vs. Estimés (Camions)')} ({(gpsAuditData.vehicles || []).length})
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {gpsAuditSubTab === 'orders' ? (
+                                            <DataTable
+                                                columns={gpsOrderColumns}
+                                                data={gpsAuditData.orders || []}
+                                                searchable={true}
+                                                emptyText={t('reports.gps_no_data', 'Aucune donnée GPS sur la période sélectionnée.')}
+                                            />
+                                        ) : (
+                                            <DataTable
+                                                columns={gpsVehicleColumns}
+                                                data={gpsAuditData.vehicles || []}
+                                                emptyText={t('reports.gps_no_data', 'Aucune donnée GPS sur la période sélectionnée.')}
+                                            />
+                                        )}
+                                    </>
+                                ) : (
+                                    <div className="py-10 text-center text-sm font-semibold text-slate-500">
+                                        {t('reports.gps_no_data', 'Aucune donnée GPS sur la période sélectionnée.')}
+                                    </div>
+                                )}
+                            </div>
                         ) : (
                             <DataTable
                                 columns={realThicknessColumns}

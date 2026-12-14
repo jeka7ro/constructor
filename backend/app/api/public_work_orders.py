@@ -1092,3 +1092,190 @@ END:VCALENDAR"""
             "Content-Disposition": f'attachment; filename="{filename}"'
         }
     )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# GET — Poziție live camion pentru linkul public al clientului
+# STRICT în ziua lucrării (today) și DOAR până ajunge la șantier (> 1.0 km)
+# ──────────────────────────────────────────────────────────────────────────────
+@router.get("/public/work-orders/{token}/live-truck")
+def get_public_work_order_live_truck(token: str, db: Session = Depends(get_db)):
+    """
+    Privacy-safe live truck tracking for the client's public confirmation link.
+    Returns anonymized truck GPS coordinates + estimated road km & ETA ONLY when:
+      1. The work order is scheduled for TODAY (Europe/Brussels).
+      2. The work order is not completed/cancelled/deleted.
+      3. The truck has NOT yet arrived (distance > 1.0 km) and has NOT already visited/left today.
+      4. The truck is actively moving (speed >= 5 km/h) and is NOT currently stopped at another client's site.
+    Once the truck arrives (<= 1.0 km), coordinates are immediately hidden and status='arrived' is returned.
+    """
+    from sqlalchemy import text as sqlt
+    from app.services.gps_site_presence import (
+        ARRIVAL_RADIUS_KM,
+        ARRIVAL_MAX_SPEED_KMH,
+        EN_ROUTE_MIN_SPEED_KMH,
+        _today_be_str,
+        _haversine_km,
+        _fetch_today_context,
+        _vehicle_matches_wo_team,
+        _is_crane,
+        evaluate_today_site_presence,
+        get_today_presence_snapshot,
+        is_presence_stale,
+    )
+    from app.api.clockin import get_flespi_live_telemetry
+
+    wo = db.query(WorkOrder).filter(WorkOrder.token == token).first()
+    if not wo or wo.status in ("deleted", "cancelled", "pending"):
+        return {"available": False, "status": "unavailable"}
+
+    org = db.query(Organization).filter(Organization.id == wo.organization_id).first() if wo.organization_id else None
+    raw_addr = (wo.site_address or (wo.site.address if wo.site else "") or "").strip()
+    site_city = ""
+    if raw_addr:
+        parts = [p.strip() for p in raw_addr.split(",") if p.strip()]
+        for p in parts:
+            if any(ch.isdigit() for ch in p) and len(p) <= 35:
+                cleaned = "".join(ch for ch in p if not ch.isdigit()).strip(" -")
+                if cleaned and not any(k in cleaned.lower() for k in ("rue", "avenue", "straat", "laan", "weg", "chauss", "boulevard", "place")):
+                    site_city = cleaned
+                    break
+        if not site_city:
+            site_city = parts[-2] if len(parts) >= 2 else parts[-1]
+
+    wo_start = str(wo.start_date or "").split(" ")[0].split("T")[0]
+    wo_deadline = str(wo.deadline_date or "").split(" ")[0].split("T")[0]
+    scheduled_date = wo_start or wo_deadline or None
+
+    base_meta = {
+        "org_name": org.name if org else "Davide Chape",
+        "org_logo": org.logo_url if org else None,
+        "org_primary_color": (org.primary_color if org and org.primary_color else "#007EA7"),
+        "org_phone": os.getenv("COMPANY_CONTACT_PHONE", "+32493370777"),
+        "client_language": (getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip(),
+        "scheduled_date": scheduled_date,
+        "site_city": site_city or None,
+    }
+
+    if wo.status == "completed":
+        return {**base_meta, "available": False, "status": "completed"}
+
+    today_str = _today_be_str()
+    if wo_start != today_str and wo_deadline != today_str:
+        return {
+            **base_meta,
+            "available": False,
+            "status": "not_today",
+            "is_future": bool(scheduled_date and scheduled_date > today_str),
+        }
+
+    if wo.site_latitude is None or wo.site_longitude is None:
+        return {**base_meta, "available": False, "status": "unavailable"}
+
+    today_meta = {
+        **base_meta,
+        "site_lat": float(wo.site_latitude),
+        "site_lng": float(wo.site_longitude),
+    }
+
+    if not wo.assigned_team_id and not wo.assigned_vehicle_id:
+        return {**today_meta, "available": False, "status": "preparing"}
+
+    flespi_token = os.getenv("FLESPI_TOKEN", "").strip()
+    live_tel = get_flespi_live_telemetry(flespi_token) if flespi_token else {}
+
+    try:
+        if is_presence_stale(45.0):
+            pres_map = evaluate_today_site_presence(db, live_telemetry=live_tel, allow_notifications=False).get("presence", {})
+        else:
+            pres_map = get_today_presence_snapshot().get("presence", {})
+    except Exception:
+        pres_map = {}
+
+    wo_pres = pres_map.get(str(wo.id))
+    if wo_pres:
+        st = wo_pres.get("state")
+        if st == "at_site":
+            return {**today_meta, "available": False, "status": "arrived", "arrived_at": wo_pres.get("arrived_at")}
+        if st == "departed":
+            return {**base_meta, "available": False, "status": "completed"}
+
+    try:
+        today_wos, vehicles = _fetch_today_context(db, today_str)
+    except Exception:
+        return {**today_meta, "available": False, "status": "preparing"}
+
+    # Find matching non-crane truck assigned to this work order's team/vehicle
+    matched_vehicles = [
+        v for v in vehicles
+        if _vehicle_matches_wo_team(str(v.id), str(v.team_id) if v.team_id else None, wo)
+    ]
+    if not matched_vehicles:
+        return {**today_meta, "available": False, "status": "preparing"}
+
+    matched_vehicles.sort(key=lambda v: (1 if _is_crane(v) else 0))
+    chosen_v = matched_vehicles[0]
+
+    imei_key = str(chosen_v.imei) if chosen_v.imei else ""
+    lt = live_tel.get(imei_key, {}) if imei_key else {}
+    v_lat = lt.get("lat") if lt.get("lat") is not None else chosen_v.last_lat
+    v_lng = lt.get("lng") if lt.get("lng") is not None else chosen_v.last_lng
+    v_spd = float(lt.get("speed") if lt.get("speed") is not None else (chosen_v.last_speed or 0.0))
+
+    if v_lat is None or v_lng is None:
+        return {**today_meta, "available": False, "status": "preparing"}
+
+    d_km = _haversine_km(v_lat, v_lng, wo.site_latitude, wo.site_longitude)
+    if d_km <= ARRIVAL_RADIUS_KM:
+        return {**today_meta, "available": False, "status": "arrived"}
+
+    # Privacy guard: never expose truck position if it is currently stopped at another client's site
+    for other_wo in today_wos:
+        if str(other_wo.id) == str(wo.id):
+            continue
+        other_d = _haversine_km(v_lat, v_lng, other_wo.site_latitude, other_wo.site_longitude)
+        if other_d <= ARRIVAL_RADIUS_KM and v_spd < ARRIVAL_MAX_SPEED_KMH:
+            return {**today_meta, "available": False, "status": "preparing"}
+
+    # Only show live truck position while actively driving toward the site (speed >= 5 km/h)
+    if v_spd < EN_ROUTE_MIN_SPEED_KMH:
+        return {**today_meta, "available": False, "status": "preparing"}
+
+    # Also ensure this client's job is the nearest remaining unvisited job for this truck
+    for other_wo in today_wos:
+        if str(other_wo.id) == str(wo.id):
+            continue
+        if other_wo.status == "completed":
+            continue
+        if pres_map.get(str(other_wo.id), {}).get("state") in ("at_site", "departed"):
+            continue
+        if not _vehicle_matches_wo_team(str(chosen_v.id), str(chosen_v.team_id) if chosen_v.team_id else None, other_wo):
+            continue
+        other_d = _haversine_km(v_lat, v_lng, other_wo.site_latitude, other_wo.site_longitude)
+        if other_d + 1.0 < d_km:
+            # Truck is closer to an earlier unvisited job first -> don't show yet
+            return {**today_meta, "available": False, "status": "preparing"}
+
+    est_road_km = round(d_km * 1.2, 1)
+    eta_minutes = max(2, int(round((est_road_km / 65.0) * 60.0)))
+
+    # Privacy guard: never reveal truck departure origin (depot, sand station, or previous client).
+    # Only expose live truck coordinates once the truck is within <= 45 minutes of arrival.
+    LIVE_TRACK_MAX_ETA_MINUTES = 45
+    if eta_minutes > LIVE_TRACK_MAX_ETA_MINUTES:
+        return {
+            **today_meta,
+            "available": False,
+            "status": "approaching_soon",
+            "reveal_eta_minutes": LIVE_TRACK_MAX_ETA_MINUTES,
+        }
+
+    return {
+        **today_meta,
+        "available": True,
+        "status": "en_route",
+        "truck_lat": round(float(v_lat), 5),
+        "truck_lng": round(float(v_lng), 5),
+        "estimated_road_km": est_road_km,
+        "eta_minutes": eta_minutes,
+    }
