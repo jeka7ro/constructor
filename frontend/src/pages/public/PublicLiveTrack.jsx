@@ -3,7 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { MapContainer, TileLayer, Marker, Polyline, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { Truck, MapPin, CheckCircle2, Clock, ShieldCheck, RefreshCw, Calendar, Layers, Crosshair, Navigation, Phone, MessageCircle, Send, X } from 'lucide-react'
+import { Truck, MapPin, CheckCircle2, Clock, ShieldCheck, RefreshCw, Calendar, Layers, Crosshair, Navigation, Phone, MessageCircle, Send, X, ChevronUp } from 'lucide-react'
 import { useTenantStore } from '../../store/tenantStore'
 
 const COPY = {
@@ -357,8 +357,44 @@ export default function PublicLiveTrack() {
     const [msgText, setMsgText] = useState('')
     const [sendingMsg, setSendingMsg] = useState(false)
     const [msgFeedback, setMsgFeedback] = useState(null) // 'sent' | 'error' | null
+    const [sheetCollapsed, setSheetCollapsed] = useState(false)
+    const sheetDragStartYRef = useRef(null)
+    const sheetDidDragRef = useRef(false)
     const prevLivePosRef = useRef(null)
     const lastRouteKeyRef = useRef('')
+
+    const handleSheetPointerDown = (e) => {
+        const y = e.touches ? e.touches[0].clientY : e.clientY
+        sheetDragStartYRef.current = y
+        sheetDidDragRef.current = false
+    }
+
+    const handleSheetPointerMove = (e) => {
+        if (sheetDragStartYRef.current == null) return
+        const y = e.touches ? e.touches[0].clientY : e.clientY
+        const delta = y - sheetDragStartYRef.current
+        if (delta > 26 && !sheetCollapsed) {
+            sheetDidDragRef.current = true
+            setSheetCollapsed(true)
+            sheetDragStartYRef.current = null
+        } else if (delta < -26 && sheetCollapsed) {
+            sheetDidDragRef.current = true
+            setSheetCollapsed(false)
+            sheetDragStartYRef.current = null
+        }
+    }
+
+    const handleSheetPointerEnd = () => {
+        sheetDragStartYRef.current = null
+    }
+
+    const handleToggleSheet = () => {
+        if (sheetDidDragRef.current) {
+            sheetDidDragRef.current = false
+            return
+        }
+        setSheetCollapsed(v => !v)
+    }
 
     const isDemoMode = useMemo(() => {
         if (token === 'demo') return true
@@ -917,18 +953,81 @@ export default function PublicLiveTrack() {
                 </div>
             </div>
 
-            {/* 3. Floating Apple Midnight Glass Live Activity Sheet */}
+            {/* 3. Floating Apple Midnight Glass Live Activity Sheet (Collapsible via grab handle tap or drag down/up) */}
             <div
                 className="fixed z-20 left-3 right-3 md:right-auto md:w-[400px] md:left-5 pointer-events-none"
                 style={{ bottom: 'max(12px, env(safe-area-inset-bottom))' }}
             >
                 <div
                     style={midnightGlassSheetStyle}
-                    className="pointer-events-auto rounded-[28px] text-white p-4 sm:p-5"
+                    className={`pointer-events-auto text-white transition-all duration-300 ease-out ${
+                        sheetCollapsed
+                            ? 'rounded-[24px] px-4 pt-2 pb-3.5'
+                            : 'rounded-[28px] px-4 pt-2 pb-4 sm:px-5 sm:pt-2.5 sm:pb-5'
+                    }`}
                 >
-                    {/* Apple Sheet Grab Handle (mobile) */}
-                    <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-3 md:hidden" />
+                    {/* Always-visible Apple Grab Handle — tap or drag down/up to collapse/expand */}
+                    <div
+                        role="button"
+                        tabIndex={0}
+                        aria-label={sheetCollapsed ? 'Expand' : 'Collapse'}
+                        onClick={handleToggleSheet}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheetCollapsed(v => !v) } }}
+                        onTouchStart={handleSheetPointerDown}
+                        onTouchMove={handleSheetPointerMove}
+                        onTouchEnd={handleSheetPointerEnd}
+                        onPointerDown={handleSheetPointerDown}
+                        onPointerMove={handleSheetPointerMove}
+                        onPointerUp={handleSheetPointerEnd}
+                        className="w-full py-1.5 mb-1.5 flex items-center justify-center cursor-grab active:cursor-grabbing touch-none select-none group"
+                    >
+                        <span className="w-11 h-1.5 rounded-full bg-white/35 group-hover:bg-white/55 transition-colors" />
+                    </div>
 
+                    {sheetCollapsed ? (
+                        /* Compact Minimized Bar — Only minutes, km & live progress bar (tap/swipe up to expand) */
+                        <div
+                            onClick={handleToggleSheet}
+                            onTouchStart={handleSheetPointerDown}
+                            onTouchMove={handleSheetPointerMove}
+                            onTouchEnd={handleSheetPointerEnd}
+                            className="cursor-pointer touch-none"
+                        >
+                            {isEnRoute ? (
+                                <>
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div className="flex items-baseline gap-2.5 min-w-0">
+                                            <span className="text-[22px] font-black tracking-tight text-white tabular-nums leading-none whitespace-nowrap">
+                                                {displayEta ? `${displayEta} ${c.minShort}` : '—'}
+                                            </span>
+                                            <span className="text-[14px] font-bold text-white/75 tabular-nums whitespace-nowrap">
+                                                · {displayKm ? `~${Math.round(displayKm)} km` : '—'}
+                                            </span>
+                                        </div>
+                                        <ChevronUp className="w-4 h-4 text-white/55 shrink-0" />
+                                    </div>
+                                    <div className="mt-2.5 h-2 w-full rounded-full bg-white/15 overflow-hidden">
+                                        <div
+                                            className="h-full rounded-full transition-all duration-700"
+                                            style={{
+                                                width: `${Math.max(18, Math.min(92, displayKm ? Math.round(100 - Math.min(82, displayKm * 1.4)) : 62))}%`,
+                                                backgroundColor: accent,
+                                                boxShadow: `0 0 12px ${accent}`,
+                                            }}
+                                        />
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="flex items-center justify-between gap-2.5">
+                                    <span className="text-[14px] font-extrabold text-white truncate">
+                                        {isArrived ? c.arrivedTitle : isApproachingSoon ? c.approachingTitle : c.preparingTitle}
+                                    </span>
+                                    <ChevronUp className="w-4 h-4 text-white/55 shrink-0" />
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <>
                     {isEnRoute && (
                         <>
                             {/* Hero ETA Row */}
@@ -1152,6 +1251,8 @@ export default function PublicLiveTrack() {
                             </span>
                         )}
                     </div>
+                        </>
+                    )}
                 </div>
             </div>
         </div>
