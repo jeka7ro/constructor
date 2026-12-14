@@ -683,6 +683,33 @@ export default function ShortWorksCalendar({
     // Filter work orders that fall in this week
     const weekDayStrings = useMemo(() => weekDays.map(d => format(d, 'yyyy-MM-dd')), [weekDays]);
 
+    // GPS live site arrival / departure presence — strictly for TODAY (Europe/Brussels), 0 calls on other weeks
+    const [todayPresence, setTodayPresence] = useState({});
+    const isTodayInView = useMemo(() => {
+        const todayStr = format(new Date(), 'yyyy-MM-dd');
+        return weekDayStrings.includes(todayStr);
+    }, [weekDayStrings]);
+
+    useEffect(() => {
+        if (isPartner || !isTodayInView) return;
+        let cancelled = false;
+        const loadPresence = async () => {
+            if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+            try {
+                const res = await apiClient.get('/admin/work-orders/today-presence');
+                if (!cancelled && res?.data?.presence) {
+                    setTodayPresence(res.data.presence);
+                }
+            } catch (_) {}
+        };
+        loadPresence();
+        const timer = setInterval(loadPresence, 45000);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+        };
+    }, [isPartner, isTodayInView, apiClient]);
+
     // Filter work orders that fall in this week - highly optimized string matching + dedup
     const weeklyOrders = useMemo(() => {
         const seen = new Set();
@@ -1517,6 +1544,12 @@ export default function ShortWorksCalendar({
                                 const lat = wo.site_latitude || wo.site_lat;
                                 const lng = wo.site_longitude || wo.site_lng;
                                 const staticMapLoc = (lat && lng) ? `${lat},${lng}` : null;
+                                const rawGpsPres = (woDateStrOnly === todayStrOnly) ? todayPresence[String(wo.id)] : null;
+                                // Show at_site & departed on ALL today orders (manual completed + open) for GPS verification; en_route only on non-completed
+                                const gpsPres = rawGpsPres && (rawGpsPres.state === 'at_site' || rawGpsPres.state === 'departed' || (!isCompleted && rawGpsPres.state === 'en_route'))
+                                    ? rawGpsPres
+                                    : null;
+                                const hasGpsPill = Boolean(gpsPres);
 
                                 return (
                                     <div 
@@ -1684,7 +1717,7 @@ export default function ShortWorksCalendar({
                                         {staticMapLoc && (
                                             <div 
                                                 className="absolute right-0 bottom-0 w-[62%] pointer-events-none overflow-hidden rounded-br-xl opacity-60 dark:opacity-18 mix-blend-multiply dark:mix-blend-normal dark:invert dark:hue-rotate-180 dark:contrast-125 z-0" 
-                                                style={{ top: '27px', WebkitMaskImage: 'linear-gradient(to right, transparent, black 52%)', maskImage: 'linear-gradient(to right, transparent, black 52%)' }}
+                                                style={{ top: hasGpsPill ? '46px' : '27px', WebkitMaskImage: 'linear-gradient(to right, transparent, black 52%)', maskImage: 'linear-gradient(to right, transparent, black 52%)' }}
                                             >
                                                 <img 
                                                     src={`https://static-maps.yandex.ru/1.x/?ll=${lng},${lat}&size=400,300&z=14&l=map`} 
@@ -1696,25 +1729,81 @@ export default function ShortWorksCalendar({
                                             </div>
                                         )}
                                         <div className="flex flex-col flex-1 w-full relative z-10 justify-between">
-                                            {/* TOP ROW: Name and Total Surface */}
-                                            <div className="flex items-center justify-between gap-1 -mx-1.5 -mt-1.5 px-1.5 py-1 border-b rounded-t-xl" style={{ backgroundColor: borderLeftColorVal + '38', borderColor: borderLeftColorVal + '80' }}>
-                                                <div className="flex items-center gap-1 min-w-0 flex-1">
-                                                    {isCompleted ? (
-                                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                                    ) : isExternalSource ? (
-                                                        <div className="w-2 h-2 rounded-full shrink-0 shadow-sm" style={{ backgroundColor: clientColorHex }} title="Sursă externă / Partener" />
-                                                    ) : null}
-                                                    <span className="text-[12px] font-extrabold text-slate-950 dark:text-white tracking-tight leading-[1.12] line-clamp-2 break-words">
-                                                        {(wo.client_name && wo.client_name !== 'None' ? wo.client_name : wo.title)}
-                                                    </span>
+                                            {/* TOP HEADER: Name + Surface (+ clean GPS status sub-row on TODAY cards) */}
+                                            <div className={`flex flex-col -mx-1.5 -mt-1.5 px-1.5 border-b rounded-t-xl ${hasGpsPill ? 'py-1.5 gap-1' : 'py-1'}`} style={{ backgroundColor: borderLeftColorVal + '38', borderColor: borderLeftColorVal + '80' }}>
+                                                <div className="flex items-center justify-between gap-1 min-w-0">
+                                                    <div className="flex items-center gap-1 min-w-0 flex-1">
+                                                        {isCompleted ? (
+                                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                                        ) : isExternalSource ? (
+                                                            <div className="w-2 h-2 rounded-full shrink-0 shadow-sm" style={{ backgroundColor: clientColorHex }} title="Sursă externă / Partener" />
+                                                        ) : null}
+                                                        <span className="text-[12px] font-extrabold text-slate-950 dark:text-white tracking-tight leading-[1.12] line-clamp-1 truncate">
+                                                            {(wo.client_name && wo.client_name !== 'None' ? wo.client_name : wo.title)}
+                                                        </span>
+                                                    </div>
+                                                    {(() => {
+                                                        const finalVols = Array.isArray(wo.volumes) ? wo.volumes : [];
+                                                        const sumVol = finalVols.reduce((sum, v) => sum + (parseFloat(v.quantity) || 0), 0);
+                                                        const fallbackSurf = parseFloat(wo.surface_area) || parseFloat(wo.surface) || parseFloat(wo.surface_m2) || 0;
+                                                        const displaySurf = sumVol > 0 ? parseFloat(sumVol.toFixed(2)) : parseFloat(fallbackSurf.toFixed(2));
+                                                        if (displaySurf > 0) {
+                                                            return <span className="text-[11px] font-black text-slate-900 dark:text-white shrink-0 bg-white/95 dark:bg-slate-950/85 border border-black/10 dark:border-white/15 px-1.5 py-0.5 rounded shadow-2xs tabular-nums leading-none whitespace-nowrap">{displaySurf}m²</span>;
+                                                        }
+                                                        return null;
+                                                    })()}
                                                 </div>
-                                                {(() => {
-                                                    const finalVols = Array.isArray(wo.volumes) ? wo.volumes : [];
-                                                    const sumVol = finalVols.reduce((sum, v) => sum + (parseFloat(v.quantity) || 0), 0);
-                                                    const fallbackSurf = parseFloat(wo.surface_area) || parseFloat(wo.surface) || parseFloat(wo.surface_m2) || 0;
-                                                    const displaySurf = sumVol > 0 ? parseFloat(sumVol.toFixed(2)) : parseFloat(fallbackSurf.toFixed(2));
-                                                    if (displaySurf > 0) {
-                                                        return <span className="text-[11px] font-black text-slate-900 dark:text-white shrink-0 bg-white/95 dark:bg-slate-950/85 border border-black/10 dark:border-white/15 px-1.5 py-0.5 rounded shadow-2xs tabular-nums leading-none whitespace-nowrap">{displaySurf}m²</span>;
+                                                {hasGpsPill && (() => {
+                                                    const showOtherTeamName = Boolean(gpsPres.vehicle_name && gpsPres.same_team === false);
+                                                    if (gpsPres.state === 'en_route') {
+                                                        const kmVal = Math.round(gpsPres.estimated_road_km ?? gpsPres.distance_km ?? 0);
+                                                        const tip = `${t('planning.gps_en_route_tip', 'Équipe en route vers le chantier (GPS)')}${gpsPres.vehicle_name ? ` · ${gpsPres.vehicle_name}` : ''}${kmVal > 0 ? ` (~${kmVal} km)` : ''}`;
+                                                        return (
+                                                            <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                                                <span
+                                                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none tabular-nums whitespace-nowrap"
+                                                                    title={tip}
+                                                                >
+                                                                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                                                    <span>{t('planning.gps_en_route', 'En route')}{kmVal > 0 ? ` · ~${kmVal} km` : ''}</span>
+                                                                </span>
+                                                            </div>
+                                                        );
+                                                    }
+                                                    if (gpsPres.state === 'at_site') {
+                                                        const liveTip = `${t('planning.gps_arrived_live', 'Équipe sur place (GPS)')}${gpsPres.vehicle_name ? ` · ${gpsPres.vehicle_name}` : ''}${gpsPres.arrived_at ? ` · ${gpsPres.arrived_at}` : ''}`;
+                                                        return (
+                                                            <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                                                <span
+                                                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none whitespace-nowrap"
+                                                                    title={liveTip}
+                                                                >
+                                                                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                                                    <span>LIVE</span>
+                                                                </span>
+                                                                <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200 truncate tabular-nums">
+                                                                    {showOtherTeamName ? `${gpsPres.vehicle_name}${gpsPres.arrived_at ? ` · ${gpsPres.arrived_at}` : ''}` : (gpsPres.arrived_at || '')}
+                                                                </span>
+                                                            </div>
+                                                        );
+                                                    }
+                                                    if (gpsPres.state === 'departed') {
+                                                        const depTip = `${t('planning.gps_departed_done', 'Équipe passée et déjà partie (GPS)')}${gpsPres.vehicle_name ? ` · ${gpsPres.vehicle_name}` : ''}${gpsPres.arrived_at ? ` · ${gpsPres.arrived_at}` : ''}${gpsPres.departed_at ? `–${gpsPres.departed_at}` : ''}`;
+                                                        const timeSpan = (gpsPres.arrived_at && gpsPres.departed_at) ? `${gpsPres.arrived_at}–${gpsPres.departed_at}` : (gpsPres.arrived_at || '');
+                                                        return (
+                                                            <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                                                <span
+                                                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none whitespace-nowrap"
+                                                                    title={depTip}
+                                                                >
+                                                                    <Check className="w-2.5 h-2.5 stroke-[3.2]" />
+                                                                    <span>{t('planning.gps_done_pill', 'Fait')}</span>
+                                                                </span>
+                                                                <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200 truncate tabular-nums">
+                                                                    {showOtherTeamName ? `${gpsPres.vehicle_name}${timeSpan ? ` · ${timeSpan}` : ''}` : timeSpan}
+                                                                </span>
+                                                            </div>
+                                                        );
                                                     }
                                                     return null;
                                                 })()}
@@ -1728,7 +1817,7 @@ export default function ShortWorksCalendar({
                                                         type="button"
                                                         onMouseDown={(e) => e.stopPropagation()}
                                                         onClick={(e) => handleOpenReminderModal(wo, e)}
-                                                        className={`absolute right-0 top-[28px] z-20 w-[26px] h-[26px] rounded-lg flex items-center justify-center transition-all shadow-sm cursor-pointer border ${
+                                                        className={`absolute right-0 ${hasGpsPill ? 'top-[47px]' : 'top-[28px]'} z-20 w-[26px] h-[26px] rounded-lg flex items-center justify-center transition-all shadow-sm cursor-pointer border ${
                                                             issueType
                                                                 ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 ring-1 ring-white/90 animate-pulse'
                                                                 : isConfirmed

@@ -356,7 +356,9 @@
     "document": "Document",
     "preview_not_available": "Aperçu non disponible pour ce type de fichier.",
     "open_file": "Ouvrir le fichier",
-    "member_single": "membre"
+    "member_single": "membre",
+    "enabled": "Activé",
+    "disabled": "Désactivé"
   },
   "users": {
     "delete_confirm_msg": "Êtes-vous sûr de vouloir supprimer l'utilisateur ",
@@ -2302,7 +2304,7 @@
     "detect_auto": "Détecter automatiquement",
     "latitude": "Latitude",
     "longitude": "Longitude",
-    "contact_person": "Personne de Contact",
+    "contact_person": "Personne de contact",
     "phone": "Téléphone",
     "email": "Email",
     "preferred_lang": "Langue Préférée",
@@ -2333,7 +2335,11 @@
     "vat_subject": "ASSUJETTI À LA TVA",
     "no_vat": "SANS TVA",
     "representative": "Représentant :",
-    "kbo_error": "clients.kbo_error"
+    "kbo_error": "clients.kbo_error",
+    "gps_group_notify_title": "Notifier le groupe WhatsApp (GPS)",
+    "gps_group_notify_desc": "Alerte automatique à l'arrivée et au départ de l'équipe sur chantier",
+    "whatsapp_group_placeholder": "ID groupe WhatsApp (optionnel — vide = groupe principal)",
+    "gps_notify_saved": "Préférence de notification WhatsApp enregistrée"
   },
   "gps": {
     "start_date": "Date de début",
@@ -2956,7 +2962,13 @@
     "fleet_map_short": "Carte",
     "weather": "Météo",
     "active_single": "actif",
-    "active_plural": "actifs"
+    "active_plural": "actifs",
+    "on_site": "Sur place",
+    "at_site_now": "Sur place (GPS ≤ 1 km)",
+    "departed_short": "Parti",
+    "distance_remaining_to_site": "Distance estimée restante jusqu'au chantier",
+    "remaining_to_site": "Restant jusqu'au chantier",
+    "truck_speed_limit": "Limite légale camion (>7.5T)"
   },
   "workorders": {
     "surface_required": "La surface est obligatoire.",
@@ -3244,7 +3256,12 @@
     "send_whatsapp_reminder": "Non envoyé — Cliquez pour envoyer un rappel WhatsApp & Email au client",
     "reminder_confirmed_short": "Confirmé ✓✓",
     "reminder_sent_short": "Rappel Envoyé ✓",
-    "reminder_short_btn": "Rappel WhatsApp"
+    "reminder_short_btn": "Rappel WhatsApp",
+    "gps_arrived_live": "Équipe sur place (GPS)",
+    "gps_departed_done": "Équipe passée et déjà partie (GPS)",
+    "gps_en_route": "En route",
+    "gps_en_route_tip": "Équipe en route vers le chantier (GPS)",
+    "gps_done_pill": "Fait"
   },
   "link": "link",
   "meta": "meta",

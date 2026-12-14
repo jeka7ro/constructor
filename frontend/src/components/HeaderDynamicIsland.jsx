@@ -132,7 +132,6 @@ export default function HeaderDynamicIsland() {
         unreadMessagesCount: 0,
         unreadMessages: [],
     })
-    const [tickerIndex, setTickerIndex] = useState(0)
 
     const triggerPeek = useCallback((durationMs = 5000) => {
         setIsPeeking(true)
@@ -272,48 +271,18 @@ export default function HeaderDynamicIsland() {
             const todaySandTons = Number(calcTodaySandTons.toFixed(1))
             const todayEstimatedKm = Math.round(calcTodayKm)
 
-            // Expand automatically ONLY when a new message or new pending quote arrives
             const newestMsgId = unreadMessages[0]?.id || unreadMessages[0]?.created_at || null
             const newestQuoteId = recentPendingQuotes[0]?.id || null
-            if (!isInitialFetchRef.current) {
-                const hasNewMessage =
-                    unreadMessages[0] &&
-                    (unreadMessagesCount > prevCountsRef.current.unreadMsgs ||
-                        (newestMsgId && newestMsgId !== prevCountsRef.current.lastMsgId))
-                const hasNewQuote =
-                    recentPendingQuotes[0] &&
-                    (pendingQuotesTotal > prevCountsRef.current.pendingTotal ||
-                        (newestQuoteId && newestQuoteId !== prevCountsRef.current.lastQuoteId))
-
-                if (hasNewMessage) {
-                    const newestMsg = unreadMessages[0]
-                    triggerPeek(5000)
-                    triggerLiveAlert({
-                        type: 'message',
-                        title: newestMsg.sender_name || newestMsg.work_order_title || 'Client',
-                        subtitle: newestMsg.message || t('dynamic_island.new_message_alert', 'Nouveau message client'),
-                        link: `/admin/chats?wo_id=${newestMsg.work_order_id}`,
-                    })
-                } else if (hasNewQuote) {
-                    const newestQuote = recentPendingQuotes[0]
-                    const qSurf = newestQuote.volumes?.[0]?.quantity ? `${newestQuote.volumes[0].quantity}m²` : ''
-                    const qCity = extractCityShort(newestQuote.site_address)
-                    triggerPeek(5000)
-                    triggerLiveAlert({
-                        type: 'quote',
-                        title: newestQuote.client_name || newestQuote.title || t('dynamic_island.new_quote_title', 'Nouveau devis'),
-                        subtitle: [qSurf, qCity].filter(Boolean).join(' · ') || t('dynamic_island.new_quote_subtitle', 'Nouveau devis en attente'),
-                        link: `/admin/work-orders/${newestQuote.id}`,
-                    })
-                }
-            }
-
             prevCountsRef.current = {
                 unreadMsgs: unreadMessagesCount,
                 lastMsgId: newestMsgId,
                 pendingTotal: pendingQuotesTotal,
                 lastQuoteId: newestQuoteId,
                 movingTrucks,
+            }
+            if (isInitialFetchRef.current && typeof window !== 'undefined' && window.innerWidth >= 768) {
+                // Show summary capsule ONCE on refresh, then retract to calm static icon
+                triggerPeek(4500)
             }
             isInitialFetchRef.current = false
 
@@ -336,25 +305,18 @@ export default function HeaderDynamicIsland() {
     }, [t, triggerLiveAlert, triggerPeek])
 
     useEffect(() => {
+        // Fetch ONCE on page load/refresh — no background 30s polling or dynamic popups
         void fetchIslandData()
-        const timer = setInterval(() => {
-            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-                void fetchIslandData()
-            }
-        }, 30000)
 
         const handleRefresh = () => { void fetchIslandData() }
         window.addEventListener('refresh-notifications', handleRefresh)
-        window.addEventListener('focus', handleRefresh)
 
         return () => {
-            clearInterval(timer)
             if (alertTimeoutRef.current) clearTimeout(alertTimeoutRef.current)
             if (peekTimeoutRef.current) clearTimeout(peekTimeoutRef.current)
             if (absorbDelayRef.current) clearTimeout(absorbDelayRef.current)
             if (absorbTimeoutRef.current) clearTimeout(absorbTimeoutRef.current)
             window.removeEventListener('refresh-notifications', handleRefresh)
-            window.removeEventListener('focus', handleRefresh)
         }
     }, [fetchIslandData])
 
@@ -384,8 +346,8 @@ export default function HeaderDynamicIsland() {
         return () => window.removeEventListener('resize', onResize)
     }, [])
 
-    // On desktop: show expanded capsule text. On mobile: stay strictly as a small icon (no text on refresh), opening ONLY on click/tap.
-    const showExpandedText = !isMobileViewport && (true || isPeeking || isOpen)
+    // Show brief text ONLY once on initial refresh (desktop) or while popover is open; stay calm static icon afterwards
+    const showExpandedText = !isMobileViewport && (isPeeking || isOpen)
 
     // Smooth max-width interpolation: on mobile shrinks to a 32px circular icon after initial refresh broadcast
     const morphTextWrapStyle = {
@@ -439,21 +401,8 @@ export default function HeaderDynamicIsland() {
             : []),
     ]
 
-    const tickerLenRef = useRef(tickerItems.length)
-    tickerLenRef.current = tickerItems.length
-
-    // On desktop: rotate ticker items every 5s. On mobile: remains a compact icon (opens only on click).
-    useEffect(() => {
-        const rotateTimer = setInterval(() => {
-            const len = tickerLenRef.current
-            if (len > 0) {
-                setTickerIndex(prev => (prev + 1) % len)
-            }
-        }, 5000)
-        return () => clearInterval(rotateTimer)
-    }, [])
-
-    const currentTicker = tickerItems[tickerIndex % tickerItems.length] || tickerItems[0]
+    // Static ticker (no 5s automatic rotation — stays completely calm after initial refresh)
+    const currentTicker = tickerItems[0]
     const totalBadgeCount = summary.unreadMessagesCount + summary.pendingQuotesTotal
 
     return (
@@ -467,6 +416,7 @@ export default function HeaderDynamicIsland() {
                         closePopover()
                     } else {
                         setIsOpen(true)
+                        void fetchIslandData()
                     }
                 }}
                 title={isOpen ? undefined : t('dynamic_island.tooltip', 'Dynamic Island — Activité en direct, Messages & Devis')}

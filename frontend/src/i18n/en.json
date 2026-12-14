@@ -315,7 +315,9 @@
     "document": "Document",
     "preview_not_available": "Aperçu non disponible pour ce type de fichier.",
     "open_file": "Ouvrir le fichier",
-    "member_single": "member"
+    "member_single": "member",
+    "enabled": "Enabled",
+    "disabled": "Disabled"
   },
   "users": {
     "delete_confirm_msg": "Êtes-vous sûr de vouloir supprimer l'utilisateur ",
@@ -2234,7 +2236,7 @@
     "detect_auto": "Detect automatically",
     "latitude": "Latitude",
     "longitude": "Longitude",
-    "contact_person": "Contact Person",
+    "contact_person": "Contact person",
     "phone": "Phone",
     "email": "Email",
     "preferred_lang": "Preferred Language",
@@ -2265,7 +2267,11 @@
     "vat_subject": "ASSUJETTI À LA TVA",
     "no_vat": "SANS TVA",
     "representative": "Représentant :",
-    "kbo_error": "clients.kbo_error"
+    "kbo_error": "clients.kbo_error",
+    "gps_group_notify_title": "Notify WhatsApp group (GPS)",
+    "gps_group_notify_desc": "Automatic alert when the team arrives at and leaves the site",
+    "whatsapp_group_placeholder": "WhatsApp group ID (optional — blank = main group)",
+    "gps_notify_saved": "WhatsApp notification preference saved"
   },
   "tracking": {
     "title": "Live Tracking",
@@ -2846,7 +2852,13 @@
     "fleet_map_short": "Carte",
     "weather": "Weather",
     "active_single": "active",
-    "active_plural": "active"
+    "active_plural": "active",
+    "on_site": "On site",
+    "at_site_now": "On site (GPS ≤ 1 km)",
+    "departed_short": "Left",
+    "distance_remaining_to_site": "Estimated distance remaining to site",
+    "remaining_to_site": "Remaining to site",
+    "truck_speed_limit": "Legal truck speed limit (>7.5T)"
   },
   "workorders": {
     "surface_required": "The surface is required.",
@@ -3135,7 +3147,12 @@
     "send_whatsapp_reminder": "Send WhatsApp & Email reminder to client",
     "reminder_confirmed_short": "Confirmed ✓✓",
     "reminder_sent_short": "Reminder Sent ✓",
-    "reminder_short_btn": "WhatsApp Reminder"
+    "reminder_short_btn": "WhatsApp Reminder",
+    "gps_arrived_live": "Team on site (GPS)",
+    "gps_departed_done": "Team visited and already left (GPS)",
+    "gps_en_route": "En route",
+    "gps_en_route_tip": "Team is on the way to the site (GPS)",
+    "gps_done_pill": "Done"
   },
   "link": "link",
   "meta": "meta",

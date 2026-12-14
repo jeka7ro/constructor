@@ -1162,10 +1162,23 @@ def get_live_vehicles(
         import os
         from datetime import timezone
         from app.services.flespi_service import LIVE_VEHICLE_HEADINGS, update_vehicle_heading, compute_bearing_deg
+        from app.services.gps_site_presence import (
+            evaluate_today_site_presence,
+            get_today_presence_snapshot,
+            is_presence_stale,
+            ARRIVAL_RADIUS_KM,
+        )
         FLESPI_TOKEN = os.getenv("FLESPI_TOKEN")
         if FLESPI_TOKEN:
             flespi_distances = get_flespi_distances(FLESPI_TOKEN)
             flespi_live_tel = get_flespi_live_telemetry(FLESPI_TOKEN)
+        try:
+            if is_presence_stale(45.0):
+                today_presence_map = evaluate_today_site_presence(db, live_telemetry=flespi_live_tel, allow_notifications=True).get("presence", {})
+            else:
+                today_presence_map = get_today_presence_snapshot().get("presence", {})
+        except Exception:
+            today_presence_map = {}
             
         def dist_km(lat1, lng1, lat2, lng2):
             if lat1 is None or lng1 is None or lat2 is None or lng2 is None:
@@ -1201,13 +1214,13 @@ def get_live_vehicles(
             
             loc_text = ""
             at_wo_by_gps = None
-            # Check if physically near any of today's work orders (< 600m)
+            # Check if physically near any of today's work orders (<= 1.0 km margin)
             best_wo_dist = 999999.0
             for w in wos:
                 d_w = dist_km(v_lat, v_lng, w.site_latitude, w.site_longitude)
                 if d_w < best_wo_dist:
                     best_wo_dist = d_w
-                    if d_w < 0.6:
+                    if d_w <= ARRIVAL_RADIUS_KM:
                         at_wo_by_gps = w
 
             if v_speed is not None and v_speed < 5:
@@ -1234,23 +1247,26 @@ def get_live_vehicles(
             current_wo_payload = None
             chosen_wo = None
 
-            # 1. Priority: if GPS shows the truck is physically at one of its team's jobs (or any today's job within 600m)
+            # 1. Priority: if GPS shows the truck is physically at one of its team's jobs (<= 1.0 km margin)
             if team_today_wos:
                 nearest_team_wo = min(
                     team_today_wos,
                     key=lambda w: dist_km(v_lat, v_lng, w.site_latitude, w.site_longitude)
                 )
                 d_nearest_team = dist_km(v_lat, v_lng, nearest_team_wo.site_latitude, nearest_team_wo.site_longitude)
-                if d_nearest_team < 1.2:
+                if d_nearest_team <= ARRIVAL_RADIUS_KM:
                     chosen_wo = nearest_team_wo
                 else:
-                    # 2. Pick by Belgium time (Europe/Brussels) + proximity tie-breaker
-                    active_candidates = [w for w in team_today_wos if w.status != 'completed'] or team_today_wos
-                    chosen_wo = active_candidates[0]
-                    for cw in active_candidates:
-                        st = (cw.start_time or "07:00")[:5]
-                        if st <= now_hm:
-                            chosen_wo = cw
+                    # 2. Pick nearest remaining (non-completed, non-departed) today job for this team (ignores planning start_time)
+                    remaining = [
+                        w for w in team_today_wos
+                        if w.status != 'completed' and today_presence_map.get(str(w.id), {}).get("state") != "departed"
+                    ]
+                    candidates = remaining or [w for w in team_today_wos if w.status != 'completed'] or team_today_wos
+                    chosen_wo = min(
+                        candidates,
+                        key=lambda w: dist_km(v_lat, v_lng, w.site_latitude, w.site_longitude)
+                    )
             elif at_wo_by_gps is not None:
                 # E.g. Crane (Grue Ionel / Grue Alexei) physically at a today's work site
                 chosen_wo = at_wo_by_gps
@@ -1268,6 +1284,7 @@ def get_live_vehicles(
                         v_heading = compute_bearing_deg(v_lat, v_lng, chosen_wo.site_latitude, chosen_wo.site_longitude)
                     except Exception:
                         pass
+                wo_pres = today_presence_map.get(str(chosen_wo.id), {})
                 current_wo_payload = {
                     "id": str(chosen_wo.id),
                     "client_name": chosen_wo.client_name if chosen_wo.client_name and chosen_wo.client_name != 'None' else chosen_wo.title,
@@ -1277,7 +1294,11 @@ def get_live_vehicles(
                     "status": chosen_wo.status,
                     "total_today": max(1, len(team_today_wos)),
                     "truck_to_site_km": round(wo_d_km, 1) if wo_d_km < 5000 else None,
-                    "is_at_site": wo_d_km < 0.6,
+                    "estimated_road_km": round(wo_d_km * 1.2, 1) if wo_d_km < 5000 else None,
+                    "is_at_site": wo_d_km <= ARRIVAL_RADIUS_KM,
+                    "presence_state": wo_pres.get("state"),
+                    "arrived_at": wo_pres.get("arrived_at"),
+                    "departed_at": wo_pres.get("departed_at"),
                 }
                 
             result.append({
@@ -1305,3 +1326,244 @@ def get_live_vehicles(
     except Exception as e:
         print(f"live_vehicles error: {e}")
         return []
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# BELGIAN HEAVY-TRUCK (>7.5T) LEGAL SPEED LIMIT LOOKUP (IN-MEMORY CACHED)
+# ─────────────────────────────────────────────────────────────────────────────
+_SPEED_LIMIT_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
+_SPEED_LIMIT_CACHE_TTL_OK = 86400.0   # 24h cache for resolved road speed limits
+_SPEED_LIMIT_CACHE_TTL_MISS = 90.0    # 90s negative cache on OSM timeout / no road
+_SPEED_LIMIT_CACHE_MAX = 2500
+
+_DRIVABLE_HIGHWAYS = {
+    "motorway", "motorway_link",
+    "trunk", "trunk_link",
+    "primary", "primary_link",
+    "secondary", "secondary_link",
+    "tertiary", "tertiary_link",
+    "unclassified", "residential",
+    "living_street", "service",
+}
+
+
+def _parse_osm_speed_kmh(raw_val) -> Optional[int]:
+    if raw_val is None:
+        return None
+    s = str(raw_val).strip().lower()
+    if not s:
+        return None
+    # Handle Belgian implicit OSM speed tags
+    if "zone30" in s or "zone:30" in s:
+        return 30
+    if "living_street" in s:
+        return 20
+    if "urban" in s:
+        return 50
+    if "motorway" in s:
+        return 120
+    if "be-vlg:rural" in s:
+        return 70
+    if "be-wal:rural" in s or "be:rural" in s:
+        return 90
+    import re as _re
+    m = _re.match(r"^(\d{2,3})\b", s)
+    if m:
+        val = int(m.group(1))
+        if 10 <= val <= 130:
+            return val
+    return None
+
+
+def _point_to_segment_dist_m(lat: float, lng: float, lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    import math
+    cos_lat = math.cos(math.radians(lat))
+    px, py = lng * 111320.0 * cos_lat, lat * 111320.0
+    ax, ay = lng1 * 111320.0 * cos_lat, lat1 * 111320.0
+    bx, by = lng2 * 111320.0 * cos_lat, lat2 * 111320.0
+    dx, dy = bx - ax, by - ay
+    seg_len_sq = dx * dx + dy * dy
+    if seg_len_sq <= 1e-9:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len_sq))
+    proj_x, proj_y = ax + t * dx, ay + t * dy
+    return math.hypot(px - proj_x, py - proj_y)
+
+
+def _compute_belgian_truck_limit(tags: dict) -> tuple[Optional[int], Optional[int], bool]:
+    """
+    Compute legal heavy-truck (>7.5T: concrete trucks & cranes) speed limit in Belgium:
+      - Explicit OSM `maxspeed:hgv` overrides general rules (capped at 90 km/h).
+      - Motorways & physically divided 2x2 roads (motorway, trunk, or dual/oneway>=2 lanes): min(road_limit, 90).
+      - Ordinary roads outside built-up areas (road_limit >= 70, single carriageway): 60 km/h for >7.5T in Belgium.
+      - Built-up areas / lower local limits (<= 50 km/h, Zone 30, living street 20): exact road limit.
+    Returns (truck_limit_kmh, road_limit_kmh, is_truck_rule_applied).
+    """
+    hw = str(tags.get("highway") or "").lower()
+    hgv_raw = _parse_osm_speed_kmh(tags.get("maxspeed:hgv"))
+    road_raw = (
+        _parse_osm_speed_kmh(tags.get("maxspeed"))
+        or _parse_osm_speed_kmh(tags.get("zone:maxspeed"))
+    )
+
+    if hgv_raw is not None:
+        return min(hgv_raw, 90), road_raw or hgv_raw, True
+
+    if road_raw is None:
+        if hw in ("motorway", "motorway_link", "trunk", "trunk_link"):
+            return 90, 120 if "motorway" in hw else 90, True
+        if hw == "living_street":
+            return 20, 20, False
+        return None, None, False
+
+    if road_raw <= 50:
+        return road_raw, road_raw, False
+
+    # Check if motorway / trunk / divided multi-lane highway (2x2)
+    lanes_val = 0
+    try:
+        lanes_val = int(str(tags.get("lanes") or "0").split(";")[0])
+    except Exception:
+        lanes_val = 0
+    is_oneway = str(tags.get("oneway") or "").lower() in ("yes", "true", "1")
+    is_divided = (
+        hw in ("motorway", "motorway_link", "trunk", "trunk_link")
+        or str(tags.get("dual_carriageway") or "").lower() == "yes"
+        or (is_oneway and lanes_val >= 2)
+        or lanes_val >= 4
+    )
+
+    if is_divided:
+        truck_lim = min(road_raw, 90)
+        return truck_lim, road_raw, truck_lim < road_raw
+
+    # Single-carriageway road outside built-up area (e.g. 70 in Flanders / 90 in Wallonia):
+    # Legal limit for heavy trucks (>7.5T) in Belgium is 60 km/h
+    return min(road_raw, 60), road_raw, road_raw > 60
+
+
+@router.get("/admin/vehicles/speed-limit")
+def get_vehicle_road_speed_limit(
+    lat: float,
+    lng: float,
+):
+    """
+    Lightweight, zero-DB, in-memory cached lookup of the Belgian legal truck (>7.5T)
+    speed limit at the vehicle's current GPS coordinates using OpenStreetMap road tags.
+    """
+    import time
+    import httpx
+
+    # Snap to ~44m grid cell so moving along the same street hits memory cache
+    cache_key = (round(lat * 2500), round(lng * 2500))
+    now_ts = time.time()
+    cached = _SPEED_LIMIT_CACHE.get(cache_key)
+    if cached and cached[0] > now_ts:
+        return cached[1]
+
+    empty_payload = {
+        "speed_limit_kmh": None,
+        "road_limit_kmh": None,
+        "road_name": None,
+        "road_ref": None,
+        "highway": None,
+        "is_truck_rule": False,
+    }
+
+    # Tiny ~45m bounding box around (lat, lng)
+    d_lat = 0.00042
+    d_lng = 0.00062
+    url = (
+        f"https://api.openstreetmap.org/api/0.6/map.json"
+        f"?bbox={lng - d_lng:.6f},{lat - d_lat:.6f},{lng + d_lng:.6f},{lat + d_lat:.6f}"
+    )
+
+    try:
+        resp = httpx.get(
+            url,
+            headers={"User-Agent": "DavideChapeFleet/1.0 (+https://davidechape.pontaj.app)"},
+            timeout=3.5,
+        )
+        if resp.status_code != 200:
+            _SPEED_LIMIT_CACHE[cache_key] = (now_ts + _SPEED_LIMIT_CACHE_TTL_MISS, empty_payload)
+            return empty_payload
+
+        elements = resp.json().get("elements") or []
+        nodes = {}
+        ways = []
+        for el in elements:
+            etype = el.get("type")
+            if etype == "node" and "lat" in el and "lon" in el:
+                nodes[el["id"]] = (float(el["lat"]), float(el["lon"]))
+            elif etype == "way":
+                tags = el.get("tags") or {}
+                hw = str(tags.get("highway") or "").lower()
+                if hw in _DRIVABLE_HIGHWAYS:
+                    ways.append((el, tags))
+
+        best_way = None
+        best_score = 999999.0
+        for way_el, tags in ways:
+            nds = way_el.get("nodes") or []
+            min_dist = 999999.0
+            for i in range(len(nds) - 1):
+                p1 = nodes.get(nds[i])
+                p2 = nodes.get(nds[i + 1])
+                if p1 and p2:
+                    d_m = _point_to_segment_dist_m(lat, lng, p1[0], p1[1], p2[0], p2[1])
+                    if d_m < min_dist:
+                        min_dist = d_m
+            if min_dist > 60.0:
+                continue
+            truck_lim, _, _ = _compute_belgian_truck_limit(tags)
+            # Slight preference for ways with an explicit speed limit and main road classes
+            hw = str(tags.get("highway") or "").lower()
+            score = min_dist
+            if truck_lim is None:
+                score += 18.0
+            if hw == "service":
+                score += 12.0
+            if score < best_score:
+                best_score = score
+                best_way = tags
+
+        if best_way is not None:
+            truck_lim, road_lim, is_truck_rule = _compute_belgian_truck_limit(best_way)
+            payload = {
+                "speed_limit_kmh": truck_lim,
+                "road_limit_kmh": road_lim,
+                "road_name": best_way.get("name") or None,
+                "road_ref": best_way.get("ref") or None,
+                "highway": best_way.get("highway") or None,
+                "is_truck_rule": is_truck_rule,
+            }
+            if len(_SPEED_LIMIT_CACHE) >= _SPEED_LIMIT_CACHE_MAX:
+                _SPEED_LIMIT_CACHE.clear()
+            ttl = _SPEED_LIMIT_CACHE_TTL_OK if truck_lim is not None else _SPEED_LIMIT_CACHE_TTL_MISS
+            _SPEED_LIMIT_CACHE[cache_key] = (now_ts + ttl, payload)
+            return payload
+
+    except Exception:
+        pass
+
+    if len(_SPEED_LIMIT_CACHE) >= _SPEED_LIMIT_CACHE_MAX:
+        _SPEED_LIMIT_CACHE.clear()
+    _SPEED_LIMIT_CACHE[cache_key] = (now_ts + _SPEED_LIMIT_CACHE_TTL_MISS, empty_payload)
+    return empty_payload
+
+
+@router.get("/admin/work-orders/today-presence")
+def get_today_work_orders_gps_presence(db: Session = Depends(get_db)):
+    """
+    Ultra-lightweight endpoint (~300 bytes) for the Planning Calendar (TODAY only).
+    Returns GPS arrival ('at_site' -> green Live dot) and departure ('departed' -> green check)
+    status for today's work orders based strictly on today's date + GPS coordinates (1.0 km margin).
+    """
+    from app.services.gps_site_presence import (
+        evaluate_today_site_presence,
+        get_today_presence_snapshot,
+        is_presence_stale,
+    )
+    if is_presence_stale(60.0):
+        return evaluate_today_site_presence(db, allow_notifications=True)
+    return get_today_presence_snapshot()

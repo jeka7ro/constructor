@@ -1,5 +1,24 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-14 22:02 — Prezență Live GPS pe Calendar (Today: 🔴 În drum / 🟢 LIVE / ✅ Done), Km Rămași pe Hartă & Opțiune Notificare Grup WhatsApp per Client
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/gps_site_presence.py` + `flespi_service.py` + `clockin.py`:** Motor în memorie de urmărire GPS strict pentru **ziua curentă (`today`, ora Belgiei)** fără a ține cont de ora din planning (`start_time`), detectând **orice camion al firmei** (preferând camionul de șapă față de macara): **`en_route`** (🔴 în mers `>= 5 km/h` > 1 km), **`at_site`** (🟢 oprit `<= 1.0 km` & `< 15 km/h`), **`departed`** (✅ plecat `> 1.5 km`), cu hidratare automată zilnică din istoricul Flespi + endpoint `GET /api/admin/work-orders/today-presence` (~500 bytes). Actualizat `/api/admin/vehicles/live` la marjă `1.0 km` + `estimated_road_km` (0 apeluri externe).
+  - **`frontend/src/components/ShortWorksCalendar.jsx`:** Header curat extins cu sub-rând GPS doar pe cardurile din ziua de azi cu cele 3 pastile (**🔴 `În drum · ~X km`**, **🟢 `LIVE`**, **✅ `Done`** + șofer/interval orar), polling ușor la 45s doar când `today` e vizibil.
+  - **`frontend/src/components/MiniLiveTrackingMap.jsx` + `frontend/src/i18n/{ro,fr,nl,en,de}.json`:** Afișează **`~X km`** rămași până la șantier înainte de sosire, **`La șantier`** / **`Sur place`** la `<= 1 km` și **`✓ Plecat`** după plecare + traduceri complete în toate cele 5 limbi (`RO/FR/NL/EN/DE`).
+  - **`backend/app/api/admin_clients.py` + `whatsapp_service.py` + `frontend/src/pages/admin/ClientDetail.jsx`:** Comutator opțional (**OFF implicit**) direct pe pagina de profil a clientului (`Notifică grupul WhatsApp (GPS)` + ID grup WhatsApp opțional, `PUT /api/admin/clients/{id}/gps-notifications`).
+  - **`frontend/src/components/HeaderDynamicIsland.jsx`:** Oprit temporar polling-ul de fundal la 30s, rotația ticker-ului la 5s și bulele automate — face un singur fetch + un singur rezumat scurt de 4.5s la refresh, apoi rămâne o iconiță liniștită statică (se actualizează și se deschide la click).
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/services/flespi_service.py`, `backend/app/services/whatsapp_service.py`, `backend/app/api/clockin.py`, `backend/app/api/admin_clients.py`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/components/MiniLiveTrackingMap.jsx`, `frontend/src/components/HeaderDynamicIsland.jsx`, `frontend/src/pages/admin/ClientDetail.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** Test live local `/today-presence` (6/6 lucrări de azi detectate exact: 1 LIVE + 5 Done), `npm run build` OK (`5.95s`), Audit Gatekeeper 🟢 VERDE (6/6)
+
+### 2026-12-14 18:54 — Indicator Rutier Limită Legală de Viteză Camioane (>7.5T Belgia) pe Live Tracking & Street View
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/api/clockin.py`:** Adăugat endpoint-ul `GET /api/admin/vehicles/speed-limit` (100% gratuit via OpenStreetMap API v0.6, **0 interogări Supabase**, cache în memorie 24h pe grilă ~44m, calcul distanță exactă la cel mai apropiat drum carosabil) care aplică regulile legale din Belgia pentru camioane grele `>7.5T`: `maxspeed:hgv` explicit dacă există, max `90 km/h` pe autostrăzi/drumuri 2×2, `60 km/h` în afara localității pe drumuri cu 1 bandă/sens, și limita exactă (`50`/`30`/`20`) în localitate.
+  - **`frontend/src/components/MiniLiveTrackingMap.jsx`:** Adăugat indicatorul rutier european C43 (cerc alb cu bordură roșie) cu limita legală de camion lângă viteza curentă atât în popup-ul vehiculului de pe hartă, cât și în bara de sus a ferestrei Street View 360° (doar când vehiculul e în mișcare `>= 5 km/h`, cu evidențiere roșie dacă depășește limita +3 km/h). Cererile se fac exclusiv la deschiderea popup-ului / urmărirea activă și sunt limitate anti-bucle (min. 80m & 10s între cereri).
+- **Fișiere:** `backend/app/api/clockin.py`, `frontend/src/components/MiniLiveTrackingMap.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** 8 teste unitare + 3 coordonate live Belgia (E19→90, N90→90, Silly→30; cache `0.005ms`) PASS, `npm run build` OK (`6.04s`), Audit Gatekeeper 🟢 VERDE (6/6)
+
 ### 2026-12-08 09:03 — Fix Buclă GPS pe Harta Flotei Angajați (`EmployeeFleetMap.jsx`, prinsă live de Watchdog Telegram)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

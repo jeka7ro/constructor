@@ -222,6 +222,13 @@ def poll_flespi_devices():
         db.commit()
         if added_points > 0:
             logger.info(f"Flespi sync: Added {added_points} new GPS points.")
+
+        # Update today's GPS site presence (arrival/departure + optional client WhatsApp group alert)
+        try:
+            from app.services.gps_site_presence import evaluate_today_site_presence
+            evaluate_today_site_presence(db, allow_notifications=True)
+        except Exception as e_pres:
+            logger.warning(f"GPS site presence eval skipped: {e_pres}")
             
     except Exception as e:
         logger.error(f"Database error during Flespi sync: {e}")

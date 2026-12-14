@@ -270,6 +270,76 @@ class ClientRatingUpdate(BaseModel):
     rating: int = Field(ge=0, le=5)
     internal_notes: Optional[str] = None
 
+
+class ClientGpsNotifyUpdate(BaseModel):
+    notify_group_on_gps: bool = False
+    whatsapp_group_id: Optional[str] = Field(None, max_length=120)
+
+
+def _read_client_gps_notify(db: Session, client_id: str) -> tuple[bool, str]:
+    """Read optional GPS WhatsApp group notification flags without crashing if columns aren't migrated yet."""
+    from sqlalchemy import text as sqlt
+    try:
+        row = db.execute(
+            sqlt("SELECT COALESCE(notify_group_on_gps, FALSE) AS nf, COALESCE(whatsapp_group_id, '') AS gid FROM saas_app.clients WHERE id = :cid"),
+            {"cid": client_id},
+        ).fetchone()
+        if row:
+            return bool(row.nf), str(row.gid or "")
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    return False, ""
+
+
+@router.put("/{client_id}/gps-notifications")
+def update_client_gps_notifications(
+    client_id: str,
+    payload: ClientGpsNotifyUpdate,
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin)
+):
+    """Toggle optional WhatsApp group arrival/departure notifications for this client (OFF by default)."""
+    from sqlalchemy import text as sqlt
+
+    client = db.query(Client).filter(
+        Client.id == client_id,
+        Client.organization_id == current_admin.organization_id
+    ).first()
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    clean_group_id = (payload.whatsapp_group_id or "").strip() or None
+    try:
+        db.execute(sqlt("ALTER TABLE saas_app.clients ADD COLUMN IF NOT EXISTS notify_group_on_gps BOOLEAN DEFAULT FALSE"))
+        db.execute(sqlt("ALTER TABLE saas_app.clients ADD COLUMN IF NOT EXISTS whatsapp_group_id VARCHAR(120)"))
+        db.execute(
+            sqlt(
+                "UPDATE saas_app.clients "
+                "SET notify_group_on_gps = :nf, whatsapp_group_id = :gid, updated_at = :upd "
+                "WHERE id = :cid AND organization_id = :oid"
+            ),
+            {
+                "nf": bool(payload.notify_group_on_gps),
+                "gid": clean_group_id,
+                "upd": datetime.utcnow(),
+                "cid": client_id,
+                "oid": current_admin.organization_id,
+            },
+        )
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed saving GPS notification preference: {e}")
+
+    return {
+        "message": "GPS notification settings updated",
+        "notify_group_on_gps": bool(payload.notify_group_on_gps),
+        "whatsapp_group_id": clean_group_id or "",
+    }
+
 @router.put("/{client_id}/rating")
 def update_client_rating(
     client_id: str,
@@ -355,6 +425,8 @@ def get_client_details(
             except:
                 pass
                 
+    notify_group_on_gps, whatsapp_group_id = _read_client_gps_notify(db, client.id)
+
     return {
         "client": {
             "id": client.id,
@@ -366,7 +438,9 @@ def get_client_details(
             "phone": client.phone,
             "contact_person": client.contact_person,
             "rating": client.rating or 0,
-            "internal_notes": client.internal_notes or ""
+            "internal_notes": client.internal_notes or "",
+            "notify_group_on_gps": notify_group_on_gps,
+            "whatsapp_group_id": whatsapp_group_id,
         },
         "stats": {
             "total_quotes": total_quotes,

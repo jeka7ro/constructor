@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Building, Phone, Mail, MapPin, Star, Image as ImageIcon, FileText, Briefcase, Loader2, Save, FileCheck, ChevronLeft, Eye, ChevronRight, Activity, TrendingUp, Calendar, Hash, Filter } from 'lucide-react'
+import { Building, Phone, Mail, MapPin, Star, Image as ImageIcon, FileText, Briefcase, Loader2, Save, FileCheck, ChevronLeft, Eye, ChevronRight, Activity, TrendingUp, Calendar, Hash, Filter, MessageCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
@@ -43,6 +43,9 @@ export default function ClientDetail() {
     const [rating, setRating] = useState(0)
     const [notes, setNotes] = useState('')
     const [savingRating, setSavingRating] = useState(false)
+    const [notifyGroupGps, setNotifyGroupGps] = useState(false)
+    const [whatsappGroupId, setWhatsappGroupId] = useState('')
+    const [savingGpsNotify, setSavingGpsNotify] = useState(false)
     
     // PDF Preview State
     const [previewDoc, setPreviewDoc] = useState(null)
@@ -64,6 +67,8 @@ export default function ClientDetail() {
             setData(res.data)
             setRating(res.data.client.rating || 0)
             setNotes(res.data.client.internal_notes || '')
+            setNotifyGroupGps(Boolean(res.data.client.notify_group_on_gps))
+            setWhatsappGroupId(res.data.client.whatsapp_group_id || '')
         } catch (error) {
             console.error('Error fetching client details:', error)
             showToast(t('common.error', 'Eroare la încărcare'), 'error')
@@ -85,6 +90,34 @@ export default function ClientDetail() {
             showToast(t('common.error', 'Eroare la salvare'), 'error')
         } finally {
             setSavingRating(false)
+        }
+    }
+
+    const handleSaveGpsNotify = async (nextEnabled = notifyGroupGps, nextGroupId = whatsappGroupId) => {
+        try {
+            setSavingGpsNotify(true)
+            const res = await api.put(`/admin/clients/${id}/gps-notifications`, {
+                notify_group_on_gps: Boolean(nextEnabled),
+                whatsapp_group_id: (nextGroupId || '').trim() || null,
+            })
+            const savedEnabled = Boolean(res?.data?.notify_group_on_gps)
+            const savedGroup = res?.data?.whatsapp_group_id || ''
+            setNotifyGroupGps(savedEnabled)
+            setWhatsappGroupId(savedGroup)
+            setData(prev => prev ? {
+                ...prev,
+                client: {
+                    ...prev.client,
+                    notify_group_on_gps: savedEnabled,
+                    whatsapp_group_id: savedGroup,
+                }
+            } : prev)
+            showToast(t('clients.gps_notify_saved', 'Préférence de notification WhatsApp enregistrée'), 'success')
+        } catch (error) {
+            console.error('Error saving GPS WhatsApp preference:', error)
+            showToast(t('common.error_saving', 'Erreur lors de l\'enregistrement'), 'error')
+        } finally {
+            setSavingGpsNotify(false)
         }
     }
 
@@ -355,9 +388,65 @@ export default function ClientDetail() {
                                 <Briefcase className="w-3.5 h-3.5 text-slate-400" />
                             </div>
                             <div>
-                                <p className="text-[10px] text-slate-400 font-medium leading-none mb-0.5">Persoană contact</p>
+                                <p className="text-[10px] text-slate-400 font-medium leading-none mb-0.5">{t('clients.contact_person', 'Personne de contact')}</p>
                                 <p className="text-sm font-medium text-slate-700 dark:text-slate-300 leading-none">{client.contact_person || '—'}</p>
                             </div>
+                        </div>
+
+                        {/* Optional WhatsApp Group GPS Arrival/Departure Notification Toggle (OFF by default) */}
+                        <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                            <div className="flex items-center justify-between gap-3">
+                                <div className="flex items-start gap-2.5 min-w-0">
+                                    <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${notifyGroupGps ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-400'}`}>
+                                        <MessageCircle className="w-3.5 h-3.5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <p className="text-xs font-extrabold text-slate-800 dark:text-slate-100 leading-snug">
+                                            {t('clients.gps_group_notify_title', 'Notifier le groupe WhatsApp (GPS)')}
+                                        </p>
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                                            {t('clients.gps_group_notify_desc', 'Alerte automatique à l\'arrivée et au départ de l\'équipe sur chantier')}
+                                        </p>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={notifyGroupGps}
+                                    disabled={savingGpsNotify}
+                                    onClick={() => {
+                                        const nextVal = !notifyGroupGps
+                                        setNotifyGroupGps(nextVal)
+                                        handleSaveGpsNotify(nextVal, whatsappGroupId)
+                                    }}
+                                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50 ${notifyGroupGps ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'}`}
+                                    title={notifyGroupGps ? t('common.enabled', 'Activé') : t('common.disabled', 'Désactivé')}
+                                >
+                                    <span
+                                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200 ${notifyGroupGps ? 'translate-x-5' : 'translate-x-0'}`}
+                                    />
+                                </button>
+                            </div>
+                            {notifyGroupGps && (
+                                <div className="mt-2.5 pl-9 flex items-center gap-2">
+                                    <input
+                                        type="text"
+                                        value={whatsappGroupId}
+                                        onChange={(e) => setWhatsappGroupId(e.target.value)}
+                                        placeholder={t('clients.whatsapp_group_placeholder', 'ID groupe WhatsApp (optionnel — vide = groupe principal)')}
+                                        className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500 outline-none"
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={savingGpsNotify || whatsappGroupId === (client.whatsapp_group_id || '')}
+                                        onClick={() => handleSaveGpsNotify(notifyGroupGps, whatsappGroupId)}
+                                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors disabled:opacity-40 shrink-0 cursor-pointer"
+                                    >
+                                        {savingGpsNotify ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                                        <span>{t('common.save', 'Enregistrer')}</span>
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>

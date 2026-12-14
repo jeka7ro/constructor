@@ -329,7 +329,9 @@
     "document": "Document",
     "preview_not_available": "Aperçu non disponible pour ce type de fichier.",
     "open_file": "Ouvrir le fichier",
-    "member_single": "membru"
+    "member_single": "membru",
+    "enabled": "Activat",
+    "disabled": "Dezactivat"
   },
   "users": {
     "delete_confirm_msg": "Ești sigur că vrei să ștergi utilizatorul ",
@@ -2287,7 +2289,7 @@
     "detect_auto": "Detect automatically",
     "latitude": "Latitude",
     "longitude": "Longitude",
-    "contact_person": "Contact Person",
+    "contact_person": "Persoană de contact",
     "phone": "Phone",
     "email": "Email",
     "preferred_lang": "Preferred Language",
@@ -2318,7 +2320,11 @@
     "vat_subject": "SUBSEZ TVA",
     "no_vat": "FARA TVA",
     "representative": "Reprezentant:",
-    "kbo_error": "clients.kbo_error"
+    "kbo_error": "clients.kbo_error",
+    "gps_group_notify_title": "Notifică grupul WhatsApp (GPS)",
+    "gps_group_notify_desc": "Alertă automată la sosirea și plecarea echipei de pe șantier",
+    "whatsapp_group_placeholder": "ID grup WhatsApp (opțional — gol = grupul principal)",
+    "gps_notify_saved": "Preferința de notificare WhatsApp a fost salvată"
   },
   "tracking": {
     "title": "Live Tracking",
@@ -2906,7 +2912,13 @@
     "legend": "Legendă",
     "weather": "Meteo",
     "active_single": "activ",
-    "active_plural": "activi"
+    "active_plural": "activi",
+    "on_site": "La șantier",
+    "at_site_now": "La șantier (GPS ≤ 1 km)",
+    "departed_short": "Plecat",
+    "distance_remaining_to_site": "Distanță estimată rămasă până la șantier",
+    "remaining_to_site": "Rămas până la șantier",
+    "truck_speed_limit": "Limită legală camion (>7.5T)"
   },
   "workorders": {
     "surface_required": "Suprafața este obligatorie.",
@@ -3439,7 +3451,12 @@
     "send_whatsapp_reminder": "Netrimis — Apasă pentru a trimite reminder WhatsApp & Email clientului",
     "reminder_confirmed_short": "Confirmat ✓✓",
     "reminder_sent_short": "Reminder Trimis ✓",
-    "reminder_short_btn": "Reminder WhatsApp"
+    "reminder_short_btn": "Reminder WhatsApp",
+    "gps_arrived_live": "Echipa este la șantier (GPS)",
+    "gps_departed_done": "Echipa a fost la șantier și a plecat deja (GPS)",
+    "gps_en_route": "În drum",
+    "gps_en_route_tip": "Echipa este în drum spre șantier (GPS)",
+    "gps_done_pill": "Gata"
   },
   "link": "link",
   "meta": "meta",

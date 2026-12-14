@@ -1238,3 +1238,70 @@ def send_chat_attachment_whatsapp(phone_number: str, file_url: str, filename: st
     except Exception as e:
         logger.error(f"Failed to send UltraMsg WhatsApp chat attachment to {formatted_phone_ultramsg}: {e}")
         return False
+
+
+def send_gps_site_presence_whatsapp(
+    target_id: str,
+    event_type: str,
+    team_or_vehicle_name: str,
+    client_name: str,
+    site_address: str = "",
+    arrived_at: str = "",
+    departed_at: str = "",
+) -> bool:
+    """
+    Sends a concise French WhatsApp notification to a group (or phone) when a team
+    arrives at ('at_site') or departs from ('departed') a today's work order by GPS.
+    Only invoked for clients that explicitly enabled notify_group_on_gps.
+    """
+    instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
+    api_token = os.getenv("ULTRAMSG_API_TOKEN")
+    if not instance_id or not api_token or not target_id:
+        return False
+
+    target_clean = str(target_id).strip()
+    if "@g.us" in target_clean or "@c.us" in target_clean:
+        formatted_target = target_clean
+    else:
+        formatted_target = normalize_phone_number(target_clean)
+    if not formatted_target:
+        return False
+
+    addr_line = f"\n📍 Adresse : {site_address}" if site_address else ""
+    if event_type == "at_site":
+        time_line = f"\n🕐 Arrivée : *{arrived_at}*" if arrived_at else ""
+        body = (
+            f"🟢 *Équipe arrivée sur chantier*\n"
+            f"👷 Équipe : *{team_or_vehicle_name}*\n"
+            f"🏢 Client : *{client_name}*"
+            f"{addr_line}"
+            f"{time_line}"
+        )
+    else:
+        times = []
+        if arrived_at:
+            times.append(f"Arrivée {arrived_at}")
+        if departed_at:
+            times.append(f"Départ {departed_at}")
+        time_line = f"\n🕐 {' · '.join(times)}" if times else ""
+        body = (
+            f"✅ *Équipe partie du chantier*\n"
+            f"👷 Équipe : *{team_or_vehicle_name}*\n"
+            f"🏢 Client : *{client_name}*"
+            f"{addr_line}"
+            f"{time_line}"
+        )
+
+    url = f"https://api.ultramsg.com/{instance_id}/messages/chat"
+    try:
+        response = httpx.post(
+            url,
+            data={"token": api_token, "to": formatted_target, "body": body},
+            timeout=10.0,
+        )
+        response.raise_for_status()
+        logger.info(f"GPS site presence ({event_type}) WhatsApp sent to {formatted_target} for {client_name}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to send GPS site presence WhatsApp to {formatted_target}: {e}")
+        return False

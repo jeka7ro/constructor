@@ -314,7 +314,9 @@
     "uploaded_by_client": "Téléchargé par le client",
     "document": "Document",
     "preview_not_available": "Aperçu non disponible pour ce type de fichier.",
-    "open_file": "Ouvrir le fichier"
+    "open_file": "Ouvrir le fichier",
+    "enabled": "Aktiviert",
+    "disabled": "Deaktiviert"
   },
   "users": {
     "delete_confirm_msg": "Êtes-vous sûr de vouloir supprimer l'utilisateur ",
@@ -2208,7 +2210,7 @@
     "detect_auto": "Detect automatically",
     "latitude": "Latitude",
     "longitude": "Longitude",
-    "contact_person": "Contact Person",
+    "contact_person": "Kontaktperson",
     "phone": "Telefon",
     "email": "E-Mail",
     "preferred_lang": "Preferred Language",
@@ -2239,7 +2241,11 @@
     "vat_subject": "ASSUJETTI À LA TVA",
     "no_vat": "SANS TVA",
     "representative": "Représentant :",
-    "kbo_error": "clients.kbo_error"
+    "kbo_error": "clients.kbo_error",
+    "gps_group_notify_title": "WhatsApp-Gruppe benachrichtigen (GPS)",
+    "gps_group_notify_desc": "Automatische Meldung bei Ankunft und Abfahrt des Teams auf der Baustelle",
+    "whatsapp_group_placeholder": "WhatsApp-Gruppen-ID (optional — leer = Hauptgruppe)",
+    "gps_notify_saved": "WhatsApp-Benachrichtigungseinstellung gespeichert"
   },
   "countries": {
     "ro": "Romania",
@@ -2758,7 +2764,13 @@
     "active_vehicles": "Véhicules actifs",
     "sand": "Sable",
     "fleet_map_short": "Carte",
-    "stopped": "live.stopped"
+    "stopped": "live.stopped",
+    "on_site": "Vor Ort",
+    "at_site_now": "Vor Ort (GPS ≤ 1 km)",
+    "departed_short": "Abgefahren",
+    "distance_remaining_to_site": "Geschätzte Restentfernung zur Baustelle",
+    "remaining_to_site": "Bis zur Baustelle",
+    "truck_speed_limit": "Gesetzliches LKW-Tempolimit (>7.5T)"
   },
   "workorders": {
     "surface_required": "Die Fläche ist erforderlich.",
@@ -2970,7 +2982,12 @@
     "notification_error": "planning.notification_error",
     "favorites": "Clients",
     "favorite_clients": "Favoris",
-    "drag_client": "Glisser dans le calendrier"
+    "drag_client": "Glisser dans le calendrier",
+    "gps_arrived_live": "Team vor Ort (GPS)",
+    "gps_departed_done": "Team war vor Ort und ist bereits abgefahren (GPS)",
+    "gps_en_route": "Unterwegs",
+    "gps_en_route_tip": "Team ist unterwegs zur Baustelle (GPS)",
+    "gps_done_pill": "Fertig"
   },
   "calculator": {
     "address_placeholder": "Vollständige Baustellenadresse",

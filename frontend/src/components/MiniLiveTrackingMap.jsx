@@ -290,6 +290,23 @@ function extractShortCity(address) {
 
 const EMPTY_ARRAY = [];
 
+function SpeedLimitSign({ limit, speed, size = 'sm', title = '' }) {
+    if (limit == null) return null;
+    const isOver = speed != null && Math.round(Number(speed)) > Number(limit) + 3;
+    const dims = size === 'xs'
+        ? 'w-6 h-6 border-[2.5px] text-[10px]'
+        : 'w-7 h-7 border-[3px] text-[11px]';
+    return (
+        <span
+            title={title}
+            aria-label={title || `${limit} km/h`}
+            className={`inline-flex items-center justify-center rounded-full bg-white text-slate-950 font-black leading-none border-red-600 shadow-xs tabular-nums select-none shrink-0 ${dims} ${isOver ? 'ring-2 ring-red-500/50' : ''}`}
+        >
+            {limit}
+        </span>
+    );
+}
+
 export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY_ARRAY, teams: propTeams = EMPTY_ARRAY }) {
     const { t } = useTranslation();
     const tenant = useTenantStore(s => s.tenant);
@@ -332,14 +349,39 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
     });
     const [streetViewVehicle, setStreetViewVehicle] = useState(null);
     const [focusedVehicleId, setFocusedVehicleId] = useState(null);
+    const [speedLimitsById, setSpeedLimitsById] = useState({});
     const focusedVehicleIdRef = useRef(null);
     const previousViewRef = useRef(null);
     const lastToggleTsRef = useRef(0);
     const prevVehicleCoordsRef = useRef({});
+    const lastSpeedLimitReqRef = useRef({});
     const mapRef = useRef(null);
     const markerRefs = useRef({});
     const containerRef = useRef(null);
     const intervalRef = useRef(null);
+
+    const fetchSpeedLimitForVehicle = useCallback(async (v) => {
+        if (!v || v.id == null || v.lat == null || v.lng == null) return;
+        if (Number(v.speed || 0) < 5) return;
+        const now = Date.now();
+        const prev = lastSpeedLimitReqRef.current[v.id];
+        if (prev) {
+            const movedKm = haversineKm(prev.lat, prev.lng, v.lat, v.lng);
+            if (now - prev.ts < 10000 && movedKm < 0.08) return;
+            if (now - prev.ts < 60000 && movedKm < 0.04) return;
+        }
+        lastSpeedLimitReqRef.current[v.id] = { lat: v.lat, lng: v.lng, ts: now };
+        try {
+            const res = await api.get('/admin/vehicles/speed-limit', {
+                params: { lat: v.lat, lng: v.lng }
+            });
+            if (res?.data) {
+                setSpeedLimitsById(curr => ({ ...curr, [v.id]: res.data }));
+            }
+        } catch (_) {
+            // Silent fallback — never disrupt live tracking UI
+        }
+    }, []);
 
     const restorePreviousView = useCallback(() => {
         const map = mapRef.current;
@@ -407,6 +449,9 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
         if (!map || !focusedVehicleId) return;
         const focusedVeh = vehicles.find(v => String(v.id) === String(focusedVehicleId));
         if (!focusedVeh || focusedVeh.lat == null || focusedVeh.lng == null) return;
+        if (Number(focusedVeh.speed || 0) >= 5) {
+            fetchSpeedLimitForVehicle(focusedVeh);
+        }
         const nextLat = Number(focusedVeh.lat);
         const nextLng = Number(focusedVeh.lng);
         if (isNaN(nextLat) || isNaN(nextLng)) return;
@@ -415,7 +460,7 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
         if (Date.now() - lastToggleTsRef.current > 1200) {
             map.panTo([nextLat, nextLng], { animate: true, duration: 0.85 });
         }
-    }, [vehicles, focusedVehicleId]);
+    }, [vehicles, focusedVehicleId, fetchSpeedLimitForVehicle]);
 
     const getNearestLocalityName = useCallback((lat, lng) => {
         if (lat == null || lng == null) return '';
@@ -513,22 +558,21 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                     }
                 }
 
-                if (closestByGps && closestKm <= 1.2) {
+                if (closestByGps && closestKm <= 1.0) {
+                    chosen = closestByGps;
+                } else if (closestByGps) {
+                    // Priority B: Pick nearest active today job by GPS coordinates (ignoring planning start_time)
                     chosen = closestByGps;
                 } else {
-                    // Priority B: Match by Belgium current time (Europe/Brussels, nowHm)
-                    // Pick the order whose window is active right now, or if multiple have start_time <= nowHm, pick the one closest to the truck's GPS position or latest start_time <= nowHm
-                    let startedOrders = pool.filter(cand => (cand.start_time || '07:00').slice(0, 5) <= nowHm);
-                    if (startedOrders.length > 0) {
-                        chosen = startedOrders[startedOrders.length - 1];
-                    } else {
-                        chosen = pool[0];
-                    }
+                    chosen = pool[0];
                 }
 
                 const vols = Array.isArray(chosen.volumes) ? chosen.volumes : [];
                 const surf = vols.reduce((s, x) => s + (parseFloat(x.quantity) || 0), 0) || parseFloat(chosen.surface_area || chosen.surface || 0) || 0;
                 const dToSite = haversineKm(v.lat, v.lng, chosen.site_latitude || chosen.site_lat, chosen.site_longitude || chosen.site_lng);
+                const backendPres = (v.current_work_order && String(v.current_work_order.id) === String(chosen.id))
+                    ? v.current_work_order.presence_state
+                    : null;
                 return {
                     id: chosen.id,
                     client_name: (chosen.client_name && chosen.client_name !== 'None') ? chosen.client_name : chosen.title,
@@ -538,12 +582,14 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                     status: chosen.status,
                     total_today: todayTeamOrders.length,
                     truck_to_site_km: dToSite < 5000 ? Math.round(dToSite * 10) / 10 : null,
-                    is_at_site: dToSite < 0.6,
+                    estimated_road_km: dToSite < 5000 ? Math.round(dToSite * 1.2 * 10) / 10 : null,
+                    is_at_site: dToSite <= 1.0,
+                    presence_state: backendPres,
                 };
             }
 
             // Priority C: Even if a vehicle (e.g. Grue Ionel / Grue Alexei) has no team orders assigned in calendar today,
-            // check if its live GPS position is physically at one of today's active work sites (< 0.6 km)!
+            // check if its live GPS position is physically at one of today's active work sites (<= 1.0 km)!
             let physicalSite = null;
             let physicalSiteKm = 999999;
             for (const cand of allTodayOrders) {
@@ -553,7 +599,7 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                     physicalSite = cand;
                 }
             }
-            if (physicalSite && physicalSiteKm < 0.6) {
+            if (physicalSite && physicalSiteKm <= 1.0) {
                 const vols = Array.isArray(physicalSite.volumes) ? physicalSite.volumes : [];
                 const surf = vols.reduce((s, x) => s + (parseFloat(x.quantity) || 0), 0) || parseFloat(physicalSite.surface_area || physicalSite.surface || 0) || 0;
                 return {
@@ -565,6 +611,7 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                     status: physicalSite.status,
                     total_today: 1,
                     truck_to_site_km: Math.round(physicalSiteKm * 10) / 10,
+                    estimated_road_km: Math.round(physicalSiteKm * 1.2 * 10) / 10,
                     is_at_site: true,
                 };
             }
@@ -906,6 +953,35 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                                                     </span>
                                                 </div>
                                                 <div className="flex items-center gap-1 shrink-0">
+                                                    {syncedJob.is_at_site ? (
+                                                        <span
+                                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-extrabold text-[9.5px] leading-none whitespace-nowrap"
+                                                            title={t('live.at_site_now', 'Sur place (GPS ≤ 1 km)')}
+                                                        >
+                                                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                                            {t('live.on_site', 'Sur place')}
+                                                        </span>
+                                                    ) : syncedJob.presence_state === 'departed' ? (
+                                                        <span
+                                                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-600/30 font-extrabold text-[9.5px] leading-none whitespace-nowrap"
+                                                            title={t('planning.gps_departed_done', 'Équipe passée et déjà partie (GPS)')}
+                                                        >
+                                                            ✓ {t('live.departed_short', 'Parti')}
+                                                        </span>
+                                                    ) : (() => {
+                                                        const remKm = syncedJob.estimated_road_km ?? (syncedJob.truck_to_site_km != null ? Math.round(syncedJob.truck_to_site_km * 1.2 * 10) / 10 : null);
+                                                        if (remKm != null && remKm > 1.0) {
+                                                            return (
+                                                                <span
+                                                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 font-extrabold text-[9.5px] leading-none tabular-nums whitespace-nowrap"
+                                                                    title={t('live.distance_remaining_to_site', 'Distance estimée restante jusqu\'au chantier')}
+                                                                >
+                                                                    ~{Math.round(remKm)} km
+                                                                </span>
+                                                            );
+                                                        }
+                                                        return null;
+                                                    })()}
                                                     {syncedJob.surface_m2 && (
                                                         <span className="font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">{syncedJob.surface_m2}m²</span>
                                                     )}
@@ -1045,6 +1121,9 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                                     eventHandlers={{
                                         click: (e) => {
                                             handleVehicleToggleZoom(v, e.target);
+                                        },
+                                        popupopen: () => {
+                                            fetchSpeedLimitForVehicle(v);
                                         }
                                     }}
                                 >
@@ -1071,9 +1150,39 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                                         {v.location_text && (
                                             <div className="text-xs mt-1 text-blue-600 font-bold">{v.location_text}</div>
                                         )}
-                                        {v.speed != null && (
-                                            <div className="text-xs text-slate-500">{t('live.speed', 'Vitesse')}: {Math.round(v.speed)} km/h</div>
-                                        )}
+                                        {v.speed != null && (() => {
+                                            const speedVal = Math.round(Number(v.speed));
+                                            const isMoving = speedVal >= 5;
+                                            const slInfo = isMoving ? speedLimitsById[v.id] : null;
+                                            const truckLimit = slInfo?.speed_limit_kmh ?? null;
+                                            const isOverLimit = truckLimit != null && speedVal > truckLimit + 3;
+                                            const roadLabel = slInfo?.road_ref || slInfo?.road_name || '';
+                                            const limitTitle = truckLimit != null
+                                                ? `${t('live.truck_speed_limit', 'Limite légale camion (>7.5T)')}: ${truckLimit} km/h${roadLabel ? ` (${roadLabel})` : ''}`
+                                                : '';
+                                            return (
+                                                <div className="mt-1.5 flex items-center justify-between gap-2">
+                                                    <div className={`text-xs tabular-nums whitespace-nowrap ${isOverLimit ? 'text-rose-600 font-extrabold' : 'text-slate-600 font-semibold'}`}>
+                                                        {t('live.speed', 'Vitesse')}: <span className={isOverLimit ? 'text-rose-600' : 'text-slate-900 font-bold'}>{speedVal} km/h</span>
+                                                    </div>
+                                                    {isMoving && truckLimit != null && (
+                                                        <div className="flex items-center gap-1.5 shrink-0">
+                                                            {roadLabel && (
+                                                                <span className="text-[10px] font-bold text-slate-500 max-w-[95px] truncate" title={roadLabel}>
+                                                                    {roadLabel}
+                                                                </span>
+                                                            )}
+                                                            <SpeedLimitSign
+                                                                limit={truckLimit}
+                                                                speed={speedVal}
+                                                                size="sm"
+                                                                title={limitTitle}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                         {syncedJob && (
                                             <div className="mt-2 pt-2 border-t border-slate-100 text-xs">
                                                 <div className="font-bold text-blue-700 flex items-center justify-between gap-2">
@@ -1088,6 +1197,18 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                                                 {jobCity && (
                                                     <div className="text-[11px] text-slate-500 mt-0.5 truncate">{syncedJob.site_address}</div>
                                                 )}
+                                                {!syncedJob.is_at_site && syncedJob.presence_state !== 'departed' && (() => {
+                                                    const remKm = syncedJob.estimated_road_km ?? (syncedJob.truck_to_site_km != null ? Math.round(syncedJob.truck_to_site_km * 1.2 * 10) / 10 : null);
+                                                    if (remKm != null && remKm > 1.0) {
+                                                        return (
+                                                            <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10.5px] font-extrabold tabular-nums whitespace-nowrap">
+                                                                <Navigation className="w-3 h-3 shrink-0 text-sky-600" />
+                                                                <span>{t('live.remaining_to_site', 'Restant jusqu\'au chantier')}: ~{remKm} km</span>
+                                                            </div>
+                                                        );
+                                                    }
+                                                    return null;
+                                                })()}
                                             </div>
                                         )}
                                         {/* Stylized Vector Action Buttons: 3D Satellite & Street View (Zero Emojis) */}
@@ -1156,11 +1277,32 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                                         {streetViewVehicle.plate_number && streetViewVehicle.plate_number !== 'NN' && (
                                             <EuroPlate number={streetViewVehicle.plate_number} country="B" size="xs" />
                                         )}
-                                        {streetViewVehicle.speed != null && (
-                                            <span className="text-[11px] font-bold text-sky-400 tabular-nums">
-                                                · {Math.round(streetViewVehicle.speed)} km/h
-                                            </span>
-                                        )}
+                                        {streetViewVehicle.speed != null && (() => {
+                                            const svSpeed = Math.round(Number(streetViewVehicle.speed));
+                                            const svIsMoving = svSpeed >= 5;
+                                            const svSlInfo = svIsMoving ? speedLimitsById[streetViewVehicle.id] : null;
+                                            const svTruckLimit = svSlInfo?.speed_limit_kmh ?? null;
+                                            const svOverLimit = svTruckLimit != null && svSpeed > svTruckLimit + 3;
+                                            const svRoadLabel = svSlInfo?.road_ref || svSlInfo?.road_name || '';
+                                            const svLimitTitle = svTruckLimit != null
+                                                ? `${t('live.truck_speed_limit', 'Limite légale camion (>7.5T)')}: ${svTruckLimit} km/h${svRoadLabel ? ` (${svRoadLabel})` : ''}`
+                                                : '';
+                                            return (
+                                                <span className="inline-flex items-center gap-1.5 shrink-0">
+                                                    <span className={`text-[11px] font-bold tabular-nums whitespace-nowrap ${svOverLimit ? 'text-rose-400 font-extrabold' : 'text-sky-400'}`}>
+                                                        · {svSpeed} km/h
+                                                    </span>
+                                                    {svIsMoving && svTruckLimit != null && (
+                                                        <SpeedLimitSign
+                                                            limit={svTruckLimit}
+                                                            speed={svSpeed}
+                                                            size="xs"
+                                                            title={svLimitTitle}
+                                                        />
+                                                    )}
+                                                </span>
+                                            );
+                                        })()}
                                         <span
                                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10.5px] font-extrabold text-emerald-400 tabular-nums"
                                             title="Direcția de deplasare GPS"
