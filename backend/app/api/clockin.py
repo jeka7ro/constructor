@@ -14,6 +14,7 @@ from app.timezone import get_local_now, get_local_today
 from app.database import get_db
 from app.models import User, ConstructionSite, Timesheet, TimesheetSegment, GeofencePause, Role, TimesheetLine, Activity, WorkOrder
 from app.api.auth import get_current_user
+from app.api.admin_auth import get_current_admin
 
 router = APIRouter()
 
@@ -1556,14 +1557,180 @@ def get_vehicle_road_speed_limit(
 def get_today_work_orders_gps_presence(db: Session = Depends(get_db)):
     """
     Ultra-lightweight endpoint (~300 bytes) for the Planning Calendar (TODAY only).
-    Returns GPS arrival ('at_site' -> green Live dot) and departure ('departed' -> green check)
-    status for today's work orders based strictly on today's date + GPS coordinates (1.0 km margin).
+    Returns live GPS en_route (decreasing km), arrival ('at_site' -> green Live dot)
+    and departure ('departed' -> green check) status for today's work orders based
+    strictly on today's date + live Flespi telemetry (1.0 km margin, 15s live refresh).
     """
+    import os
     from app.services.gps_site_presence import (
         evaluate_today_site_presence,
         get_today_presence_snapshot,
+        has_active_en_route,
         is_presence_stale,
     )
-    if is_presence_stale(60.0):
-        return evaluate_today_site_presence(db, allow_notifications=True)
+    # Adaptive TTL: 15s when a truck is actively driving en_route (live decreasing km), 45s otherwise
+    stale_ttl = 15.0 if has_active_en_route() else 45.0
+    if is_presence_stale(stale_ttl):
+        flespi_token = os.getenv("FLESPI_TOKEN")
+        live_tel = get_flespi_live_telemetry(flespi_token) if flespi_token else None
+        return evaluate_today_site_presence(db, live_telemetry=live_tel, allow_notifications=True)
     return get_today_presence_snapshot()
+
+
+class GpsPresenceNotifySettingsUpdate(BaseModel):
+    notify_group_all: Optional[bool] = None
+    whatsapp_group_id: Optional[str] = None
+    truck_work_start_time: Optional[str] = None  # "HH:MM", default "07:00"
+    truck_work_end_time: Optional[str] = None    # "HH:MM", default "20:00"
+
+
+def _normalize_hhmm_or_raise(val: str, field_name: str) -> str:
+    clean = (val or "").strip()
+    parts = clean.split(":")
+    if len(parts) != 2:
+        raise HTTPException(status_code=422, detail=f"Invalid {field_name} format (expected HH:MM)")
+    try:
+        hh, mm = int(parts[0]), int(parts[1])
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Invalid {field_name} format (expected HH:MM)")
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise HTTPException(status_code=422, detail=f"Out of range {field_name} (expected 00:00–23:59)")
+    return f"{hh:02d}:{mm:02d}"
+
+
+def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> dict:
+    import os
+    from sqlalchemy import text as sqlt
+    from app.services.gps_site_presence import get_productivity_snapshot
+
+    default_group_id = os.getenv("WHATSAPP_ADMIN_GROUP_ID", "120363427568793073@g.us")
+    prod = get_productivity_snapshot()
+    notify_all = False
+    custom_group_id = ""
+    truck_start = "07:00"
+    truck_end = "20:00"
+    if org_id:
+        try:
+            row = db.execute(
+                sqlt(
+                    "SELECT COALESCE(gps_notify_group_all, FALSE) AS na, "
+                    "COALESCE(gps_notify_group_id, '') AS gid, "
+                    "COALESCE(truck_work_start_time, '07:00') AS tstart, "
+                    "COALESCE(truck_work_end_time, '20:00') AS tend "
+                    "FROM saas_app.organizations WHERE id = :oid"
+                ),
+                {"oid": str(org_id)},
+            ).fetchone()
+            if row:
+                notify_all = bool(row.na)
+                custom_group_id = str(row.gid or "")
+                truck_start = str(row.tstart or "07:00")
+                truck_end = str(row.tend or "20:00")
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            # Fallback if only gps_notify columns exist (before truck_work columns added)
+            try:
+                row2 = db.execute(
+                    sqlt(
+                        "SELECT COALESCE(gps_notify_group_all, FALSE) AS na, "
+                        "COALESCE(gps_notify_group_id, '') AS gid "
+                        "FROM saas_app.organizations WHERE id = :oid"
+                    ),
+                    {"oid": str(org_id)},
+                ).fetchone()
+                if row2:
+                    notify_all = bool(row2.na)
+                    custom_group_id = str(row2.gid or "")
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+    return {
+        "notify_group_all": notify_all,
+        "whatsapp_group_id": custom_group_id,
+        "default_group_id": default_group_id,
+        "truck_work_start_time": truck_start,
+        "truck_work_end_time": truck_end,
+        "avg_truck_speed_kmh": prod.get("avg_truck_speed_kmh", 52.0),
+        "speed_samples": prod.get("speed_samples", 0),
+        "speed_by_team_id": prod.get("speed_by_team_id") or {},
+        "work_factor_by_team_id": prod.get("work_factor_by_team_id") or {},
+        "team_sqm_per_hour": prod.get("by_team_id") or {},
+        "team_profiles": prod.get("team_profiles") or [],
+    }
+
+
+@router.get("/admin/gps-presence-settings")
+def get_gps_presence_settings(
+    db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
+):
+    """Read global GPS WhatsApp notifications + configurable truck operating window (07:00–20:00 default) + live Flespi avg truck speed."""
+    org_id = getattr(current_admin, "organization_id", None)
+    return _read_org_gps_and_schedule_settings(db, str(org_id) if org_id else None)
+
+
+@router.put("/admin/gps-presence-settings")
+def update_gps_presence_settings(
+    payload: GpsPresenceNotifySettingsUpdate,
+    db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
+):
+    """Save GPS WhatsApp group notification preference and/or truck operating hours (supports partial updates)."""
+    from sqlalchemy import text as sqlt
+
+    org_id = getattr(current_admin, "organization_id", None)
+    if not org_id:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    current = _read_org_gps_and_schedule_settings(db, str(org_id))
+
+    next_notify_all = bool(payload.notify_group_all) if payload.notify_group_all is not None else current["notify_group_all"]
+    next_group_id = (
+        ((payload.whatsapp_group_id or "").strip() or None)
+        if payload.whatsapp_group_id is not None
+        else ((current["whatsapp_group_id"] or "").strip() or None)
+    )
+    next_start = (
+        _normalize_hhmm_or_raise(payload.truck_work_start_time, "truck_work_start_time")
+        if payload.truck_work_start_time is not None
+        else current["truck_work_start_time"]
+    )
+    next_end = (
+        _normalize_hhmm_or_raise(payload.truck_work_end_time, "truck_work_end_time")
+        if payload.truck_work_end_time is not None
+        else current["truck_work_end_time"]
+    )
+    if next_end <= next_start:
+        raise HTTPException(status_code=422, detail="End time must be after start time")
+
+    try:
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS gps_notify_group_all BOOLEAN DEFAULT FALSE"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS gps_notify_group_id VARCHAR(120)"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS truck_work_start_time VARCHAR(5) DEFAULT '07:00'"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS truck_work_end_time VARCHAR(5) DEFAULT '20:00'"))
+        db.execute(
+            sqlt(
+                "UPDATE saas_app.organizations "
+                "SET gps_notify_group_all = :na, gps_notify_group_id = :gid, "
+                "    truck_work_start_time = :tstart, truck_work_end_time = :tend "
+                "WHERE id = :oid"
+            ),
+            {
+                "na": next_notify_all,
+                "gid": next_group_id,
+                "tstart": next_start,
+                "tend": next_end,
+                "oid": str(org_id),
+            },
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed saving GPS & schedule settings: {exc}")
+
+    return _read_org_gps_and_schedule_settings(db, str(org_id))

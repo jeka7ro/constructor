@@ -10,6 +10,7 @@ import { useUIStore } from '../store/uiStore';
 import { useTenantStore } from '../store/tenantStore';
 import api from '../lib/api';
 import WeatherWidget from './WeatherWidget';
+import { evaluateTeamDaySchedule, estimateSingleOrderDuration, DEFAULT_TRUCK_SCHEDULE, formatEstimatedEndClock, parseHHMMToMinutes } from '../utils/workDurationEstimator';
 
 const PUBLIC_HOLIDAYS_BE = [
     { date: '2025-01-01', name: 'Nieuwjaar' },
@@ -713,10 +714,36 @@ export default function ShortWorksCalendar({
 
     // GPS live site arrival / departure presence — strictly for TODAY (Europe/Brussels), 0 calls on other weeks
     const [todayPresence, setTodayPresence] = useState({});
+    const [truckSchedule, setTruckSchedule] = useState(DEFAULT_TRUCK_SCHEDULE);
+
+    useEffect(() => {
+        if (isPartner) return;
+        let cancelled = false;
+        apiClient.get('/admin/gps-presence-settings')
+            .then(res => {
+                if (!cancelled && res?.data) {
+                    setTruckSchedule({
+                        startTime: res.data.truck_work_start_time || DEFAULT_TRUCK_SCHEDULE.startTime,
+                        endTime: res.data.truck_work_end_time || DEFAULT_TRUCK_SCHEDULE.endTime,
+                        avgTruckSpeedKmh: res.data.avg_truck_speed_kmh || DEFAULT_TRUCK_SCHEDULE.avgTruckSpeedKmh,
+                        speedByTeamId: res.data.speed_by_team_id || {},
+                        workFactorByTeamId: res.data.work_factor_by_team_id || {},
+                        teamSqmPerHour: res.data.team_sqm_per_hour || {},
+                    });
+                }
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [isPartner, apiClient]);
     const isTodayInView = useMemo(() => {
         const todayStr = format(new Date(), 'yyyy-MM-dd');
         return weekDayStrings.includes(todayStr);
     }, [weekDayStrings]);
+
+    const hasAnyEnRouteToday = useMemo(
+        () => Object.values(todayPresence || {}).some(p => p?.state === 'en_route'),
+        [todayPresence]
+    );
 
     useEffect(() => {
         if (isPartner || !isTodayInView) return;
@@ -731,12 +758,19 @@ export default function ShortWorksCalendar({
             } catch (_) {}
         };
         loadPresence();
-        const timer = setInterval(loadPresence, 45000);
+        // Adaptive polling: 15s ONLY while a truck is actively driving en_route; 45s otherwise (0 calls when tab hidden or other weeks)
+        const intervalMs = hasAnyEnRouteToday ? 15000 : 45000;
+        const timer = setInterval(loadPresence, intervalMs);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') loadPresence();
+        };
+        document.addEventListener('visibilitychange', onVisible);
         return () => {
             cancelled = true;
             clearInterval(timer);
+            document.removeEventListener('visibilitychange', onVisible);
         };
-    }, [isPartner, isTodayInView, apiClient]);
+    }, [isPartner, isTodayInView, apiClient, hasAnyEnRouteToday]);
 
     // Filter work orders that fall in this week - highly optimized string matching + dedup
     const weeklyOrders = useMemo(() => {
@@ -811,6 +845,43 @@ export default function ShortWorksCalendar({
         
         return indices;
     }, [weeklyOrders]);
+
+    // Precompute calibrated work + drive duration estimates & configurable truck legal window status per order
+    const orderDurationEstimates = useMemo(() => {
+        const groups = {};
+        const result = {};
+
+        weeklyOrders.forEach(wo => {
+            if (!wo || wo.status === 'cancelled' || wo.status === 'deleted') return;
+            const dateStr = (wo.start_date || wo.deadline_date || '').split('T')[0];
+            if (!dateStr) return;
+            if (!wo.assigned_team_id) {
+                const single = estimateSingleOrderDuration(wo, { schedule: truckSchedule });
+                if (single.workMinutes > 0) {
+                    result[String(wo.id)] = {
+                        ...single,
+                        cardTotalMinutes: single.totalMinutes,
+                        jobCount: 1,
+                        teamTotalMinutes: single.totalMinutes,
+                        estimatedEndClock: null,
+                    };
+                }
+                return;
+            }
+            const key = `${wo.assigned_team_id}_${dateStr}`;
+            if (!groups[key]) groups[key] = [];
+            groups[key].push(wo);
+        });
+
+        Object.values(groups).forEach(teamDayOrders => {
+            const sched = evaluateTeamDaySchedule(teamDayOrders, { schedule: truckSchedule });
+            Object.entries(sched.byOrderId).forEach(([id, info]) => {
+                result[id] = info;
+            });
+        });
+
+        return result;
+    }, [weeklyOrders, truckSchedule]);
 
     const [bases, setBases] = useState([]);
     const extractSegCity = (label) => {
@@ -1615,12 +1686,17 @@ export default function ShortWorksCalendar({
                                 const lat = wo.site_latitude || wo.site_lat;
                                 const lng = wo.site_longitude || wo.site_lng;
                                 const staticMapLoc = (lat && lng) ? `${lat},${lng}` : null;
-                                const rawGpsPres = (woDateStrOnly === todayStrOnly) ? todayPresence[String(wo.id)] : null;
+                                const isOrderToday = woDateStrOnly === todayStrOnly;
+                                const isFuture = Boolean(woDateStrOnly && woDateStrOnly > todayStrOnly);
+                                const rawGpsPres = isOrderToday ? todayPresence[String(wo.id)] : null;
                                 // Show at_site & departed on ALL today orders (manual completed + open) for GPS verification; en_route only on non-completed
                                 const gpsPres = rawGpsPres && (rawGpsPres.state === 'at_site' || rawGpsPres.state === 'departed' || (!isCompleted && rawGpsPres.state === 'en_route'))
                                     ? rawGpsPres
                                     : null;
-                                const hasGpsPill = Boolean(gpsPres);
+                                const showWaitingTodayPill = isOrderToday && !gpsPres && !isCompleted && wo.status !== 'done' && wo.status !== 'cancelled';
+                                const hasGpsPill = Boolean(gpsPres) || showWaitingTodayPill;
+                                const durEst = orderDurationEstimates[String(wo.id)] || null;
+                                const showFutureDurationRow = !hasGpsPill && isFuture && !isCompleted && wo.status !== 'done' && wo.status !== 'cancelled' && durEst && durEst.cardTotalMinutes > 0;
 
                                 return (
                                     <div 
@@ -1710,6 +1786,24 @@ export default function ShortWorksCalendar({
                                                     setAnimatingOrder(wo.id);
                                                     setTimeout(() => setAnimatingOrder(null), 1000);
                                                     onTeamDrop(wo.id, teamId);
+                                                    // Check 07:00–20:00 legal truck window for this team on that day
+                                                    if (woDateStrOnly) {
+                                                        const sameDayTeamOrders = (ordersByDateStr[woDateStrOnly] || []).filter(
+                                                            o => String(o.assigned_team_id) === String(teamId) && String(o.id) !== String(wo.id)
+                                                        );
+                                                        const sim = evaluateTeamDaySchedule(sameDayTeamOrders, {
+                                                            candidateOrder: { ...wo, assigned_team_id: teamId, __isUnsaved: true },
+                                                            schedule: truckSchedule,
+                                                        });
+                                                        if (sim.exceedsLegalWindow) {
+                                                            const teamObj = teams.find(tm => String(tm.id) === String(teamId));
+                                                            const teamLabel = teamObj?.team_leader_name || teamObj?.name || '';
+                                                            showToast(
+                                                                `${t('planning.legal_window_warning_prefix_dyn', 'Attention horaire camions dépassé')} (${sim.windowLabel})${teamLabel ? ` · ${teamLabel}` : ''} : ${sim.formattedTotal} → ~${sim.estimatedEndClock} (+${sim.formattedOvertime})`,
+                                                                'warning'
+                                                            );
+                                                        }
+                                                    }
                                                 }
                                                 return;
                                             }
@@ -1825,6 +1919,44 @@ export default function ShortWorksCalendar({
                                                     })()}
                                                 </div>
                                                 {hasGpsPill && (() => {
+                                                    const durTooltip = durEst
+                                                        ? `${t('planning.est_work_label', 'Travail')}: ${durEst.formattedWork} (${durEst.surfaceM2} m² · ${durEst.avgThicknessCm} cm) + ${t('planning.est_drive_label', 'Trajet')}: ${durEst.formattedDrive} (${durEst.driveKm} km)${durEst.estimatedEndClock ? ` · ${t('planning.est_team_day', 'Journée équipe')}: ${durEst.formattedTeamTotal} (~${durEst.estimatedEndClock})` : ''}`
+                                                        : '';
+                                                    if (!gpsPres && showWaitingTodayPill) {
+                                                        return (
+                                                            <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                                                <span
+                                                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none whitespace-nowrap"
+                                                                    title={t('planning.gps_waiting_tip', "L'équipe n'est pas encore arrivée sur ce chantier aujourd'hui (GPS)")}
+                                                                >
+                                                                    <span className="w-1.5 h-1.5 rounded-full bg-white/90" />
+                                                                    <span>{t('planning.gps_waiting_pill', 'À venir')}</span>
+                                                                </span>
+                                                                {durEst && durEst.cardTotalMinutes > 0 && (
+                                                                    <span
+                                                                        title={durTooltip}
+                                                                        className={`inline-flex items-center gap-0.5 text-[9.5px] font-extrabold tabular-nums whitespace-nowrap truncate ${
+                                                                            durEst.exceedsLegalWindow
+                                                                                ? 'px-1.5 py-0.5 rounded-full bg-rose-600 text-white leading-none'
+                                                                                : 'text-slate-700 dark:text-slate-200'
+                                                                        }`}
+                                                                    >
+                                                                        {durEst.exceedsLegalWindow ? (
+                                                                            <>
+                                                                                <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                                                                <span>~{durEst.formattedTotal}</span>
+                                                                            </>
+                                                                        ) : (
+                                                                            <>
+                                                                                <Clock className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                                                                                <span>~{durEst.formattedTotal}</span>
+                                                                            </>
+                                                                        )}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    }
                                                     const showOtherTeamName = Boolean(gpsPres.vehicle_name && gpsPres.same_team === false);
                                                     if (gpsPres.state === 'en_route') {
                                                         const kmVal = Math.round(gpsPres.estimated_road_km ?? gpsPres.distance_km ?? 0);
@@ -1832,28 +1964,54 @@ export default function ShortWorksCalendar({
                                                         return (
                                                             <div className="flex items-center justify-between gap-1.5 min-w-0">
                                                                 <span
-                                                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none tabular-nums whitespace-nowrap"
+                                                                    className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none tabular-nums whitespace-nowrap"
                                                                     title={tip}
                                                                 >
-                                                                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                                                    <span className="relative flex h-2 w-2 shrink-0">
+                                                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85" />
+                                                                        <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
+                                                                    </span>
                                                                     <span>{t('planning.gps_en_route', 'En route')}{kmVal > 0 ? ` · ~${kmVal} km` : ''}</span>
                                                                 </span>
+                                                                {durEst && durEst.cardTotalMinutes > 0 && (
+                                                                    <span title={durTooltip} className="inline-flex items-center gap-0.5 text-[9.5px] font-bold text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap shrink-0">
+                                                                        <Clock className="w-2.5 h-2.5 opacity-75" />
+                                                                        <span>~{durEst.formattedTotal}</span>
+                                                                    </span>
+                                                                )}
                                                             </div>
                                                         );
                                                     }
                                                     if (gpsPres.state === 'at_site') {
-                                                        const liveTip = `${t('planning.gps_arrived_live', 'Équipe sur place (GPS)')}${gpsPres.vehicle_name ? ` · ${gpsPres.vehicle_name}` : ''}${gpsPres.arrived_at ? ` · ${gpsPres.arrived_at}` : ''}`;
+                                                        const estFinishClock = (gpsPres.arrived_at && durEst?.workMinutes > 0)
+                                                            ? formatEstimatedEndClock(durEst.workMinutes, parseHHMMToMinutes(gpsPres.arrived_at))
+                                                            : null;
+                                                        const liveSpan = gpsPres.arrived_at
+                                                            ? (estFinishClock ? `${gpsPres.arrived_at} → ~${estFinishClock}` : gpsPres.arrived_at)
+                                                            : (estFinishClock ? `~${estFinishClock}` : '');
+                                                        const liveTip = [
+                                                            t('planning.gps_arrived_live', 'Équipe sur place (GPS)'),
+                                                            gpsPres.vehicle_name || null,
+                                                            gpsPres.arrived_at ? `${t('planning.gps_arrived_short', 'Arrivée')} ${gpsPres.arrived_at}` : null,
+                                                            estFinishClock ? `${t('planning.est_finish_label', 'Fin estimée')} ~${estFinishClock} (${durEst.formattedWork})` : null,
+                                                        ].filter(Boolean).join(' · ');
                                                         return (
                                                             <div className="flex items-center justify-between gap-1.5 min-w-0">
                                                                 <span
-                                                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none whitespace-nowrap"
+                                                                    className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none whitespace-nowrap"
                                                                     title={liveTip}
                                                                 >
-                                                                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                                                    <span className="relative flex h-2 w-2 shrink-0">
+                                                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85" />
+                                                                        <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
+                                                                    </span>
                                                                     <span>LIVE</span>
                                                                 </span>
-                                                                <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200 truncate tabular-nums">
-                                                                    {showOtherTeamName ? `${gpsPres.vehicle_name}${gpsPres.arrived_at ? ` · ${gpsPres.arrived_at}` : ''}` : (gpsPres.arrived_at || '')}
+                                                                <span
+                                                                    title={liveTip}
+                                                                    className="text-[10px] font-bold text-slate-700 dark:text-slate-200 truncate tabular-nums whitespace-nowrap"
+                                                                >
+                                                                    {showOtherTeamName ? `${gpsPres.vehicle_name}${liveSpan ? ` · ${liveSpan}` : ''}` : liveSpan}
                                                                 </span>
                                                             </div>
                                                         );
@@ -1877,6 +2035,54 @@ export default function ShortWorksCalendar({
                                                         );
                                                     }
                                                     return null;
+                                                })()}
+                                                {showFutureDurationRow && (() => {
+                                                    const roadLabel = t(
+                                                        `planning.road_${durEst.roadProfile || 'village'}`,
+                                                        durEst.roadProfile === 'city' ? 'Ville' : durEst.roadProfile === 'highway_city' ? 'Autoroute + Ville' : durEst.roadProfile === 'highway_village' ? 'Autoroute' : 'Régional / Village'
+                                                    );
+                                                    const breakdownTip = [
+                                                        `${t('planning.est_work_label', 'Travail')}: ${durEst.formattedWork} (${durEst.surfaceM2} m² · ${durEst.avgThicknessCm} cm)`,
+                                                        `${t('planning.est_drive_label', 'Trajet')}: ${durEst.formattedDrive} (${durEst.driveKm} km · ${roadLabel} · ~${Math.round(durEst.avgTruckSpeedKmh || 52)} km/h)`,
+                                                        durEst.estimatedEndClock
+                                                            ? `${t('planning.est_team_day', 'Journée équipe')}: ${durEst.formattedTeamTotal} (${durEst.startTime} → ~${durEst.estimatedEndClock})`
+                                                            : null,
+                                                        durEst.exceedsLegalWindow
+                                                            ? `⚠️ ${t('planning.legal_window_exceeded_tip_dyn', 'Dépasse la plage')} ${durEst.windowLabel} (+${durEst.formattedOvertime})`
+                                                            : null,
+                                                    ].filter(Boolean).join(' · ');
+                                                    return (
+                                                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                                            <span
+                                                                title={breakdownTip}
+                                                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold shadow-2xs shrink-0 leading-none tabular-nums whitespace-nowrap ${
+                                                                    durEst.exceedsLegalWindow
+                                                                        ? 'bg-rose-600 text-white'
+                                                                        : 'bg-white/90 dark:bg-slate-950/75 text-slate-800 dark:text-slate-100 border border-black/10 dark:border-white/15'
+                                                                }`}
+                                                            >
+                                                                {durEst.exceedsLegalWindow ? (
+                                                                    <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                                                ) : (
+                                                                    <Clock className="w-2.5 h-2.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                                                                )}
+                                                                <span>~{durEst.formattedTotal}</span>
+                                                                {durEst.exceedsLegalWindow && <span>· &gt;{durEst.endTime}</span>}
+                                                            </span>
+                                                            {durEst.estimatedEndClock && (
+                                                                <span
+                                                                    title={breakdownTip}
+                                                                    className={`text-[9.5px] font-bold truncate tabular-nums ${
+                                                                        durEst.exceedsLegalWindow
+                                                                            ? 'text-rose-700 dark:text-rose-300 font-black'
+                                                                            : 'text-slate-700/90 dark:text-slate-200/85'
+                                                                    }`}
+                                                                >
+                                                                    → {durEst.estimatedEndClock}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    );
                                                 })()}
                                             </div>
 
@@ -2096,6 +2302,44 @@ export default function ShortWorksCalendar({
                                         </span>
                                     </div>
                                 )}
+                                {(() => {
+                                    const targetDate = pendingReschedule.start_date;
+                                    const movedWo = pendingReschedule.wo || workOrders.find(o => String(o.id) === String(pendingReschedule.id));
+                                    if (!targetDate || !movedWo || !movedWo.assigned_team_id) return null;
+                                    const targetDayOrders = (workOrders || []).filter(o => {
+                                        const ds = (o.start_date || o.deadline_date || '').split('T')[0];
+                                        return ds === targetDate && String(o.assigned_team_id) === String(movedWo.assigned_team_id) && String(o.id) !== String(movedWo.id);
+                                    });
+                                    const sim = evaluateTeamDaySchedule(targetDayOrders, {
+                                        candidateOrder: { ...movedWo, start_date: targetDate, start_time: planningTime || movedWo.start_time, __isUnsaved: true },
+                                        schedule: truckSchedule,
+                                    });
+                                    if (!sim.totalMinutes) return null;
+                                    if (sim.exceedsLegalWindow) {
+                                        return (
+                                            <div className="flex items-start gap-2.5 p-3 bg-rose-500/12 border border-rose-500/35 rounded-[12px]">
+                                                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 mt-0.5 shrink-0" />
+                                                <div className="min-w-0">
+                                                    <div className="text-[12.5px] font-bold text-rose-900 dark:text-rose-200 leading-snug">
+                                                        {t('planning.legal_window_exceeded_title_dyn', 'Dépassement horaire camions')} ({sim.windowLabel})
+                                                    </div>
+                                                    <div className="text-[11.5px] font-semibold text-rose-800/90 dark:text-rose-300 mt-0.5 tabular-nums">
+                                                        {t('planning.est_team_day', 'Journée équipe')}: <strong>{sim.formattedTotal}</strong> ({t('planning.est_work_label', 'Travail')} {sim.formattedWork} + {t('planning.est_drive_label', 'Trajet')} {sim.formattedDrive}) → ~<strong>{sim.estimatedEndClock}</strong> (+{sim.formattedOvertime})
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    }
+                                    return (
+                                        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-emerald-500/10 border border-emerald-500/25 rounded-[12px] text-[11.5px] font-semibold text-emerald-900 dark:text-emerald-200 tabular-nums">
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                                <span>{t('planning.est_team_day', 'Journée équipe')}: <strong>{sim.formattedTotal}</strong></span>
+                                            </span>
+                                            <span>{sim.startTime} → ~{sim.estimatedEndClock}</span>
+                                        </div>
+                                    );
+                                })()}
                                 {(() => {
                                     const holiday = PUBLIC_HOLIDAYS_BE.find(h => h.date === pendingReschedule.start_date);
                                     if (holiday) {

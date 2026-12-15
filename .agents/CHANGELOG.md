@@ -1,5 +1,126 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-15 13:16 — Număr Ordine Lucrare pe Zi (`Lucrarea 1 din 2 / 3`) în Mesajele WhatsApp GPS
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Adăugat calculul automat al ordinii lucrării pe zi per echipă (`📋 Lucrarea : 1 din 2`) în `gps_site_presence.py` și `whatsapp_service.py`, afișat direct în mesajele WhatsApp de sosire și plecare.
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `backend/app/services/gps_site_presence.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** Test live trimis pe grupul WhatsApp + `py_compile` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 13:15 — Audit Zero Extra-Costuri & Polling Adaptiv (`15s` doar pe `en_route`, `45s` în rest)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Auditat toate modificările de azi contra buclelor și extra-costurilor și optimizat polling-ul `/admin/work-orders/today-presence` (`clockin.py`, `gps_site_presence.py`, `ShortWorksCalendar.jsx`) să folosească **15s exclusiv când există cel puțin un camion în deplasare (`en_route`)** și **45s** în rest (0 apeluri pe tab inactiv sau pe alte săptămâni).
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/api/clockin.py`, `frontend/src/components/ShortWorksCalendar.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 13:10 — Model SMART Durată Lucrări Mici vs. Mari + Tip Drum (Oraș / Sat / Autostradă)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/utils/workDurationEstimator.js` + `backend/app/services/gps_site_presence.py`:**
+    - **Curbă progresivă lucrări mici / medii / mari** (sincronizată 1:1 JS ↔ Python): `40 min` instalare + `0..80 m²` (`1.00×`, camere mici/colțuri), `80..200 m²` (`0.78×`, debit constant), `> 200 m²` (`0.52×`, suprafețe mari/hale la debit maxim), combinată cu factorul real pe echipă din Flespi (`310 m² · 8 cm` trece de la `11h 50m` la **`~9h 05m`**, `06:43 → ~15:50`).
+    - **Model rutier inteligent Oraș / Sat / Autostradă (`estimateLegDriveDetails`):** detectează automat orașele aglomerate din Belgia (Bruxelles + cele 19 comune, Anvers, Gent, Liège, Charleroi, Namur, Aalst, Leuven, etc.) vs. sate/drumuri regionale vs. trasee de autostradă (`> 35 km`, cu ieșire urbană + `~76 km/h` pe autostradă + abordare destinație), ajustat cu raportul real de viteză al echipei din Flespi.
+  - **`frontend/src/pages/admin/WorkOrderForm.jsx` + `ShortWorksCalendar.jsx` + `i18n/{ro,fr,nl,en,de}.json`:** Afișează profilul detectat de drum (*Oraș*, *Sat / Regional*, *Autostradă + Oraș*, *Autostradă + Sat*) în cardul de estimare și în tooltip-ul din calendar.
+- **Fișiere:** `frontend/src/utils/workDurationEstimator.js`, `backend/app/services/gps_site_presence.py`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** Verificare scenarii reale (oraș / sat / autostradă, lucrări mici / mari) + `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 12:40 — Link Live Client (`/track/:token?lang=...`) Inclus în Mesajul WhatsApp de Grup
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Adăugat în mesajele WhatsApp GPS din grup (`whatsapp_service.py` + `gps_site_presence.py`) link-ul public Uber-style al clientului (`📍 Link Live Client : https://davidechape.pontaj.app/track/<token>?lang=<fr|nl|en|de>`) pentru redirecționare rapidă către client.
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `backend/app/services/gps_site_presence.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 12:37 — Mod Solo Camion pe `/admin/tracking?vehicle=<id>` (Afișează NUMAI acel camion, fără harta generală)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Actualizat `MiniLiveTrackingMap.jsx` astfel încât link-ul GPS din mesajul WhatsApp (`/admin/tracking?vehicle=<id>`) să deschidă harta **exclusiv pe acel camion** (filtrează restul flotei, ascunde legenda generală, face zoom 16 direct pe camion prin `SoloVehicleAutoFocus` și deschide popup-ul automat). Include o pastilă discretă sus (`🟢 Badea · Toată flota (N)`) pentru revenire la vederea generală printr-un singur click.
+- **Fișiere:** `frontend/src/components/MiniLiveTrackingMap.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 12:32 — Estimare Oră Finalizare Inclusă și în Mesajul WhatsApp de Sosire
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Adăugat în mesajul WhatsApp de sosire pe șantier (`whatsapp_service.py` + `gps_site_presence.py`) rândul `⏱️ Finalizare estimată : ~HH:MM (~Xh Ym)` calculat pe baza orei reale de sosire și a ritmului calibrat pe echipă din Flespi (`_estimate_wo_finish_clock`).
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `backend/app/services/gps_site_presence.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 12:30 — Estimare Oră Finalizare pe Cardurile `LIVE` (Înlocuită Automat cu Ora Reală la `GATA`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Pe cardurile `LIVE` din `ShortWorksCalendar.jsx`, afișează acum `ora sosirii → ~ora estimată de finalizare` (ex: `06:43 → ~14:25`, calculată din `arrived_at` real + durata de lucru calibrată pe echipă din Flespi). Când echipa pleacă (`✅ GATA`), se înlocuiește automat cu intervalul real `06:43–14:12`.
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 12:24 — Auto-Calibrare Per Echipă din Flespi GPS (Viteză Rutieră + Ritm Real de Lucru)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/gps_site_presence.py` + `clockin.py`:** Calculat automat din istoricul real Flespi (cache 6h, 0 apeluri API extra) **viteza medie rutieră per echipă** (`speed_by_team_id`) și **factorul real de ritm de lucru per echipă** (`work_factor_by_team_id` raportat la volumul m² + m³), expuse în `/admin/gps-presence-settings` alături de `team_profiles`.
+  - **`frontend/src/utils/workDurationEstimator.js` + `ShortWorksCalendar.jsx` + `WorkOrderForm.jsx`:** Estimările de lucru și drum folosesc automat viteza și ritmul propriu al echipei selectate/asignate (se recalculează live când schimbi echipa în formular, cu badge verde *Calibrat GPS echipă*).
+  - **`frontend/src/pages/admin/SettingsPage.jsx`:** Afișat sub *Program legal camioane* profilele live învățate automat din GPS pe fiecare echipă (`~km/h · m²/h`).
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/api/clockin.py`, `frontend/src/utils/workDurationEstimator.js`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** Test live Flespi pe echipe + `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 12:18 — Program Legal Camioane Complet Configurabil din Setări (`07:00–20:00`) + Viteză Medie Automată din Flespi (`~52 km/h`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/gps_site_presence.py`:** Calcul automat al vitezei medii reale a flotei (`avg_truck_speed_kmh`, măsurat `51.7 km/h` pe 18.074 puncte Flespi, 0 apeluri API extra) în cache-ul de 6 ore.
+  - **`backend/app/api/clockin.py` (`/admin/gps-presence-settings`):** Suport parțial de salvare + citire pentru `truck_work_start_time` (default `07:00`) și `truck_work_end_time` (default `20:00`) per organizație + returnare `avg_truck_speed_kmh` din Flespi.
+  - **`frontend/src/pages/admin/SettingsPage.jsx`:** Adăugat cardul *Program legal camioane* în tab-ul **Organizație** (`Ora început` / `Ora sfârșit` editabile complet + afișarea vitezei medii reale calculate automat din GPS).
+  - **`frontend/src/utils/workDurationEstimator.js`, `ShortWorksCalendar.jsx`, `WorkOrderForm.jsx`:** Eliminată complet orice hardcodare de `07:00`, `20:00`, `13h` sau `60 km/h` — toate estimările și alertele folosesc dinamic orele din Setări și viteza reală din Flespi.
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/api/clockin.py`, `frontend/src/utils/workDurationEstimator.js`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 11:48 — Estimator Inteligent Durată Lucrare (Lucru + Drum) & Atenționare Program Camioane `07:00–20:00`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/utils/workDurationEstimator.js` (Sursă Unică de Adevăr):** Creat motor de calcul calibrat direct pe 54 de lucrări reale Flespi GPS Davide Chape (`40 min instalare + 1.1 min/m² + 13.0 min/m³`) + timp de drum (`60 km/h` camion greu, rută secvențială `Bază → Lucrare 1 → Lucrare 2 → Bază`) + verificare fereastră legală **`07:00–20:00` (13h/zi)**.
+  - **`frontend/src/components/ShortWorksCalendar.jsx`:**
+    - Pe cardurile din viitor (și lucrările neîncepute de azi): afișează pastila compactă **`⏱ ~Xh Ym`** + ora estimată de finalizare a echipei (`→ 18:10`), cu tooltip complet (Lucru + Drum + Total zi echipă). Dacă totalul echipei depășește `20:00`, pastila devine roșie **`⚠️ ~Xh Ym · >20h`**.
+    - La mutarea lucrării pe altă zi (modal reprogramare) și la asignarea unei echipe prin drag & drop (`onTeamDrop`): verifică și atenționează imediat dacă echipa depășește `07:00–20:00`.
+  - **`frontend/src/pages/admin/WorkOrderForm.jsx`:** Card live în secțiunea *Planificare & Echipă* cu timpul estimat (Lucru + Drum dus-întors) și bara de încărcare a echipei selectate pe ziua respectivă (`07:00 → ~HH:MM` vs `20:00`) cu avertisment neblocant la depășire.
+- **Fișiere:** `frontend/src/utils/workDurationEstimator.js`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 11:40 — Contact Client + Link GPS Live (`?vehicle=`) + Link Deviz/Lucrare în Mesajul WhatsApp de Grup
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/whatsapp_service.py` + `gps_site_presence.py`:** Adăugat în mesajele WhatsApp GPS de sosire/plecare: `📞 Contact` (din `wo.client_phone` sau `clients.phone`), `🛰️ GPS Live` (`/admin/tracking?vehicle=<id>`) și `📄 Deviz / Lucrare` (`/admin/work-orders/<id>`).
+  - **`frontend/src/components/MiniLiveTrackingMap.jsx`:** Suport automat pentru query param `?vehicle=<id>` — centrează instant harta pe camionul echipei și deschide popup-ul.
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `backend/app/services/gps_site_presence.py`, `frontend/src/components/MiniLiveTrackingMap.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 10:42 — Notificări Automate GPS pe Grupul WhatsApp (Sosire + Plecare) cu Comutator Global în Setări
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/api/clockin.py`:** Adăugat `GET / PUT /admin/gps-presence-settings` (autentificat cu `get_current_admin`, izolat per `organization_id`) pentru comutatorul global ON/OFF (`gps_notify_group_all`) și ID grup WhatsApp opțional (`gps_notify_group_id`).
+  - **`backend/app/services/gps_site_presence.py` + `whatsapp_service.py`:** Conectat setarea globală la evaluatorul GPS (care rulează automat în fundal la fiecare sincronizare Flespi): trimite exact 1 mesaj curat **în limba română** la sosire și 1 mesaj la plecare (cu ora sosirii, ora plecării și durata), **fără** semnul galben și **fără** a modifica statusul lucrării (`wo.status` rămâne exclusiv la șeful de șantier pentru m² reali și poze). Reparat și tipul `duration_minutes=None` (fără `Optional` neimportat în `whatsapp_service.py`).
+  - **`frontend/src/pages/admin/SettingsPage.jsx` + `i18n/{ro,fr,nl,en,de}.json`:** Adăugat cardul Apple Tahoe *Notificări GPS pe grupul WhatsApp* în tab-ul **Notificări** din Setări.
+- **Fișiere:** `backend/app/api/clockin.py`, `backend/app/services/gps_site_presence.py`, `backend/app/services/whatsapp_service.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 10:30 — Centrare Bara de Jos pe `/track/:token` (Desktop & Tablet)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Centrat orizontal cardul/sheet-ul Midnight Liquid Glass din partea de jos în `PublicLiveTrack.jsx` (`flex justify-center` pe wrapper + `w-full md:w-[400px]` pe card) și echilibrat padding-ul `fitBounds` al hărții pentru centrarea pe desktop.
+- **Fișiere:** `frontend/src/pages/public/PublicLiveTrack.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 10:16 — Pulsație Radar Live pe `În drum` & `LIVE` + Km Descrescători la 15s din Telemetria Live Flespi
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/api/clockin.py` (`/admin/work-orders/today-presence`):** Coborât pragul de re-evaluare la **15 secunde** (`is_presence_stale(15.0)`) și conectat direct `get_flespi_live_telemetry(FLESPI_TOKEN)` (cache 6s) la `evaluate_today_site_presence(...)`, astfel încât distanța (`~X km`) să scadă real-time fără să aștepte cron-ul DB de 60s.
+  - **`frontend/src/components/ShortWorksCalendar.jsx`:** Polling la **15s** (doar când ziua de azi e vizibilă și tab-ul e activ + refresh instant la `visibilitychange`) și bulină dublă cu efect radar **`animate-ping`** + punct alb solid pe pastilele **`În drum · ~X km`** și **`LIVE`** (`Urmează` rămâne cu punct static).
+- **Fișiere:** `backend/app/api/clockin.py`, `frontend/src/components/ShortWorksCalendar.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + `npm run build` (`6.88s`) + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 10:10 — Pastilă Roșie „Urmează” pe Lucrările de Azi Neîncepute + Animație GPU Drag pe `/track/:token`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/components/ShortWorksCalendar.jsx` + `frontend/src/i18n/{ro,fr,nl,en,de}.json`:** Adăugat pastila roșie **`Urmează`** (`À venir` / `Volgt` / `Next` / `Folgt`) pe cardurile din ziua curentă la care echipa nu a ajuns încă (până trece în `🔴 În drum · ~X km`, apoi `🟢 LIVE` și `✅ GATA`).
+  - **`frontend/src/pages/public/PublicLiveTrack.jsx`:** Foaie Apple Maps pe GPU `translate3d` cu urmărire real-time 1:1 a degetului, bară deschisă cu ~25–30% mai compactă și animație lină spring la închidere/deschidere.
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/public/PublicLiveTrack.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE (6/6)
+
+### 2026-12-14 23:27 — Animație Spring + Drag Real cu Degetul (Apple Maps) pe Cardul `/track/:token`
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Înlocuit comutarea bruscă cu tranziție lină CSS Grid spring (`grid-template-rows` `380ms cubic-bezier`) + urmărire real-time a degetului (`translate3d` cu rubber-band & velocity flick) și listener `touchmove` non-pasiv pe tot cardul (evită pull-to-refresh în iOS Safari).
+- **Fișiere:** `frontend/src/pages/public/PublicLiveTrack.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE (6/6)
+
 ### 2026-12-14 23:18 — Card Collapsible stil Apple Maps (Liniuță grab handle + bară minimizată cu minute, km și progress bar)
 - **Autor:** Antigravity
 - **Ce s-a făcut:** Adăugat grab handle vizibil sus pe cardul Midnight Liquid Glass din `PublicLiveTrack.jsx` (tap sau drag/swipe în jos/sus pe telefon și desktop) care restrânge cardul într-o bară compactă cu `min · ~km` + progress bar, lăsând harta liberă.

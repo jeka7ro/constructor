@@ -52,16 +52,22 @@ _notified_today: set[tuple[str, str]] = set()
 _hydrated_date: str = ""
 _last_eval_ts: float = 0.0
 
-# Historical team/vehicle productivity cache (m²/hour from last 10 days of Flespi GPS visits)
+# Historical team/vehicle productivity & real truck speed cache (from last 10 days of Flespi GPS visits)
 DEFAULT_SQM_PER_HOUR = 30.0
+DEFAULT_TRUCK_SPEED_KMH = 52.0
 _PRODUCTIVITY_TTL_SEC = 6 * 3600.0
 _productivity_lock = threading.Lock()
 _productivity_ts: float = 0.0
 _productivity_refreshing: bool = False
 _productivity_cache: dict = {
     "global_sqm_per_hour": DEFAULT_SQM_PER_HOUR,
+    "avg_truck_speed_kmh": DEFAULT_TRUCK_SPEED_KMH,
+    "speed_samples": 0,
     "by_team_id": {},
     "by_vehicle_name": {},
+    "speed_by_team_id": {},
+    "work_factor_by_team_id": {},
+    "team_profiles": [],
     "sample_jobs": 0,
 }
 
@@ -146,6 +152,32 @@ def _load_client_notify_settings(db, client_ids: set[str]) -> dict[str, tuple[bo
     return out
 
 
+def _load_org_gps_notify_settings(db, org_ids: set[str]) -> dict[str, tuple[bool, Optional[str]]]:
+    """
+    Safely read optional global `gps_notify_group_all` & `gps_notify_group_id` from `saas_app.organizations`.
+    If the columns don't exist yet (admin never saved the setting), returns empty dict with 0 errors.
+    """
+    if not org_ids:
+        return {}
+    out: dict[str, tuple[bool, Optional[str]]] = {}
+    try:
+        rows = db.execute(
+            sqlt(
+                "SELECT id, COALESCE(gps_notify_group_all, FALSE) AS notify_all, gps_notify_group_id "
+                "FROM saas_app.organizations WHERE id = ANY(:ids)"
+            ),
+            {"ids": list(org_ids)},
+        ).fetchall()
+        for r in rows:
+            out[str(r.id)] = (bool(r.notify_all), r.gps_notify_group_id)
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    return out
+
+
 def _dispatch_group_whatsapp_async(
     target_id: str,
     event_type: str,
@@ -154,6 +186,16 @@ def _dispatch_group_whatsapp_async(
     site_address: str,
     arrived_at: str,
     departed_at: str,
+    duration_minutes: Optional[int] = None,
+    client_phone: str = "",
+    work_order_id: str = "",
+    vehicle_id: str = "",
+    estimated_finish_at: str = "",
+    estimated_work_minutes: Optional[int] = None,
+    public_token: str = "",
+    client_language: str = "fr",
+    job_index: Optional[int] = None,
+    job_total: Optional[int] = None,
 ):
     if os.getenv("WATCHDOG_DISABLE_EXTERNAL", "").lower() in ("1", "true", "yes"):
         return
@@ -169,6 +211,16 @@ def _dispatch_group_whatsapp_async(
                 site_address=site_address,
                 arrived_at=arrived_at,
                 departed_at=departed_at,
+                duration_minutes=duration_minutes,
+                client_phone=client_phone,
+                work_order_id=work_order_id,
+                vehicle_id=vehicle_id,
+                estimated_finish_at=estimated_finish_at,
+                estimated_work_minutes=estimated_work_minutes,
+                public_token=public_token,
+                client_language=client_language,
+                job_index=job_index,
+                job_total=job_total,
             )
         except Exception as exc:
             logger.warning(f"Async GPS WhatsApp dispatch error: {exc}")
@@ -176,18 +228,61 @@ def _dispatch_group_whatsapp_async(
     threading.Thread(target=_run, daemon=True).start()
 
 
+def _compute_progressive_baseline_minutes(sqm: float, vol_m3: float) -> float:
+    """
+    Exact Python mirror of frontend workDurationEstimator.computeProgressiveBaselineMinutes:
+      - 40 min fixed setup & washout
+      - 0..80 m²:   1.00x (small sites, tight rooms/corners)
+      - 80..200 m²: 0.78x (steady medium flow)
+      - >200 m²:    0.52x (large open slabs/halls continuous pumping)
+    """
+    if sqm <= 0:
+        return 0.0
+    avg_th_m = (vol_m3 / sqm) if vol_m3 > 0 else 0.07
+    per_sqm_rate = 1.15 + avg_th_m * 13.0
+    tier1 = min(sqm, 80.0)
+    tier2 = max(0.0, min(sqm - 80.0, 120.0))
+    tier3 = max(0.0, sqm - 200.0)
+    return 40.0 + (tier1 * 1.0 + tier2 * 0.78 + tier3 * 0.52) * per_sqm_rate
+
+
+def _estimate_wo_finish_clock(wo, arrived_ts: float, team_id: Optional[str] = None) -> tuple[str, Optional[int]]:
+    """Compute smart calibrated on-site finish clock (HH:MM Belgium time) + estimated work minutes for arrival alerts."""
+    try:
+        sqm = _extract_wo_sqm(getattr(wo, "volumes", None), getattr(wo, "actual_surface_m2", None))
+        if sqm <= 0:
+            return "", None
+        vol_m3 = _extract_wo_volume_m3(getattr(wo, "volumes", None), getattr(wo, "actual_surface_m2", None))
+        tid = str(team_id or getattr(wo, "assigned_team_id", "") or "")
+        with _productivity_lock:
+            wf_map = _productivity_cache.get("work_factor_by_team_id") or {}
+            wf = float(wf_map.get(tid, 1.0)) if tid else 1.0
+        if not (0.72 <= wf <= 1.35):
+            wf = 1.0
+        raw_min = _compute_progressive_baseline_minutes(sqm, vol_m3) * wf
+        est_min = max(40, int(round(raw_min / 5.0) * 5))
+        finish_hm = _hm_from_ts(arrived_ts + est_min * 60.0)
+        return finish_hm, est_min
+    except Exception:
+        return "", None
+
+
 def _fetch_today_context(db, today_str: str):
-    """Load today's active work orders (with GPS coords) and active company vehicles."""
+    """Load today's active work orders (with GPS coords, volumes & client phone) and active company vehicles."""
     wos = db.execute(
         sqlt("""
-            SELECT id, client_id, client_name, title, site_address,
-                   site_latitude, site_longitude, status,
-                   assigned_team_id, assigned_vehicle_id
-            FROM saas_app.work_orders
-            WHERE (CAST(start_date AS TEXT) LIKE :td_prefix OR CAST(deadline_date AS TEXT) LIKE :td_prefix)
-              AND status NOT IN ('cancelled', 'pending', 'deleted')
-              AND site_latitude IS NOT NULL
-              AND site_longitude IS NOT NULL
+            SELECT wo.id, wo.organization_id, wo.client_id, wo.client_name, wo.title, wo.site_address,
+                   COALESCE(NULLIF(TRIM(wo.client_phone), ''), c.phone, '') AS client_phone,
+                   wo.token, wo.client_language, wo.start_time,
+                   wo.volumes, wo.actual_surface_m2,
+                   wo.site_latitude, wo.site_longitude, wo.status,
+                   wo.assigned_team_id, wo.assigned_vehicle_id
+            FROM saas_app.work_orders wo
+            LEFT JOIN saas_app.clients c ON c.id = wo.client_id
+            WHERE (CAST(wo.start_date AS TEXT) LIKE :td_prefix OR CAST(wo.deadline_date AS TEXT) LIKE :td_prefix)
+              AND wo.status NOT IN ('cancelled', 'pending', 'deleted')
+              AND wo.site_latitude IS NOT NULL
+              AND wo.site_longitude IS NOT NULL
         """),
         {"td_prefix": f"{today_str}%"},
     ).fetchall()
@@ -451,7 +546,8 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                     }
                     if allow_notifications and (wo_id, "at_site") not in _notified_today:
                         _notified_today.add((wo_id, "at_site"))
-                        pending_alerts.append((wo, "at_site", best_v["name"], now_hm, ""))
+                        est_fin_hm, est_w_min = _estimate_wo_finish_clock(wo, now_ts, best_v.get("team_id"))
+                        pending_alerts.append((wo, "at_site", best_v["name"], best_v["id"], now_hm, "", None, est_fin_hm, est_w_min))
                 else:
                     if curr["state"] == "departed":
                         curr["state"] = "at_site"
@@ -478,7 +574,9 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 curr["updated_ts"] = now_ts
                 if allow_notifications and (wo_id, "departed") not in _notified_today:
                     _notified_today.add((wo_id, "departed"))
-                    pending_alerts.append((wo, "departed", curr.get("vehicle_name") or "", curr.get("arrived_at") or "", now_hm))
+                    arr_ts_val = curr.get("arrived_ts")
+                    dur_min = max(1, int(round((now_ts - float(arr_ts_val)) / 60.0))) if arr_ts_val else None
+                    pending_alerts.append((wo, "departed", curr.get("vehicle_name") or "", curr.get("vehicle_id") or "", curr.get("arrived_at") or "", now_hm, dur_min, "", None))
 
         # Compute live 'en_route' for moving trucks heading to an unvisited, non-completed today job
         next_en_route: dict[str, dict] = {}
@@ -513,20 +611,38 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
         _today_en_route = next_en_route
         _last_eval_ts = now_ts
 
-    # Optional WhatsApp group alerts — ONLY for clients with notify_group_on_gps = TRUE
+    # Optional WhatsApp group alerts — global org toggle OR per-client notify_group_on_gps (never alters wo.status)
     if pending_alerts:
+        # Compute daily sequence per team (e.g. Lucrarea 1 din 2, 2 din 3)
+        team_job_seq: dict[str, tuple[int, int]] = {}
+        by_team_wos: dict[str, list] = {}
+        for w_item in wos:
+            tid_key = str(w_item.assigned_team_id) if getattr(w_item, "assigned_team_id", None) else f"unassigned:{w_item.id}"
+            by_team_wos.setdefault(tid_key, []).append(w_item)
+        for tid_key, t_list in by_team_wos.items():
+            t_list.sort(key=lambda x: (str(getattr(x, "start_time", None) or "07:00"), str(x.id)))
+            tot = len(t_list)
+            for idx_i, w_item in enumerate(t_list, start=1):
+                team_job_seq[str(w_item.id)] = (idx_i, tot)
+
         client_ids = {str(wo.client_id) for wo, *_ in pending_alerts if wo.client_id}
+        org_ids = {str(wo.organization_id) for wo, *_ in pending_alerts if getattr(wo, "organization_id", None)}
         client_prefs = _load_client_notify_settings(db, client_ids)
+        org_prefs = _load_org_gps_notify_settings(db, org_ids)
         default_group_id = os.getenv("WHATSAPP_ADMIN_GROUP_ID", "120363427568793073@g.us")
-        for wo, event_type, v_name, arr_hm, dep_hm in pending_alerts:
+        for wo, event_type, v_name, v_id, arr_hm, dep_hm, dur_min, est_fin_hm, est_w_min in pending_alerts:
             cid = str(wo.client_id) if wo.client_id else ""
-            enabled, custom_group = client_prefs.get(cid, (False, None))
-            if not enabled:
+            oid = str(wo.organization_id) if getattr(wo, "organization_id", None) else ""
+            client_enabled, client_group = client_prefs.get(cid, (False, None))
+            org_enabled, org_group = org_prefs.get(oid, (False, None))
+            if not (org_enabled or client_enabled):
                 continue
-            target_group = (custom_group or "").strip() or default_group_id
+            target_group = (client_group or "").strip() or (org_group or "").strip() or default_group_id
             if not target_group:
                 continue
             c_name = wo.client_name if (wo.client_name and wo.client_name != "None") else (wo.title or "Client")
+            c_phone = (getattr(wo, "client_phone", None) or "").strip()
+            j_idx, j_tot = team_job_seq.get(str(wo.id), (1, 1))
             _dispatch_group_whatsapp_async(
                 target_id=target_group,
                 event_type=event_type,
@@ -535,6 +651,16 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 site_address=wo.site_address or "",
                 arrived_at=arr_hm,
                 departed_at=dep_hm,
+                duration_minutes=dur_min,
+                client_phone=c_phone,
+                work_order_id=str(wo.id),
+                vehicle_id=str(v_id or ""),
+                estimated_finish_at=est_fin_hm,
+                estimated_work_minutes=est_w_min,
+                public_token=str(getattr(wo, "token", None) or ""),
+                client_language=str(getattr(wo, "client_language", None) or "fr"),
+                job_index=j_idx,
+                job_total=j_tot,
             )
 
     return get_today_presence_snapshot()
@@ -558,6 +684,32 @@ def _extract_wo_sqm(volumes, actual_surface_m2) -> float:
         except Exception:
             pass
     return total
+
+
+def _extract_wo_volume_m3(volumes, actual_surface_m2) -> float:
+    total_m3 = 0.0
+    if isinstance(volumes, list):
+        for v in volumes:
+            if not isinstance(v, dict):
+                continue
+            try:
+                q = float(v.get("actual_quantity") or v.get("quantity") or 0)
+                if q <= 0:
+                    continue
+                th = float(v.get("thickness") or 0)
+                if th <= 0:
+                    th = 7.0
+                total_m3 += q * (th / 100.0)
+            except Exception:
+                pass
+    if total_m3 <= 0 and actual_surface_m2:
+        try:
+            q = float(actual_surface_m2)
+            if q > 0:
+                total_m3 = q * 0.07
+        except Exception:
+            pass
+    return total_m3
 
 
 def _refresh_productivity_rates_worker():
@@ -646,6 +798,15 @@ def _refresh_productivity_rates_worker():
 
         msgs = resp.json().get("result") or []
         by_ident_day: dict[tuple[str, str], list[tuple[float, float, float, float]]] = {}
+        speed_sum = 0.0
+        speed_cnt = 0
+        team_speed_totals: dict[str, list[float]] = {}  # team_id -> [speed_sum, count]
+        team_names: dict[str, str] = {}
+        for v in vehicles:
+            if v.team_id:
+                tid_s = str(v.team_id)
+                if tid_s not in team_names:
+                    team_names[tid_s] = _clean_driver_name(v.driver_name, v.name or "")
         for m in msgs:
             ident = str(m.get("ident") or "")
             if ident not in imei_to_veh:
@@ -655,14 +816,24 @@ def _refresh_productivity_rates_worker():
             ts_val = m.get("timestamp")
             if la is None or lo is None or ts_val is None:
                 continue
+            spd_val = float(m.get("position.speed") or 0.0)
+            if 5.0 <= spd_val <= 115.0:
+                speed_sum += spd_val
+                speed_cnt += 1
+                v_ref = imei_to_veh[ident]
+                if v_ref.team_id and not _is_crane(v_ref):
+                    ts_entry = team_speed_totals.setdefault(str(v_ref.team_id), [0.0, 0.0])
+                    ts_entry[0] += spd_val
+                    ts_entry[1] += 1
             ts_f = float(ts_val)
             day_str = datetime.fromtimestamp(ts_f, tz=timezone.utc).astimezone(tz_be).strftime("%Y-%m-%d")
-            by_ident_day.setdefault((ident, day_str), []).append((ts_f, float(la), float(lo), float(m.get("position.speed") or 0.0)))
+            by_ident_day.setdefault((ident, day_str), []).append((ts_f, float(la), float(lo), spd_val))
 
         for pts in by_ident_day.values():
             pts.sort(key=lambda x: x[0])
 
         team_totals: dict[str, list[float]] = {}  # team_id -> [total_m2, total_hours, count]
+        team_pace_totals: dict[str, list[float]] = {}  # team_id -> [actual_min_sum, baseline_min_sum, count]
         veh_totals: dict[str, list[float]] = {}   # vehicle_name_lower -> [total_m2, total_hours, count]
         global_m2 = 0.0
         global_hours = 0.0
@@ -672,6 +843,8 @@ def _refresh_productivity_rates_worker():
             sqm = _extract_wo_sqm(wo.volumes, wo.actual_surface_m2)
             if sqm < 15.0:
                 continue
+            vol_m3 = _extract_wo_volume_m3(wo.volumes, wo.actual_surface_m2)
+            baseline_min = max(45.0, _compute_progressive_baseline_minutes(sqm, vol_m3))
             wo_d = wo.start_date or wo.deadline_date
             d_str = str(wo_d)[:10] if wo_d else ""
             if not d_str:
@@ -725,9 +898,17 @@ def _refresh_productivity_rates_worker():
                     tt[0] += sqm
                     tt[1] += hours
                     tt[2] += 1
+                    tp = team_pace_totals.setdefault(t_key, [0.0, 0.0, 0.0])
+                    tp[0] += dur_min
+                    tp[1] += baseline_min
+                    tp[2] += 1
+                    if t_key not in team_names:
+                        team_names[t_key] = _clean_driver_name(v_obj.driver_name, v_obj.name or "")
 
-        if sample_jobs > 0 and global_hours > 0:
-            global_rate = round(max(15.0, min(85.0, global_m2 / global_hours)), 1)
+        avg_speed_kmh = round(max(35.0, min(80.0, speed_sum / speed_cnt)), 1) if speed_cnt >= 20 else DEFAULT_TRUCK_SPEED_KMH
+
+        if (sample_jobs > 0 and global_hours > 0) or speed_cnt >= 20:
+            global_rate = round(max(15.0, min(85.0, global_m2 / global_hours)), 1) if (sample_jobs > 0 and global_hours > 0) else DEFAULT_SQM_PER_HOUR
             by_team = {
                 tid: round(max(12.0, min(95.0, vals[0] / vals[1])), 1)
                 for tid, vals in team_totals.items()
@@ -738,11 +919,38 @@ def _refresh_productivity_rates_worker():
                 for vname, vals in veh_totals.items()
                 if vals[1] > 0 and vals[2] >= 1
             }
+            speed_by_team = {
+                tid: round(max(35.0, min(80.0, vals[0] / vals[1])), 1)
+                for tid, vals in team_speed_totals.items()
+                if vals[1] >= 20
+            }
+            work_factor_by_team = {
+                tid: round(max(0.72, min(1.35, vals[0] / vals[1])), 2)
+                for tid, vals in team_pace_totals.items()
+                if vals[1] > 0 and vals[2] >= 2
+            }
+            all_profile_tids = sorted(set(by_team.keys()) | set(speed_by_team.keys()) | set(work_factor_by_team.keys()))
+            team_profiles = []
+            for tid in all_profile_tids:
+                team_profiles.append({
+                    "team_id": tid,
+                    "team_name": team_names.get(tid, ""),
+                    "avg_speed_kmh": speed_by_team.get(tid, avg_speed_kmh),
+                    "sqm_per_hour": by_team.get(tid),
+                    "work_factor": work_factor_by_team.get(tid, 1.0),
+                    "sample_jobs": int(team_totals.get(tid, [0, 0, 0])[2]),
+                })
+            team_profiles.sort(key=lambda x: (x["team_name"] or "").lower())
             with _productivity_lock:
                 _productivity_cache = {
                     "global_sqm_per_hour": global_rate,
+                    "avg_truck_speed_kmh": avg_speed_kmh,
+                    "speed_samples": speed_cnt,
                     "by_team_id": by_team,
                     "by_vehicle_name": by_veh,
+                    "speed_by_team_id": speed_by_team,
+                    "work_factor_by_team_id": work_factor_by_team,
+                    "team_profiles": team_profiles,
                     "sample_jobs": sample_jobs,
                 }
                 _productivity_ts = time.time()
@@ -776,8 +984,13 @@ def get_productivity_snapshot() -> dict:
     with _productivity_lock:
         return {
             "global_sqm_per_hour": _productivity_cache["global_sqm_per_hour"],
+            "avg_truck_speed_kmh": _productivity_cache.get("avg_truck_speed_kmh", DEFAULT_TRUCK_SPEED_KMH),
+            "speed_samples": _productivity_cache.get("speed_samples", 0),
             "by_team_id": dict(_productivity_cache["by_team_id"]),
             "by_vehicle_name": dict(_productivity_cache["by_vehicle_name"]),
+            "speed_by_team_id": dict(_productivity_cache.get("speed_by_team_id") or {}),
+            "work_factor_by_team_id": dict(_productivity_cache.get("work_factor_by_team_id") or {}),
+            "team_profiles": list(_productivity_cache.get("team_profiles") or []),
             "sample_jobs": _productivity_cache["sample_jobs"],
         }
 
@@ -803,6 +1016,12 @@ def get_today_presence_snapshot() -> dict:
             "presence": merged,
             "productivity": prod,
         }
+
+
+def has_active_en_route() -> bool:
+    today_str = _today_be_str()
+    with _lock:
+        return _state_date == today_str and len(_today_en_route) > 0
 
 
 def is_presence_stale(max_age_sec: float = 90.0) -> bool:

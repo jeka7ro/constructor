@@ -1248,11 +1248,23 @@ def send_gps_site_presence_whatsapp(
     site_address: str = "",
     arrived_at: str = "",
     departed_at: str = "",
+    duration_minutes=None,
+    client_phone: str = "",
+    work_order_id: str = "",
+    vehicle_id: str = "",
+    estimated_finish_at: str = "",
+    estimated_work_minutes=None,
+    public_token: str = "",
+    client_language: str = "fr",
+    job_index=None,
+    job_total=None,
 ) -> bool:
     """
-    Sends a concise French WhatsApp notification to a group (or phone) when a team
+    Sends a concise Romanian WhatsApp notification to the internal group when a team
     arrives at ('at_site') or departs from ('departed') a today's work order by GPS.
-    Only invoked for clients that explicitly enabled notify_group_on_gps.
+    Includes team daily job order (e.g. Lucrarea 1 din 2), clickable client phone,
+    estimated finish time on arrival, direct GPS Live link, Work Order/Devis link,
+    and client live tracking link (/track/:token) for easy forwarding.
     """
     instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
     api_token = os.getenv("ULTRAMSG_API_TOKEN")
@@ -1267,29 +1279,67 @@ def send_gps_site_presence_whatsapp(
     if not formatted_target:
         return False
 
-    addr_line = f"\n📍 Adresse : {site_address}" if site_address else ""
+    base_url = (os.getenv("FRONTEND_URL") or "https://davidechape.pontaj.app").strip().rstrip("/")
+    job_seq_line = ""
+    if job_index and job_total and int(job_total) >= 1:
+        job_seq_line = f"\n📋 Lucrarea : *{int(job_index)} din {int(job_total)}*"
+    clean_phone = (client_phone or "").strip()
+    phone_line = f"\n📞 Contact : {clean_phone}" if clean_phone else ""
+    addr_line = f"\n📍 Adresă : {site_address}" if site_address else ""
+
+    gps_link = f"{base_url}/admin/tracking?vehicle={vehicle_id}" if vehicle_id else f"{base_url}/admin/tracking"
+    links_parts = [f"🛰️ GPS Live : {gps_link}"]
+    if work_order_id:
+        links_parts.append(f"📄 Deviz / Lucrare : {base_url}/admin/work-orders/{work_order_id}")
+    clean_token = (public_token or "").strip()
+    if clean_token:
+        raw_lang = (client_language or "fr").strip().lower()
+        track_lang = raw_lang if raw_lang in ("fr", "nl", "en", "de") else "fr"
+        links_parts.append(f"📍 Link Live Client : {base_url}/track/{clean_token}?lang={track_lang}")
+    links_block = "\n\n" + "\n".join(links_parts)
+
     if event_type == "at_site":
-        time_line = f"\n🕐 Arrivée : *{arrived_at}*" if arrived_at else ""
+        time_line = f"\n🕐 Sosire : *{arrived_at}*" if arrived_at else ""
+        est_line = ""
+        if estimated_finish_at:
+            est_dur_str = ""
+            if estimated_work_minutes and estimated_work_minutes > 0:
+                eh = int(estimated_work_minutes) // 60
+                em = int(estimated_work_minutes) % 60
+                est_dur_str = f" (~{eh}h {em:02d}m)" if eh > 0 else f" (~{em} min)"
+            est_line = f"\n⏱️ Finalizare estimată : *~{estimated_finish_at}*{est_dur_str}"
         body = (
-            f"🟢 *Équipe arrivée sur chantier*\n"
-            f"👷 Équipe : *{team_or_vehicle_name}*\n"
+            f"🟢 *Echipa a ajuns pe șantier*\n"
+            f"👷 Echipă : *{team_or_vehicle_name}*"
+            f"{job_seq_line}\n"
             f"🏢 Client : *{client_name}*"
+            f"{phone_line}"
             f"{addr_line}"
             f"{time_line}"
+            f"{est_line}"
+            f"{links_block}"
         )
     else:
         times = []
         if arrived_at:
-            times.append(f"Arrivée {arrived_at}")
+            times.append(f"Sosire {arrived_at}")
         if departed_at:
-            times.append(f"Départ {departed_at}")
-        time_line = f"\n🕐 {' · '.join(times)}" if times else ""
+            times.append(f"Plecare {departed_at}")
+        dur_str = ""
+        if duration_minutes and duration_minutes > 0:
+            hrs = int(duration_minutes) // 60
+            mins = int(duration_minutes) % 60
+            dur_str = f" ({hrs}h {mins:02d}m)" if hrs > 0 else f" ({mins} min)"
+        time_line = f"\n🕐 {' · '.join(times)}{dur_str}" if times else ""
         body = (
-            f"✅ *Équipe partie du chantier*\n"
-            f"👷 Équipe : *{team_or_vehicle_name}*\n"
+            f"✅ *Echipa a plecat de pe șantier*\n"
+            f"👷 Echipă : *{team_or_vehicle_name}*"
+            f"{job_seq_line}\n"
             f"🏢 Client : *{client_name}*"
+            f"{phone_line}"
             f"{addr_line}"
             f"{time_line}"
+            f"{links_block}"
         )
 
     url = f"https://api.ultramsg.com/{instance_id}/messages/chat"

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck } from 'lucide-react'
+import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck } from 'lucide-react'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
 import { useTranslation } from 'react-i18next'
@@ -64,6 +64,83 @@ export default function SettingsPage() {
     const [uploading, setUploading] = useState(false)
     const logoInputRef = useRef(null)
 
+    const [gpsNotifyAll, setGpsNotifyAll] = useState(false)
+    const [gpsGroupId, setGpsGroupId] = useState('')
+    const [gpsDefaultGroupId, setGpsDefaultGroupId] = useState('')
+    const [truckStartTime, setTruckStartTime] = useState('07:00')
+    const [truckEndTime, setTruckEndTime] = useState('20:00')
+    const [avgTruckSpeedKmh, setAvgTruckSpeedKmh] = useState(52)
+    const [speedSamples, setSpeedSamples] = useState(0)
+    const [teamProfiles, setTeamProfiles] = useState([])
+    const [gpsNotifyLoading, setGpsNotifyLoading] = useState(true)
+    const [gpsNotifySaving, setGpsNotifySaving] = useState(false)
+    const [truckScheduleSaving, setTruckScheduleSaving] = useState(false)
+
+    useEffect(() => {
+        let cancelled = false
+        const loadGpsSettings = async () => {
+            try {
+                const res = await api.get('/admin/gps-presence-settings')
+                if (!cancelled && res?.data) {
+                    setGpsNotifyAll(Boolean(res.data.notify_group_all))
+                    setGpsGroupId(res.data.whatsapp_group_id || '')
+                    setGpsDefaultGroupId(res.data.default_group_id || '')
+                    if (res.data.truck_work_start_time) setTruckStartTime(res.data.truck_work_start_time)
+                    if (res.data.truck_work_end_time) setTruckEndTime(res.data.truck_work_end_time)
+                    if (res.data.avg_truck_speed_kmh) setAvgTruckSpeedKmh(res.data.avg_truck_speed_kmh)
+                    if (res.data.speed_samples) setSpeedSamples(res.data.speed_samples)
+                    if (Array.isArray(res.data.team_profiles)) setTeamProfiles(res.data.team_profiles)
+                }
+            } catch (err) {
+                console.error('Failed to load GPS presence settings:', err)
+            } finally {
+                if (!cancelled) setGpsNotifyLoading(false)
+            }
+        }
+        loadGpsSettings()
+        return () => { cancelled = true }
+    }, [])
+
+    const saveGpsPresenceSettings = async (nextEnabled = gpsNotifyAll, nextGroupId = gpsGroupId) => {
+        try {
+            setGpsNotifySaving(true)
+            const res = await api.put('/admin/gps-presence-settings', {
+                notify_group_all: Boolean(nextEnabled),
+                whatsapp_group_id: (nextGroupId || '').trim(),
+            })
+            if (res?.data) {
+                setGpsNotifyAll(Boolean(res.data.notify_group_all))
+                setGpsGroupId(res.data.whatsapp_group_id || '')
+                if (res.data.default_group_id) setGpsDefaultGroupId(res.data.default_group_id)
+            }
+            showToast(t('settings.gps_notify_saved', 'Notifications GPS WhatsApp enregistrées'), 'success')
+        } catch (err) {
+            showToast(err.response?.data?.detail || t('common.error', 'Erreur lors de la sauvegarde'), 'error')
+        } finally {
+            setGpsNotifySaving(false)
+        }
+    }
+
+    const saveTruckScheduleSettings = async (nextStart = truckStartTime, nextEnd = truckEndTime) => {
+        try {
+            setTruckScheduleSaving(true)
+            const res = await api.put('/admin/gps-presence-settings', {
+                truck_work_start_time: nextStart,
+                truck_work_end_time: nextEnd,
+            })
+            if (res?.data) {
+                if (res.data.truck_work_start_time) setTruckStartTime(res.data.truck_work_start_time)
+                if (res.data.truck_work_end_time) setTruckEndTime(res.data.truck_work_end_time)
+                if (res.data.avg_truck_speed_kmh) setAvgTruckSpeedKmh(res.data.avg_truck_speed_kmh)
+            }
+            showToast(t('settings.truck_schedule_saved', 'Horaire des camions enregistré'), 'success')
+        } catch (err) {
+            showToast(err.response?.data?.detail || t('common.error', 'Erreur lors de la sauvegarde'), 'error')
+        } finally {
+            setTruckScheduleSaving(false)
+        }
+    }
+
     const handleLogoSelect = (e) => {
         const file = e.target.files[0]
         if (!file) return
@@ -92,10 +169,17 @@ export default function SettingsPage() {
         }
     }
 
-    const handleSave = () => {
-        // TODO: Save to backend
+    const handleSave = async () => {
         localStorage.setItem('pontaj_dashboard_layout', JSON.stringify(dashboardLayout))
-        showToast('Setările au fost salvate cu succes!', 'success')
+        if (activeTab === 'notifications') {
+            await saveGpsPresenceSettings(gpsNotifyAll, gpsGroupId)
+            return
+        }
+        if (activeTab === 'organization') {
+            await saveTruckScheduleSettings(truckStartTime, truckEndTime)
+            return
+        }
+        showToast(t('settings.saved_success', 'Paramètres enregistrés avec succès !'), 'success')
     }
 
     return (
@@ -242,13 +326,90 @@ export default function SettingsPage() {
                         </div>
 
                         <div>
-                            <label className="block text-sm font-medium text-slate-700 mb-2">Telefon</label>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Telefon</label>
                             <input
                                 type="tel"
                                 value={settings.org_phone}
                                 onChange={(e) => setSettings({ ...settings, org_phone: e.target.value })}
-                                className="w-full px-4 py-2 border border-slate-300 rounded-full focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-full focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-900 dark:text-white"
                             />
+                        </div>
+
+                        {/* Configurable Legal Truck Operating Window — Apple Tahoe Inset Card */}
+                        <div className="rounded-[20px] border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 p-5 space-y-4">
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="flex items-start gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-2xl bg-[color:var(--tenant-bg,#2563eb)]/15 text-[color:var(--tenant-bg,#2563eb)] flex items-center justify-center shrink-0">
+                                        <Truck className="w-5 h-5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <h3 className="text-[15.5px] font-bold text-slate-900 dark:text-white leading-snug">
+                                            {t('settings.truck_schedule_title', 'Horaire légal des camions (Planification)')}
+                                        </h3>
+                                        <p className="text-[13px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                            {t('settings.truck_schedule_desc', 'Plage horaire autorisée pour la circulation et le travail des camions. Utilisée pour les estimations et alertes de dépassement dans le calendrier et les devis.')}
+                                        </p>
+                                    </div>
+                                </div>
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[12px] font-bold text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap shrink-0">
+                                    <Clock className="w-3.5 h-3.5 text-emerald-500" />
+                                    {truckStartTime} – {truckEndTime}
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-3 border-t border-slate-200/80 dark:border-slate-700/70">
+                                <div>
+                                    <label className="block text-[12.5px] font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                                        {t('settings.truck_start_label', 'Heure de début')}
+                                    </label>
+                                    <input
+                                        type="time"
+                                        value={truckStartTime}
+                                        onChange={(e) => setTruckStartTime(e.target.value)}
+                                        className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[14px] font-bold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[12.5px] font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                                        {t('settings.truck_end_label', 'Heure de fin')}
+                                    </label>
+                                    <input
+                                        type="time"
+                                        value={truckEndTime}
+                                        onChange={(e) => setTruckEndTime(e.target.value)}
+                                        className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[14px] font-bold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                    />
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={truckScheduleSaving}
+                                    onClick={() => saveTruckScheduleSettings(truckStartTime, truckEndTime)}
+                                    className="px-4 py-2.5 rounded-xl bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] text-[13.5px] font-bold shadow-xs hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                >
+                                    {truckScheduleSaving ? t('common.saving', 'Enregistrement...') : t('common.save', 'Enregistrer')}
+                                </button>
+                            </div>
+
+                            <div className="space-y-2 text-[12px] text-slate-500 dark:text-slate-400">
+                                <div>
+                                    {t('settings.truck_speed_auto_note', 'Vitesse moyenne calculée automatiquement depuis l’historique GPS Flespi :')} <strong className="text-slate-800 dark:text-slate-200 tabular-nums">~{Math.round(avgTruckSpeedKmh)} km/h</strong>
+                                    {speedSamples > 0 ? ` (${speedSamples.toLocaleString()} GPS)` : ''}
+                                </div>
+                                {teamProfiles.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 pt-1">
+                                        {teamProfiles.map(tp => (
+                                            <span
+                                                key={tp.team_id}
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 tabular-nums"
+                                            >
+                                                <span className="font-extrabold text-slate-900 dark:text-white">{tp.team_name || '—'}</span>
+                                                <span>~{Math.round(tp.avg_speed_kmh)} km/h</span>
+                                                {tp.sqm_per_hour ? <span>· {tp.sqm_per_hour} m²/h</span> : null}
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
                 )}
@@ -314,7 +475,80 @@ export default function SettingsPage() {
 
                 {activeTab === 'notifications' && (
                     <div className="space-y-6">
-                        <h2 className="text-xl font-bold text-slate-900 mb-4">Setări Notificări</h2>
+                        <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-4">
+                            {t('settings.notifications_title', 'Paramètres de notifications')}
+                        </h2>
+
+                        {/* GPS WhatsApp Group Arrival & Departure Notifications — Apple Tahoe Inset Card */}
+                        <div className="rounded-[20px] border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 p-5 space-y-4">
+                            <div className="flex items-start justify-between gap-4">
+                                <div className="flex items-start gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                                        <MessageCircle className="w-5 h-5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <h3 className="text-[15.5px] font-bold text-slate-900 dark:text-white leading-snug">
+                                            {t('settings.gps_notify_title', 'Notifications GPS sur le groupe WhatsApp')}
+                                        </h3>
+                                        <p className="text-[13px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                            {t('settings.gps_notify_desc', 'Envoie automatiquement 1 message à l’arrivée de l’équipe sur chantier et 1 message au départ (détection GPS).')}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={gpsNotifyAll}
+                                    disabled={gpsNotifyLoading || gpsNotifySaving}
+                                    onClick={() => {
+                                        const nextVal = !gpsNotifyAll
+                                        setGpsNotifyAll(nextVal)
+                                        saveGpsPresenceSettings(nextVal, gpsGroupId)
+                                    }}
+                                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer touch-manipulation ${
+                                        gpsNotifyAll ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                                    } ${gpsNotifyLoading || gpsNotifySaving ? 'opacity-60' : ''}`}
+                                >
+                                    <span
+                                        className={`inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                                            gpsNotifyAll ? 'translate-x-5.5' : 'translate-x-1'
+                                        }`}
+                                        style={{
+                                            width: '22px',
+                                            height: '22px',
+                                            transform: gpsNotifyAll ? 'translateX(23px)' : 'translateX(3px)',
+                                        }}
+                                    />
+                                </button>
+                            </div>
+
+                            <div className="pt-3 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2">
+                                <label className="block text-[12.5px] font-bold text-slate-700 dark:text-slate-300">
+                                    {t('settings.gps_notify_group_label', 'ID du groupe WhatsApp (optionnel)')}
+                                </label>
+                                <div className="flex flex-col sm:flex-row gap-2">
+                                    <input
+                                        type="text"
+                                        value={gpsGroupId}
+                                        onChange={(e) => setGpsGroupId(e.target.value)}
+                                        placeholder={gpsDefaultGroupId ? `${t('settings.gps_notify_default_placeholder', 'Groupe principal')} (${gpsDefaultGroupId})` : '120363...@g.us'}
+                                        className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[14px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={gpsNotifySaving}
+                                        onClick={() => saveGpsPresenceSettings(gpsNotifyAll, gpsGroupId)}
+                                        className="px-4 py-2.5 rounded-xl bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] text-[13.5px] font-bold shadow-xs hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                    >
+                                        {gpsNotifySaving ? t('common.saving', 'Enregistrement...') : t('common.save', 'Enregistrer')}
+                                    </button>
+                                </div>
+                                <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                                    {t('settings.gps_notify_safe_note', 'Laissez vide pour utiliser le groupe principal. Ne modifie pas le statut de clôture du chef de chantier (m² réels et photos inchangés).')}
+                                </p>
+                            </div>
+                        </div>
 
                         <div className="space-y-4">
                             <label className="flex items-center gap-3">
@@ -325,8 +559,8 @@ export default function SettingsPage() {
                                     className="w-4 h-4 rounded border-slate-300"
                                 />
                                 <div>
-                                    <p className="text-sm font-medium text-slate-700">Notificări Email</p>
-                                    <p className="text-xs text-slate-500">Primește notificări pe email</p>
+                                    <p className="text-sm font-medium text-slate-700 dark:text-slate-200">{t('settings.email_notifications', 'Notifications Email')}</p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">{t('settings.email_notifications_desc', 'Recevoir des notifications par email')}</p>
                                 </div>
                             </label>
 
@@ -338,8 +572,8 @@ export default function SettingsPage() {
                                     className="w-4 h-4 rounded border-slate-300"
                                 />
                                 <div>
-                                    <p className="text-sm font-medium text-slate-700">Reminder-uri Aprobare</p>
-                                    <p className="text-xs text-slate-500">Notificări pentru pontaje neaprobate</p>
+                                    <p className="text-sm font-medium text-slate-700 dark:text-slate-200">{t('settings.approval_reminders', 'Rappels d’approbation')}</p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">{t('settings.approval_reminders_desc', 'Notifications pour les pointages non approuvés')}</p>
                                 </div>
                             </label>
 
@@ -351,8 +585,8 @@ export default function SettingsPage() {
                                     className="w-4 h-4 rounded border-slate-300"
                                 />
                                 <div>
-                                    <p className="text-sm font-medium text-slate-700">Notificări Respingere</p>
-                                    <p className="text-xs text-slate-500">Anunță angajații când pontajele sunt respinse</p>
+                                    <p className="text-sm font-medium text-slate-700 dark:text-slate-200">{t('settings.rejection_notifications', 'Notifications de refus')}</p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">{t('settings.rejection_notifications_desc', 'Prévenir les employés lorsque les pointages sont refusés')}</p>
                                 </div>
                             </label>
                         </div>

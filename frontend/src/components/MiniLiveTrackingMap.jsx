@@ -82,6 +82,31 @@ if (L?.Map?.prototype && !L.Map.prototype.__safeInitPatched) {
     L.Map.prototype.__safeInitPatched = true;
 }
 
+function SoloVehicleAutoFocus({ soloVehicle, markerRefs, lastToggleTsRef }) {
+    const map = useMap();
+    const appliedIdRef = useRef(null);
+
+    useEffect(() => {
+        if (!map || !soloVehicle || soloVehicle.lat == null || soloVehicle.lng == null) return;
+        const vid = String(soloVehicle.id);
+        if (appliedIdRef.current === vid) return;
+        appliedIdRef.current = vid;
+        lastToggleTsRef.current = Date.now();
+        try {
+            map.invalidateSize({ animate: false });
+            map.setView([Number(soloVehicle.lat), Number(soloVehicle.lng)], 16, { animate: false });
+            setTimeout(() => {
+                try {
+                    const mk = markerRefs.current?.[soloVehicle.id];
+                    if (mk?.openPopup) mk.openPopup();
+                } catch (_) {}
+            }, 300);
+        } catch (_) {}
+    }, [map, soloVehicle, markerRefs, lastToggleTsRef]);
+
+    return null;
+}
+
 function FitBounds({ vehicles, isMapFull, focusedVehicleId }) {
     const map = useMap();
     const vehiclesRef = useRef(vehicles);
@@ -347,10 +372,14 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
             return false;
         }
     });
+    const initialUrlVehicleId = typeof window !== 'undefined'
+        ? (new URLSearchParams(window.location.search).get('vehicle') || null)
+        : null;
+    const [soloVehicleId, setSoloVehicleId] = useState(initialUrlVehicleId);
     const [streetViewVehicle, setStreetViewVehicle] = useState(null);
-    const [focusedVehicleId, setFocusedVehicleId] = useState(null);
+    const [focusedVehicleId, setFocusedVehicleId] = useState(initialUrlVehicleId);
     const [speedLimitsById, setSpeedLimitsById] = useState({});
-    const focusedVehicleIdRef = useRef(null);
+    const focusedVehicleIdRef = useRef(initialUrlVehicleId);
     const previousViewRef = useRef(null);
     const lastToggleTsRef = useRef(0);
     const prevVehicleCoordsRef = useRef({});
@@ -430,12 +459,42 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
         }
     }, [restorePreviousView]);
 
+    const handleExitSoloVehicle = useCallback(() => {
+        setSoloVehicleId(null);
+        focusedVehicleIdRef.current = null;
+        setFocusedVehicleId(null);
+        previousViewRef.current = null;
+        try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('vehicle');
+            window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+        } catch (_) {}
+        const map = mapRef.current;
+        if (map && vehicles.length > 0) {
+            try {
+                map.closePopup();
+                const pts = vehicles.filter(v => v.lat != null && v.lng != null).map(v => [Number(v.lat), Number(v.lng)]);
+                if (pts.length > 0) {
+                    map.fitBounds(L.latLngBounds(pts), { padding: [32, 32], maxZoom: 13, animate: true });
+                }
+            } catch (_) {}
+        }
+    }, [vehicles]);
+
     const handleMapBackgroundClick = useCallback(() => {
+        if (soloVehicleId) return; // Stay locked on the requested truck until user clicks "Toată flota"
         if (Date.now() - lastToggleTsRef.current < 250) return;
         if (focusedVehicleIdRef.current !== null) {
             restorePreviousView();
         }
-    }, [restorePreviousView]);
+    }, [restorePreviousView, soloVehicleId]);
+
+    const displayedVehicles = soloVehicleId
+        ? vehicles.filter(v => String(v.id) === String(soloVehicleId))
+        : vehicles;
+    const soloVehicleObj = soloVehicleId
+        ? (vehicles.find(v => String(v.id) === String(soloVehicleId)) || null)
+        : null;
 
     // Live Follow Mode: Keep the selected driver centered on the map and in Street View as their GPS position and direction update
     useEffect(() => {
@@ -877,8 +936,25 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                         <RefreshCw className="w-5 h-5 text-blue-500 animate-spin" />
                     </div>
                 )}
+                {/* Solo Vehicle Mode Pill — when opened directly from a WhatsApp GPS link (?vehicle=<id>) */}
+                {soloVehicleId && (
+                    <div className="absolute top-3 left-14 z-[1001] flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/90 text-white shadow-lg border border-white/15 backdrop-blur-md">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                        <span className="text-[12px] font-extrabold whitespace-nowrap">
+                            {soloVehicleObj?.name || t('logistics.solo_truck', 'Camion')}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={handleExitSoloVehicle}
+                            className="ml-1 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                            {t('logistics.show_all_fleet', 'Toute la flotte')} ({vehicles.length})
+                        </button>
+                    </div>
+                )}
+
                 {/* Floating Legend — Bottom docked on mobile so it never covers zoom controls or map center, top-right on desktop */}
-                {showLegend && (
+                {showLegend && !soloVehicleId && (
                     <div
                         className="apple-liquid-glass apple-scroll-container absolute z-[1000] max-md:!top-auto max-md:!bottom-2.5 max-md:!left-2.5 max-md:!right-2.5 max-md:w-auto max-md:max-h-[36vh] md:w-68 p-2.5 rounded-2xl pointer-events-auto flex flex-col gap-1 transition-transform duration-150 overflow-y-auto"
                         style={
@@ -1057,7 +1133,14 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                     />
                     <LiveMapWeatherOverlay showCard={showWeatherCard} onToggleCard={setShowWeatherCard} showRadarFx={showRadarFx} workOrders={workOrders} isMapFull={isMapFull} />
                     <ZoomTracker onZoomChange={setMapZoom} onMapBackgroundClick={handleMapBackgroundClick} />
-                    {vehicles.length > 0 && <FitBounds vehicles={vehicles} isMapFull={isMapFull} focusedVehicleId={focusedVehicleId} />}
+                    {soloVehicleObj && (
+                        <SoloVehicleAutoFocus
+                            soloVehicle={soloVehicleObj}
+                            markerRefs={markerRefs}
+                            lastToggleTsRef={lastToggleTsRef}
+                        />
+                    )}
+                    {!soloVehicleId && vehicles.length > 0 && <FitBounds vehicles={vehicles} isMapFull={isMapFull} focusedVehicleId={focusedVehicleId} />}
 
                     {/* Sand Stations Markers */}
                     {isDavideChape && showSandStations && (() => {
@@ -1106,8 +1189,8 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                     })()}
 
                     {(() => {
-                        const vehicleOffsets = computeVehiclePixelOffsets(vehicles, mapZoom, isMapFull);
-                        return vehicles.map(v => {
+                        const vehicleOffsets = computeVehiclePixelOffsets(displayedVehicles, mapZoom, isMapFull);
+                        return displayedVehicles.map(v => {
                             const syncedJob = getSyncedPlanningJob(v);
                             const jobCity = syncedJob ? extractShortCity(syncedJob.site_address) : '';
                             return (

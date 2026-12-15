@@ -1,10 +1,10 @@
 import { getPrice } from "../../utils/pricingEngine";
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useNavigate, useParams, useSearchParams, useLocation } from 'react-router-dom'
 import {
     ChevronLeft, Plus, Trash2, ClipboardList, Check,
     User, MapPin, Calendar, FileText, Loader2,
-    Users, Truck, Image, X, Clock, Save, Send, Banknote, Info, Edit2, Paperclip, ImageIcon, Download
+    Users, Truck, Image, X, Clock, Save, Send, Banknote, Info, Edit2, Paperclip, ImageIcon, Download, AlertTriangle
 } from 'lucide-react'
 import api from '../../lib/api'
 import { useTranslation } from 'react-i18next'
@@ -13,6 +13,7 @@ import SearchableSelect from '../../components/SearchableSelect'
 import { reverseGeocode, geocodeAddress } from '../../lib/geocode'
 import AddressAutocomplete from '../../components/AddressAutocomplete'
 import DocumentPreviewModal from '../../components/DocumentPreviewModal'
+import { evaluateTeamDaySchedule, estimateSingleOrderDuration, DEFAULT_TRUCK_SCHEDULE } from '../../utils/workDurationEstimator'
 
 const API_BASE = import.meta.env.VITE_API_URL?.replace('/api', '') ?? ''
 
@@ -160,6 +161,86 @@ export default function WorkOrderForm() {
         // We only want to refetch if we actually have a client
         fetchClientPricing();
     }, [form.client_id]);
+
+    // Fetch existing orders for the selected date only (tiny slim payload) + configurable truck hours & live Flespi avg speed
+    const [sameDayOrders, setSameDayOrders] = useState([]);
+    const [truckSchedule, setTruckSchedule] = useState(DEFAULT_TRUCK_SCHEDULE);
+    useEffect(() => {
+        let cancelled = false;
+        api.get('/admin/gps-presence-settings')
+            .then(res => {
+                if (!cancelled && res?.data) {
+                    setTruckSchedule({
+                        startTime: res.data.truck_work_start_time || DEFAULT_TRUCK_SCHEDULE.startTime,
+                        endTime: res.data.truck_work_end_time || DEFAULT_TRUCK_SCHEDULE.endTime,
+                        avgTruckSpeedKmh: res.data.avg_truck_speed_kmh || DEFAULT_TRUCK_SCHEDULE.avgTruckSpeedKmh,
+                        speedByTeamId: res.data.speed_by_team_id || {},
+                        workFactorByTeamId: res.data.work_factor_by_team_id || {},
+                        teamSqmPerHour: res.data.team_sqm_per_hour || {},
+                    });
+                }
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, []);
+    useEffect(() => {
+        const dayStr = (form.start_date || '').split('T')[0];
+        if (!dayStr || dayStr.length < 10) {
+            setSameDayOrders([]);
+            return;
+        }
+        let cancelled = false;
+        api.get(`/admin/work-orders?slim=true&start_date=${encodeURIComponent(dayStr)}&end_date=${encodeURIComponent(dayStr)}`)
+            .then(res => {
+                if (!cancelled) {
+                    setSameDayOrders(Array.isArray(res.data) ? res.data : []);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setSameDayOrders([]);
+            });
+        return () => { cancelled = true; };
+    }, [form.start_date]);
+
+    const liveDurationAnalysis = useMemo(() => {
+        const selectedExistingSite = form.site_mode === 'existing' && form.site_id
+            ? sites.find(s => String(s.id) === String(form.site_id))
+            : null;
+        const candidateLat = form.site_mode === 'existing'
+            ? (selectedExistingSite?.latitude ?? form.site_latitude)
+            : form.site_latitude;
+        const candidateLng = form.site_mode === 'existing'
+            ? (selectedExistingSite?.longitude ?? form.site_longitude)
+            : form.site_longitude;
+
+        const candidateAddress = form.site_mode === 'existing'
+            ? (selectedExistingSite?.address || form.site_address || '')
+            : (form.site_address || '');
+
+        const candidate = {
+            id: isEdit ? id : '__new_order__',
+            volumes: form.volumes,
+            site_address: candidateAddress,
+            site_latitude: candidateLat,
+            site_longitude: candidateLng,
+            start_date: form.start_date,
+            start_time: form.start_time || truckSchedule.startTime,
+            assigned_team_id: form.assigned_team_id,
+            status: form.status || 'planning',
+            __isUnsaved: true,
+        };
+
+        const single = estimateSingleOrderDuration(candidate, { schedule: truckSchedule });
+        let teamDay = null;
+        if (form.assigned_team_id && form.start_date) {
+            const teamOrders = sameDayOrders.filter(o =>
+                String(o.assigned_team_id) === String(form.assigned_team_id) &&
+                (!isEdit || String(o.id) !== String(id))
+            );
+            teamDay = evaluateTeamDaySchedule(teamOrders, { candidateOrder: candidate, schedule: truckSchedule });
+        }
+        return { single, teamDay };
+    }, [form.volumes, form.site_mode, form.site_id, form.site_address, form.site_latitude, form.site_longitude, form.start_date, form.start_time, form.assigned_team_id, form.status, sites, sameDayOrders, isEdit, id, truckSchedule]);
 
     useEffect(() => {
         const load = async () => {
@@ -865,6 +946,110 @@ export default function WorkOrderForm() {
                         </div>
                     </div>
                 </div>
+
+                {/* Live Calibrated Duration & Configurable Truck Operating Window */}
+                {liveDurationAnalysis.single.workMinutes > 0 && (() => {
+                    const { single, teamDay } = liveDurationAnalysis;
+                    const isOver = Boolean(teamDay ? teamDay.exceedsLegalWindow : single.exceedsLegalWindow);
+                    const selectedTeamObj = form.assigned_team_id ? teams.find(tm => String(tm.id) === String(form.assigned_team_id)) : null;
+                    const teamLabel = selectedTeamObj?.team_leader_name && selectedTeamObj.team_leader_name !== 'N/A'
+                        ? selectedTeamObj.team_leader_name
+                        : (selectedTeamObj?.name || '');
+                    return (
+                        <div className={`mt-4 rounded-2xl border p-4 transition-colors ${
+                            isOver
+                                ? 'bg-rose-50/90 dark:bg-rose-950/30 border-rose-300 dark:border-rose-700/70'
+                                : 'bg-slate-50/90 dark:bg-slate-800/60 border-slate-200/90 dark:border-slate-700/80'
+                        }`}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    {isOver ? (
+                                        <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                                    ) : (
+                                        <Clock className="w-4 h-4 text-[color:var(--tenant-bg,#2563eb)] shrink-0" />
+                                    )}
+                                    <span className={`text-[13px] font-extrabold ${isOver ? 'text-rose-900 dark:text-rose-200' : 'text-slate-900 dark:text-white'}`}>
+                                        {t('planning.est_duration_card_title', 'Durée estimée (travail + trajet)')}
+                                    </span>
+                                    {single.isTeamCalibrated && (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 whitespace-nowrap">
+                                            {t('planning.est_team_gps_badge', 'Calibré GPS équipe')}
+                                        </span>
+                                    )}
+                                </div>
+                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-black tabular-nums whitespace-nowrap ${
+                                    isOver
+                                        ? 'bg-rose-600 text-white'
+                                        : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700'
+                                }`}>
+                                    ~{single.formattedTotal}
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 mt-3 text-[12px] tabular-nums">
+                                <div className="rounded-xl bg-white/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/60 px-3 py-2">
+                                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        {t('planning.est_work_label', 'Travail')}
+                                    </div>
+                                    <div className="font-extrabold text-slate-900 dark:text-white mt-0.5">
+                                        {single.formattedWork}
+                                    </div>
+                                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                        {single.surfaceM2} m² · {single.avgThicknessCm} cm{single.teamSqmPerHour ? ` · ${single.teamSqmPerHour} m²/h` : ''}
+                                    </div>
+                                </div>
+                                <div className="rounded-xl bg-white/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/60 px-3 py-2">
+                                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        {t('planning.est_drive_label', 'Trajet')}
+                                    </div>
+                                    <div className="font-extrabold text-slate-900 dark:text-white mt-0.5">
+                                        {single.driveMinutes > 0 ? single.formattedDrive : '—'}
+                                    </div>
+                                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                        {single.roundTripKm > 0
+                                            ? `${single.roundTripKm} km · ${t(`planning.road_${single.roadProfile || 'village'}`, single.roadProfile === 'city' ? 'Ville' : single.roadProfile === 'highway_city' ? 'Autoroute + Ville' : single.roadProfile === 'highway_village' ? 'Autoroute' : 'Régional / Village')}`
+                                            : t('planning.est_add_address_km', 'Saisir adresse')}
+                                    </div>
+                                </div>
+                                <div className="rounded-xl bg-white/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/60 px-3 py-2">
+                                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        {t('planning.est_window_label', 'Plage camions')}
+                                    </div>
+                                    <div className={`font-extrabold mt-0.5 ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                                        {single.startTime} – {single.endTime}
+                                    </div>
+                                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                        {teamDay ? `→ ~${teamDay.estimatedEndClock}` : `${single.formattedMaxWindow} max`}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {teamDay && (
+                                <div className="mt-3 pt-3 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums">
+                                        <span className={`font-bold ${isOver ? 'text-rose-900 dark:text-rose-200' : 'text-slate-700 dark:text-slate-200'}`}>
+                                            {t('planning.est_team_day', 'Journée équipe')}{teamLabel ? ` (${teamLabel})` : ''} · {teamDay.jobCount} {teamDay.jobCount === 1 ? t('planning.job_singular', 'chantier') : t('planning.job_plural', 'chantiers')}
+                                        </span>
+                                        <span className={`font-black ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                                            {teamDay.formattedTotal} / {teamDay.formattedMaxWindow} · {teamDay.startTime} → ~{teamDay.estimatedEndClock}
+                                        </span>
+                                    </div>
+                                    <div className="w-full h-2 rounded-full bg-slate-200/90 dark:bg-slate-700 overflow-hidden">
+                                        <div
+                                            className={`h-full rounded-full transition-all duration-300 ${isOver ? 'bg-rose-600' : teamDay.fillPercent >= 85 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                            style={{ width: `${teamDay.fillPercent}%` }}
+                                        />
+                                    </div>
+                                    {isOver && (
+                                        <p className="text-[12px] font-bold text-rose-700 dark:text-rose-300 leading-snug">
+                                            ⚠️ {t('planning.legal_window_exceeded_title_dyn', 'Dépassement horaire camions')} ({teamDay.windowLabel}) : +{teamDay.formattedOvertime} {t('planning.legal_window_exceeded_advice_dyn', 'au-delà de')} {teamDay.endTime}. {t('planning.legal_window_exceeded_hint', 'Envisagez une autre équipe ou une autre date.')}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    );
+                })()}
             </Section>
 
             {/* 5. Volume + Materiale */}

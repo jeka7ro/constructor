@@ -315,8 +315,8 @@ function MapViewportController({ sitePos, truckPos, routePoints, recenterSeq }) 
         lastRecenterRef.current = recenterSeq
 
         const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768
-        const padTopLeft = isDesktop ? [450, 90] : [48, 108]
-        const padBottomRight = isDesktop ? [80, 70] : [48, 365]
+        const padTopLeft = isDesktop ? [80, 96] : [44, 96]
+        const padBottomRight = isDesktop ? [80, 290] : [44, 290]
 
         try {
             map.invalidateSize({ animate: false })
@@ -358,43 +358,168 @@ export default function PublicLiveTrack() {
     const [sendingMsg, setSendingMsg] = useState(false)
     const [msgFeedback, setMsgFeedback] = useState(null) // 'sent' | 'error' | null
     const [sheetCollapsed, setSheetCollapsed] = useState(false)
-    const sheetDragStartYRef = useRef(null)
-    const sheetDidDragRef = useRef(false)
+    const [sheetBodyHeight, setSheetBodyHeight] = useState(175)
+    const [sheetTranslateY, setSheetTranslateY] = useState(0)
+    const [isDraggingSheet, setIsDraggingSheet] = useState(false)
+    const sheetCardRef = useRef(null)
+    const sheetBodyRef = useRef(null)
+    const sheetBodyHeightRef = useRef(175)
+    const sheetCollapsedRef = useRef(false)
+    const dragStateRef = useRef({ active: false, startY: 0, startTranslate: 0, startTime: 0, lastY: 0, moved: false })
     const prevLivePosRef = useRef(null)
     const lastRouteKeyRef = useRef('')
 
-    const handleSheetPointerDown = (e) => {
-        const y = e.touches ? e.touches[0].clientY : e.clientY
-        sheetDragStartYRef.current = y
-        sheetDidDragRef.current = false
-    }
-
-    const handleSheetPointerMove = (e) => {
-        if (sheetDragStartYRef.current == null) return
-        const y = e.touches ? e.touches[0].clientY : e.clientY
-        const delta = y - sheetDragStartYRef.current
-        if (delta > 26 && !sheetCollapsed) {
-            sheetDidDragRef.current = true
-            setSheetCollapsed(true)
-            sheetDragStartYRef.current = null
-        } else if (delta < -26 && sheetCollapsed) {
-            sheetDidDragRef.current = true
-            setSheetCollapsed(false)
-            sheetDragStartYRef.current = null
+    useEffect(() => {
+        sheetCollapsedRef.current = sheetCollapsed
+        if (!dragStateRef.current.active) {
+            setSheetTranslateY(sheetCollapsed ? sheetBodyHeightRef.current : 0)
         }
-    }
+    }, [sheetCollapsed])
 
-    const handleSheetPointerEnd = () => {
-        sheetDragStartYRef.current = null
-    }
+    // Measure collapsible body height dynamically so collapsed detent always leaves exact compact bar visible
+    useEffect(() => {
+        const bodyEl = sheetBodyRef.current
+        if (!bodyEl) return
+        const measure = () => {
+            const h = Math.round(bodyEl.getBoundingClientRect().height)
+            if (h > 20) {
+                sheetBodyHeightRef.current = h
+                setSheetBodyHeight(h)
+                if (sheetCollapsedRef.current && !dragStateRef.current.active) {
+                    setSheetTranslateY(h)
+                }
+            }
+        }
+        measure()
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(measure)
+            ro.observe(bodyEl)
+            return () => ro.disconnect()
+        }
+    }, [loading, data?.status, showMsgBox, msgFeedback])
+
+    // Native Apple Maps GPU translate3d finger-tracking drag physics (1:1 finger follow + iOS spring release)
+    useEffect(() => {
+        const el = sheetCardRef.current
+        if (!el) return
+
+        const isInteractiveTarget = (target) => {
+            if (!target || typeof target.closest !== 'function') return false
+            return Boolean(target.closest('button, a, input, textarea, form'))
+        }
+
+        const startDrag = (clientY, target) => {
+            if (isInteractiveTarget(target)) return false
+            const maxY = sheetBodyHeightRef.current || 175
+            const baseY = sheetCollapsedRef.current ? maxY : 0
+            dragStateRef.current = {
+                active: true,
+                startY: clientY,
+                startTranslate: baseY,
+                startTime: performance.now(),
+                lastY: clientY,
+                moved: false,
+            }
+            setIsDraggingSheet(true)
+            return true
+        }
+
+        const moveDrag = (clientY, preventDefaultFn) => {
+            const st = dragStateRef.current
+            if (!st.active) return
+            const delta = clientY - st.startY
+            st.lastY = clientY
+            if (Math.abs(delta) > 4) {
+                st.moved = true
+                if (preventDefaultFn) preventDefaultFn()
+                const maxY = sheetBodyHeightRef.current || 175
+                let nextY = st.startTranslate + delta
+                // Soft Apple rubber-band past top (0) or bottom (maxY)
+                if (nextY < 0) nextY = nextY * 0.22
+                if (nextY > maxY) nextY = maxY + (nextY - maxY) * 0.22
+                setSheetTranslateY(nextY)
+            }
+        }
+
+        const endDrag = () => {
+            const st = dragStateRef.current
+            if (!st.active) return
+            st.active = false
+            const delta = st.lastY - st.startY
+            const elapsed = Math.max(1, performance.now() - st.startTime)
+            const velocity = delta / elapsed // px/ms
+            const maxY = sheetBodyHeightRef.current || 175
+            const projectedY = st.startTranslate + delta
+
+            setIsDraggingSheet(false)
+
+            if (st.moved) {
+                let targetCollapsed = sheetCollapsedRef.current
+                if (velocity > 0.28) {
+                    targetCollapsed = true
+                } else if (velocity < -0.28) {
+                    targetCollapsed = false
+                } else {
+                    targetCollapsed = projectedY > maxY * 0.38
+                }
+                setSheetCollapsed(targetCollapsed)
+                setSheetTranslateY(targetCollapsed ? maxY : 0)
+            } else {
+                setSheetTranslateY(sheetCollapsedRef.current ? maxY : 0)
+            }
+        }
+
+        const onTouchStart = (e) => {
+            if (e.touches.length !== 1) return
+            startDrag(e.touches[0].clientY, e.target)
+        }
+        const onTouchMove = (e) => {
+            if (!dragStateRef.current.active || e.touches.length !== 1) return
+            moveDrag(e.touches[0].clientY, () => {
+                if (e.cancelable) e.preventDefault()
+            })
+        }
+        const onTouchEnd = () => endDrag()
+
+        const onMouseDown = (e) => {
+            if (e.button !== 0) return
+            if (!startDrag(e.clientY, e.target)) return
+            const onWinMove = (ev) => moveDrag(ev.clientY, () => ev.preventDefault())
+            const onWinUp = () => {
+                endDrag()
+                window.removeEventListener('mousemove', onWinMove)
+                window.removeEventListener('mouseup', onWinUp)
+            }
+            window.addEventListener('mousemove', onWinMove)
+            window.addEventListener('mouseup', onWinUp)
+        }
+
+        el.addEventListener('touchstart', onTouchStart, { passive: true })
+        el.addEventListener('touchmove', onTouchMove, { passive: false })
+        el.addEventListener('touchend', onTouchEnd, { passive: true })
+        el.addEventListener('touchcancel', onTouchEnd, { passive: true })
+        el.addEventListener('mousedown', onMouseDown)
+
+        return () => {
+            el.removeEventListener('touchstart', onTouchStart)
+            el.removeEventListener('touchmove', onTouchMove)
+            el.removeEventListener('touchend', onTouchEnd)
+            el.removeEventListener('touchcancel', onTouchEnd)
+            el.removeEventListener('mousedown', onMouseDown)
+        }
+    }, [loading, data?.status, data?.site_lat])
 
     const handleToggleSheet = () => {
-        if (sheetDidDragRef.current) {
-            sheetDidDragRef.current = false
+        if (dragStateRef.current.moved) {
+            dragStateRef.current.moved = false
             return
         }
         setSheetCollapsed(v => !v)
     }
+
+    const collapseProgress = sheetBodyHeight > 0
+        ? Math.max(0, Math.min(1, sheetTranslateY / sheetBodyHeight))
+        : (sheetCollapsed ? 1 : 0)
 
     const isDemoMode = useMemo(() => {
         if (token === 'demo') return true
@@ -953,159 +1078,167 @@ export default function PublicLiveTrack() {
                 </div>
             </div>
 
-            {/* 3. Floating Apple Midnight Glass Live Activity Sheet (Collapsible via grab handle tap or drag down/up) */}
-            <div
-                className="fixed z-20 left-3 right-3 md:right-auto md:w-[400px] md:left-5 pointer-events-none"
-                style={{ bottom: 'max(12px, env(safe-area-inset-bottom))' }}
-            >
+            {/* 3. Native Apple Maps Bottom Sheet — Centered horizontally on all viewports, 60fps GPU translate3d drag */}
+            <div className="fixed z-20 bottom-0 left-0 right-0 flex justify-center pointer-events-none">
                 <div
-                    style={midnightGlassSheetStyle}
-                    className={`pointer-events-auto text-white transition-all duration-300 ease-out ${
-                        sheetCollapsed
-                            ? 'rounded-[24px] px-4 pt-2 pb-3.5'
-                            : 'rounded-[28px] px-4 pt-2 pb-4 sm:px-5 sm:pt-2.5 sm:pb-5'
-                    }`}
+                    ref={sheetCardRef}
+                    style={{
+                        ...midnightGlassSheetStyle,
+                        borderBottom: 'none',
+                        transform: `translate3d(0, ${sheetTranslateY}px, 0)`,
+                        transition: isDraggingSheet
+                            ? 'none'
+                            : 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        willChange: 'transform',
+                    }}
+                    className="w-full md:w-[400px] pointer-events-auto rounded-t-[26px] text-white touch-none select-none px-4 pt-1.5"
                 >
-                    {/* Always-visible Apple Grab Handle — tap or drag down/up to collapse/expand */}
-                    <div
-                        role="button"
-                        tabIndex={0}
-                        aria-label={sheetCollapsed ? 'Expand' : 'Collapse'}
-                        onClick={handleToggleSheet}
-                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheetCollapsed(v => !v) } }}
-                        onTouchStart={handleSheetPointerDown}
-                        onTouchMove={handleSheetPointerMove}
-                        onTouchEnd={handleSheetPointerEnd}
-                        onPointerDown={handleSheetPointerDown}
-                        onPointerMove={handleSheetPointerMove}
-                        onPointerUp={handleSheetPointerEnd}
-                        className="w-full py-1.5 mb-1.5 flex items-center justify-center cursor-grab active:cursor-grabbing touch-none select-none group"
-                    >
-                        <span className="w-11 h-1.5 rounded-full bg-white/35 group-hover:bg-white/55 transition-colors" />
-                    </div>
-
-                    {sheetCollapsed ? (
-                        /* Compact Minimized Bar — Only minutes, km & live progress bar (tap/swipe up to expand) */
+                    {/* ALWAYS-VISIBLE PEEK ZONE (stays visible when slid down — Grab Handle + Minutes/Km + Progress Bar) */}
+                    <div className="pb-4" style={{ paddingBottom: sheetCollapsed ? 'max(18px, env(safe-area-inset-bottom))' : '10px' }}>
+                        {/* Apple Grab Handle */}
                         <div
+                            role="button"
+                            tabIndex={0}
+                            aria-label={sheetCollapsed ? 'Expand' : 'Collapse'}
                             onClick={handleToggleSheet}
-                            onTouchStart={handleSheetPointerDown}
-                            onTouchMove={handleSheetPointerMove}
-                            onTouchEnd={handleSheetPointerEnd}
-                            className="cursor-pointer touch-none"
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSheetCollapsed(v => !v) } }}
+                            className="w-full py-1.5 mb-1 flex items-center justify-center cursor-grab active:cursor-grabbing group"
                         >
-                            {isEnRoute ? (
-                                <>
-                                    <div className="flex items-center justify-between gap-3">
-                                        <div className="flex items-baseline gap-2.5 min-w-0">
-                                            <span className="text-[22px] font-black tracking-tight text-white tabular-nums leading-none whitespace-nowrap">
-                                                {displayEta ? `${displayEta} ${c.minShort}` : '—'}
+                            <span className="w-11 h-1.5 rounded-full bg-white/40 group-hover:bg-white/65 transition-colors" />
+                        </div>
+
+                        {isEnRoute ? (
+                            <>
+                                {/* Hero ETA Row */}
+                                <div
+                                    onClick={sheetCollapsed ? handleToggleSheet : undefined}
+                                    className={`flex items-center justify-between gap-2.5 ${sheetCollapsed ? 'cursor-pointer' : ''}`}
+                                >
+                                    <div className="min-w-0 flex-1 flex items-baseline gap-2.5 flex-wrap">
+                                        <span className="text-[24px] sm:text-[26px] font-black tracking-tight text-white tabular-nums leading-none whitespace-nowrap">
+                                            {displayEta ? `${displayEta} ${c.minShort}` : '—'}
+                                        </span>
+                                        <span className="text-[13.5px] font-bold text-white/85 tabular-nums whitespace-nowrap">
+                                            · {displayKm ? `~${Math.round(displayKm)} km` : '—'}
+                                        </span>
+                                        {arrivalClock && (
+                                            <span
+                                                style={{ opacity: Math.max(0, 1 - collapseProgress * 1.4) }}
+                                                className="text-[11.5px] font-semibold text-white/60 tabular-nums whitespace-nowrap transition-opacity"
+                                            >
+                                                ({arrivalClock})
                                             </span>
-                                            <span className="text-[14px] font-bold text-white/75 tabular-nums whitespace-nowrap">
-                                                · {displayKm ? `~${Math.round(displayKm)} km` : '—'}
-                                            </span>
-                                        </div>
-                                        <ChevronUp className="w-4 h-4 text-white/55 shrink-0" />
+                                        )}
                                     </div>
-                                    <div className="mt-2.5 h-2 w-full rounded-full bg-white/15 overflow-hidden">
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => fetchLive(true)}
+                                            disabled={refreshing}
+                                            title={c.refresh}
+                                            aria-label={c.refresh}
+                                            style={{ opacity: Math.max(0, 1 - collapseProgress * 1.6), pointerEvents: sheetCollapsed ? 'none' : 'auto' }}
+                                            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 active:bg-white/25 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors touch-manipulation"
+                                        >
+                                            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleToggleSheet}
+                                            aria-label={sheetCollapsed ? 'Expand' : 'Collapse'}
+                                            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/80 flex items-center justify-center cursor-pointer transition-colors touch-manipulation"
+                                        >
+                                            <ChevronUp
+                                                className="w-4 h-4 transition-transform duration-300"
+                                                style={{ transform: `rotate(${Math.round((1 - collapseProgress) * 180)}deg)` }}
+                                            />
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Persistent Progress Bar */}
+                                <div
+                                    onClick={sheetCollapsed ? handleToggleSheet : undefined}
+                                    className={`mt-2.5 ${sheetCollapsed ? 'cursor-pointer' : ''}`}
+                                >
+                                    <div className="relative h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
                                         <div
                                             className="h-full rounded-full transition-all duration-700"
                                             style={{
                                                 width: `${Math.max(18, Math.min(92, displayKm ? Math.round(100 - Math.min(82, displayKm * 1.4)) : 62))}%`,
                                                 backgroundColor: accent,
-                                                boxShadow: `0 0 12px ${accent}`,
+                                                boxShadow: `0 0 10px ${accent}`,
                                             }}
                                         />
                                     </div>
-                                </>
-                            ) : (
-                                <div className="flex items-center justify-between gap-2.5">
-                                    <span className="text-[14px] font-extrabold text-white truncate">
-                                        {isArrived ? c.arrivedTitle : isApproachingSoon ? c.approachingTitle : c.preparingTitle}
-                                    </span>
-                                    <ChevronUp className="w-4 h-4 text-white/55 shrink-0" />
                                 </div>
-                            )}
-                        </div>
-                    ) : (
-                        <>
-                    {isEnRoute && (
-                        <>
-                            {/* Hero ETA Row */}
-                            <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                    <div className="flex items-baseline gap-2.5 flex-wrap">
-                                        <span className="text-[30px] sm:text-[34px] font-black tracking-tight text-white tabular-nums leading-none whitespace-nowrap">
-                                            {displayEta ? `${displayEta} ${c.minShort}` : '—'}
-                                        </span>
-                                        {arrivalClock && (
-                                            <span className="text-[12.5px] sm:text-[13px] font-semibold text-white/70 tabular-nums whitespace-nowrap">
-                                                {c.arrivingAround} {arrivalClock}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <h1 className="mt-1 text-[14.5px] sm:text-[15px] font-bold tracking-tight text-white/95">
-                                        {c.enRouteTitle}
-                                    </h1>
-                                </div>
-
+                            </>
+                        ) : (
+                            <div
+                                onClick={sheetCollapsed ? handleToggleSheet : undefined}
+                                className="flex items-center justify-between gap-2.5 cursor-pointer"
+                            >
+                                <span className="text-[15px] font-extrabold text-white truncate">
+                                    {isArrived ? c.arrivedTitle : isApproachingSoon ? c.approachingTitle : c.preparingTitle}
+                                </span>
                                 <button
                                     type="button"
-                                    onClick={() => fetchLive(true)}
-                                    disabled={refreshing}
-                                    title={c.refresh}
-                                    aria-label={c.refresh}
-                                    className="w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 active:bg-white/25 border border-white/15 text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors touch-manipulation"
+                                    onClick={handleToggleSheet}
+                                    aria-label={sheetCollapsed ? 'Expand' : 'Collapse'}
+                                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/80 flex items-center justify-center shrink-0 cursor-pointer touch-manipulation"
                                 >
-                                    <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+                                    <ChevronUp
+                                        className="w-4 h-4 transition-transform duration-300"
+                                        style={{ transform: `rotate(${Math.round((1 - collapseProgress) * 180)}deg)` }}
+                                    />
                                 </button>
                             </div>
+                        )}
+                    </div>
 
-                            {/* Uber / iOS Live Activity Progress Track */}
-                            <div className="mt-3.5">
-                                <div className="relative h-2 w-full rounded-full bg-white/15 overflow-hidden">
-                                    <div
-                                        className="h-full rounded-full transition-all duration-700"
-                                        style={{
-                                            width: `${Math.max(18, Math.min(92, displayKm ? Math.round(100 - Math.min(82, displayKm * 1.4)) : 62))}%`,
-                                            backgroundColor: accent,
-                                            boxShadow: `0 0 12px ${accent}`,
-                                        }}
-                                    />
-                                </div>
-                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] font-bold text-white/70">
+                    {/* SLIDABLE LOWER BODY — glides smoothly below the viewport edge on drag down */}
+                    <div
+                        ref={sheetBodyRef}
+                        style={{
+                            opacity: Math.max(0.1, 1 - collapseProgress * 1.15),
+                            paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+                        }}
+                    >
+                        {isEnRoute && (
+                            <>
+                                <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-white/70">
                                     <span className="text-emerald-400 shrink-0">✓ {c.stepDeparted}</span>
                                     <span className="inline-flex items-center gap-1 text-white shrink-0">
-                                        <Navigation className="w-3 h-3 text-sky-400" />
-                                        {c.stepOnWay}
+                                        <Navigation className="w-2.5 h-2.5 text-sky-400" />
+                                        {c.enRouteTitle}
                                     </span>
-                                    <span className="truncate max-w-[110px] text-right text-white/85">{data.site_city || c.stepSite}</span>
+                                    <span className="truncate max-w-[95px] text-right text-white/85">{data.site_city || c.stepSite}</span>
                                 </div>
-                            </div>
 
-                            {/* Midnight Inset Grouped 2-Column Metric Strip */}
-                            <div
-                                style={{ backgroundColor: 'rgba(255, 255, 255, 0.08)', border: '1px solid rgba(255, 255, 255, 0.12)' }}
-                                className="mt-3.5 grid grid-cols-2 divide-x divide-white/10 rounded-[16px] overflow-hidden"
-                            >
-                                <div className="px-3.5 py-2.5 min-w-0">
-                                    <div className="text-[10px] font-bold uppercase tracking-wider text-white/55">
-                                        {c.distLabel}
+                                <div
+                                    style={{ backgroundColor: 'rgba(255, 255, 255, 0.08)', border: '1px solid rgba(255, 255, 255, 0.12)' }}
+                                    className="mt-2.5 grid grid-cols-2 divide-x divide-white/10 rounded-[13px] overflow-hidden"
+                                >
+                                    <div className="px-3 py-1.5 min-w-0">
+                                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-white/55 leading-tight">
+                                            {c.distLabel}
+                                        </div>
+                                        <div className="mt-0.5 text-[14px] font-extrabold text-white tabular-nums whitespace-nowrap leading-tight">
+                                            {displayKm ? `~${Math.round(displayKm)} km` : '—'}
+                                        </div>
                                     </div>
-                                    <div className="mt-0.5 text-[16px] font-extrabold text-white tabular-nums whitespace-nowrap">
-                                        {displayKm ? `~${Math.round(displayKm)} km` : '—'}
+                                    <div className="px-3 py-1.5 min-w-0">
+                                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-white/55 leading-tight">
+                                            {c.destLabel}
+                                        </div>
+                                        <div className="mt-0.5 text-[14px] font-extrabold text-white truncate leading-tight">
+                                            {data.site_city || c.stepSite}
+                                        </div>
                                     </div>
                                 </div>
-                                <div className="px-3.5 py-2.5 min-w-0">
-                                    <div className="text-[10px] font-bold uppercase tracking-wider text-white/55">
-                                        {c.destLabel}
-                                    </div>
-                                    <div className="mt-0.5 text-[15px] font-extrabold text-white truncate">
-                                        {data.site_city || c.stepSite}
-                                    </div>
-                                </div>
-                            </div>
-                        </>
-                    )}
+                            </>
+                        )}
 
                     {(isPreparing || isApproachingSoon) && (
                         <div className="flex items-start gap-3">
@@ -1164,7 +1297,7 @@ export default function PublicLiveTrack() {
                         const rawPhone = data?.org_phone || '+32493370777'
                         const cleanTel = rawPhone.replace(/[^\d+]/g, '')
                         return (
-                            <div className="mt-3.5">
+                            <div className="mt-2.5">
                                 {showMsgBox ? (
                                     <form
                                         onSubmit={handleSendQuickMessage}
@@ -1215,22 +1348,22 @@ export default function PublicLiveTrack() {
                                         )}
                                     </form>
                                 ) : (
-                                    <div className="grid grid-cols-2 gap-2.5">
+                                    <div className="grid grid-cols-2 gap-2">
                                         <a
                                             href={`tel:${cleanTel}`}
                                             style={{ backgroundColor: 'rgba(255, 255, 255, 0.12)', border: '1px solid rgba(255, 255, 255, 0.18)' }}
-                                            className="h-11 px-4 rounded-full hover:bg-white/20 active:bg-white/25 text-white text-[13.5px] font-bold inline-flex items-center justify-center gap-2 transition-colors touch-manipulation"
+                                            className="h-10 px-3.5 rounded-full hover:bg-white/20 active:bg-white/25 text-white text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors touch-manipulation"
                                         >
-                                            <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
+                                            <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                                             <span>{c.callBtn}</span>
                                         </a>
                                         <button
                                             type="button"
                                             onClick={() => setShowMsgBox(true)}
                                             style={{ backgroundColor: accent }}
-                                            className="h-11 px-4 rounded-full hover:brightness-110 active:brightness-95 text-white text-[13.5px] font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer touch-manipulation"
+                                            className="h-10 px-3.5 rounded-full hover:brightness-110 active:brightness-95 text-white text-[13px] font-bold inline-flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer touch-manipulation"
                                         >
-                                            <MessageCircle className="w-4 h-4 shrink-0" />
+                                            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                                             <span>{c.msgBtn}</span>
                                         </button>
                                     </div>
@@ -1240,7 +1373,7 @@ export default function PublicLiveTrack() {
                     })()}
 
                     {/* Crisp Privacy & Timestamp Footer */}
-                    <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between gap-2 text-[10.5px] font-semibold text-white/60">
+                    <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between gap-2 text-[10px] font-semibold text-white/60">
                         <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
                             <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-white/60" />
                             <span className="truncate">{c.privacyNote}</span>
@@ -1251,8 +1384,7 @@ export default function PublicLiveTrack() {
                             </span>
                         )}
                     </div>
-                        </>
-                    )}
+                    </div>
                 </div>
             </div>
         </div>
