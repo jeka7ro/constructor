@@ -1251,8 +1251,12 @@ function TabPhotos({ order, completionPhotos, machinePhotos, onUploadCompletion,
                 
                 {ocrData && ocrData.status === 'success' && (
                     <div className="mb-3 bg-emerald-50 text-emerald-700 p-3 text-xs rounded-xl border border-emerald-200 space-y-1.5">
-                        <div className="font-medium">
-                            Vérifié par IA: <strong>Sable: {ocrData.sand_kg}kg {ocrData.sand_m3 ? `(${ocrData.sand_m3}m³)` : ''}</strong> | Ciment: {ocrData.cement_kg}kg
+                        <div className="font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>
+                                {ocrData.verified_by_math ? '✓ Vérifié IA :' : 'IA :'} <strong>Sable: {ocrData.sand_kg ?? '—'} kg {ocrData.sand_m3 ? `(${ocrData.sand_m3} m³)` : ''}</strong> | <strong>Ciment: {ocrData.cement_kg ?? '—'} kg</strong>
+                                {ocrData.water_kg ? ` | Eau: ${ocrData.water_kg} kg` : ''}
+                                {ocrData.mix_count ? ` · ${ocrData.mix_count} mix` : ''}
+                            </span>
                         </div>
                         {actualThickness && parseFloat(actualThickness) > 0 && (
                             <div className="flex items-center gap-2 font-bold text-emerald-900 text-xs pt-1 border-t border-emerald-200">
@@ -1261,6 +1265,13 @@ function TabPhotos({ order, completionPhotos, machinePhotos, onUploadCompletion,
                                 <span className="text-[11px] text-emerald-700 font-normal">({actualSurface} m²)</span>
                             </div>
                         )}
+                    </div>
+                )}
+                {ocrData && (ocrData.status === 'no_api_key' || ocrData.status === 'error') && (
+                    <div className="mb-3 bg-amber-50 text-amber-800 p-2.5 text-xs rounded-xl border border-amber-200">
+                        {ocrData.status === 'no_api_key'
+                            ? 'Lecture IA non configurée sur le serveur — saisissez les valeurs manuellement.'
+                            : `Lecture IA indisponible (${ocrData.error || 'image floue'}) — saisissez manuellement ou réessayez.`}
                     </div>
                 )}
 
@@ -1671,12 +1682,17 @@ export default function WorkerOrdersPage({ isHistory = false }) {
             setActualThickness(order.actual_thickness_cm ? String(order.actual_thickness_cm) : '')
         }
         setActualSand(order.actual_sand_quantity ? String(order.actual_sand_quantity) : (order.ai_sand_kg ? String(order.ai_sand_kg) : ''))
-        setActualSandM3(order.actual_sand_m3 ? String(order.actual_sand_m3) : '')
+        setActualSandM3(
+            order.actual_sand_m3
+                ? String(order.actual_sand_m3)
+                : (order.ai_sand_kg ? String(Math.round((parseFloat(order.ai_sand_kg) / 1500) * 100) / 100) : '')
+        )
         setActualCement(order.ai_cement_kg ? String(order.ai_cement_kg) : '')
         if (order.ai_sand_kg || order.ai_cement_kg) {
             setOcrData({
                 status: 'success',
                 sand_kg: order.ai_sand_kg,
+                sand_m3: order.ai_sand_kg ? Math.round((parseFloat(order.ai_sand_kg) / 1500) * 100) / 100 : null,
                 cement_kg: order.ai_cement_kg
             })
         } else {
@@ -1747,18 +1763,20 @@ export default function WorkerOrdersPage({ isHistory = false }) {
             showToast('Photo ajoutée.', 'success')
             
             if (photoType === 'machine_computer' && res.data?.ocr_data) {
-                setOcrData(res.data.ocr_data)
-                if (res.data.ocr_data.sand_kg) {
-                    setActualSand(res.data.ocr_data.sand_kg) // autofill
+                const ocr = res.data.ocr_data
+                setOcrData(ocr)
+                if (ocr.sand_kg) {
+                    setActualSand(String(ocr.sand_kg))
                 }
-                if (res.data.ocr_data.sand_m3) {
-                    setActualSandM3(res.data.ocr_data.sand_m3)
+                const derivedM3 = ocr.sand_m3 || (ocr.sand_kg ? Math.round((parseFloat(ocr.sand_kg) / 1500) * 100) / 100 : null)
+                if (derivedM3) {
+                    setActualSandM3(String(derivedM3))
                 }
-                if (res.data.ocr_data.cement_kg) {
-                    setActualCement(res.data.ocr_data.cement_kg)
+                if (ocr.cement_kg) {
+                    setActualCement(String(ocr.cement_kg))
                 }
-                if (res.data.ocr_data.status === 'error') {
-                    showToast(`Eroare OCR: ${res.data.ocr_data.error}`, 'error')
+                if (ocr.status === 'error') {
+                    showToast(`Eroare OCR: ${ocr.error}`, 'error')
                 }
             }
             
@@ -1890,21 +1908,19 @@ export default function WorkerOrdersPage({ isHistory = false }) {
         setIsReanalyzing(true)
         try {
             const res = await api.post(`/worker/orders/${selected.id}/photos/${machinePhoto.id}/re-ocr`)
-            showToast('Analiza AI completată cu succes.', 'success')
-            
-            if (res.data?.ocr_data) {
-                setOcrData(res.data.ocr_data)
-                if (res.data.ocr_data.sand_kg) {
-                    setActualSand(res.data.ocr_data.sand_kg)
-                }
-                if (res.data.ocr_data.sand_m3) {
-                    setActualSandM3(res.data.ocr_data.sand_m3)
-                }
-                if (res.data.ocr_data.cement_kg) {
-                    setActualCement(res.data.ocr_data.cement_kg)
-                }
-                if (res.data.ocr_data.status === 'error') {
-                    showToast(`Eroare OCR: ${res.data.ocr_data.error}`, 'error')
+            const ocr = res.data?.ocr_data
+            if (ocr) {
+                setOcrData(ocr)
+                if (ocr.status === 'success') {
+                    if (ocr.sand_kg) setActualSand(String(ocr.sand_kg))
+                    const derivedM3 = ocr.sand_m3 || (ocr.sand_kg ? Math.round((parseFloat(ocr.sand_kg) / 1500) * 100) / 100 : null)
+                    if (derivedM3) setActualSandM3(String(derivedM3))
+                    if (ocr.cement_kg) setActualCement(String(ocr.cement_kg))
+                    showToast('Analyse IA terminée avec succès.', 'success')
+                } else if (ocr.status === 'no_api_key') {
+                    showToast('Clé IA non configurée sur le serveur.', 'warning')
+                } else {
+                    showToast(`Erreur OCR: ${ocr.error || 'image illisible'}`, 'error')
                 }
             }
         } catch (e) {

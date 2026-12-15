@@ -230,30 +230,63 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
     const [loadingGpsArrival, setLoadingGpsArrival] = useState(false)
 
     useEffect(() => {
-        if (!wo || wo.is_quote || !wo.start_date || !wo.assigned_team_id) return;
+        if (!wo || wo.is_quote || !wo.start_date) return;
         let mounted = true;
-        
+
+        // 1. Prefer permanent GPS arrival/departure saved directly on work_order.prices (survives Flespi 14-day retention)
+        const savedArr = wo.prices?.gps_arrived_at || null;
+        const savedDep = wo.prices?.gps_departed_at || null;
+        const savedDur = wo.prices?.gps_duration_minutes || null;
+        const savedVeh = wo.prices?.gps_vehicle_name || null;
+
+        if (savedArr) {
+            setGpsArrival({
+                arrived: savedArr,
+                departed: savedDep,
+                duration_min: savedDur,
+                vehicle_name: savedVeh,
+                from_db: true,
+            });
+            // If both arrival and departure are already saved in DB, zero Flespi calls needed!
+            if (savedDep) {
+                setLoadingGpsArrival(false);
+                return;
+            }
+        }
+
+        // 2. Fallback to Flespi daily verification only for orders within last 14 days missing departure/arrival in DB
+        const woDateOnly = String(wo.start_date).split('T')[0];
+        const ageDays = (Date.now() - new Date(`${woDateOnly}T12:00:00`).getTime()) / 86400000;
+        if (ageDays > 14 || ageDays < -0.5) {
+            setLoadingGpsArrival(false);
+            return;
+        }
+
         const fetchGps = async () => {
             setLoadingGpsArrival(true)
             try {
-                // Fetch daily GPS info for all vehicles
-                const res = await api.get(`/admin/gps-verification/daily?date=${wo.start_date}`, { validateStatus: () => true })
+                const res = await api.get(`/admin/gps-verification/daily?date=${woDateOnly}`, { validateStatus: () => true })
                 if (mounted && res.status === 200 && res.data.results) {
-                    
                     let foundWo = null;
-                    // Look through all vehicles' itineraries to find any vehicle that stopped at this work order
                     for (const vehicleRes of res.data.results) {
                         if (vehicleRes.itinerary) {
-                            const match = vehicleRes.itinerary.find(w => w.type === 'work_order' && (w.id === wo.id || w.name === wo.client_name))
+                            const match = vehicleRes.itinerary.find(w => w.type === 'work_order' && (String(w.id) === String(wo.id) || w.name === wo.client_name))
                             if (match && match.arrived) {
-                                foundWo = match;
+                                foundWo = {
+                                    ...match,
+                                    vehicle_name: vehicleRes.driver_name || vehicleRes.vehicle_name || savedVeh || null,
+                                };
                                 break;
                             }
                         }
                     }
-                    
                     if (foundWo) {
-                        setGpsArrival(foundWo)
+                        setGpsArrival(prev => ({
+                            arrived: foundWo.arrived || prev?.arrived || null,
+                            departed: foundWo.departed || prev?.departed || null,
+                            duration_min: foundWo.duration_min || prev?.duration_min || null,
+                            vehicle_name: foundWo.vehicle_name || prev?.vehicle_name || null,
+                        }))
                     }
                 }
             } catch(e) {}
@@ -261,7 +294,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
         }
         fetchGps()
         return () => { mounted = false }
-    }, [wo?.start_date, wo?.assigned_team_id, wo?.client_name, wo?.is_quote])
+    }, [wo?.id, wo?.start_date, wo?.assigned_team_id, wo?.client_name, wo?.is_quote, wo?.prices?.gps_arrived_at, wo?.prices?.gps_departed_at])
     const [signatureConfirm, setSignatureConfirm] = useState(false)
     const [previewAttachment, setPreviewAttachment] = useState(null)
     const [previewDocIndex, setPreviewDocIndex] = useState(null)
@@ -734,6 +767,37 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
 
     const fileInputRef = useRef(null)
     const [isUploadingPhoto, setIsUploadingPhoto] = useState(false)
+    const [reOcrLoading, setReOcrLoading] = useState(false)
+
+    const handleReOcrBremat = async (photoId) => {
+        if (!photoId || reOcrLoading) return
+        setReOcrLoading(true)
+        try {
+            const res = await api.post(`/admin/work-orders/${id}/photos/${photoId}/re-ocr`)
+            const ocr = res.data?.ocr_data
+            const bd = res.data?.bremat_data
+            if (ocr?.status === 'success' && bd) {
+                setWo(prev => prev ? ({
+                    ...prev,
+                    ai_sand_kg: res.data?.ai_sand_kg ?? bd.sand_kg ?? prev.ai_sand_kg,
+                    ai_cement_kg: res.data?.ai_cement_kg ?? bd.cement_kg ?? prev.ai_cement_kg,
+                    bremat_data: bd,
+                    prices: { ...(prev.prices || {}), bremat_data: bd },
+                }) : prev)
+                showToast(t('work_order_detail.bremat.read_success', 'Données Bremat extraites et enregistrées !'))
+            } else {
+                showToast(
+                    ocr?.error || ocr?.message || t('work_order_detail.bremat.read_error', "Impossible de lire l'écran Bremat."),
+                    'error'
+                )
+            }
+        } catch (err) {
+            console.error(err)
+            showToast(err.response?.data?.detail || t('work_order_detail.bremat.read_error', "Erreur lors de la lecture IA de l'écran Bremat."), 'error')
+        } finally {
+            setReOcrLoading(false)
+        }
+    }
 
     const handlePhotoUpload = async (e) => {
         const file = e.target.files?.[0]
@@ -3481,21 +3545,54 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                     <div className="flex items-baseline gap-1 text-xs">
                                         <span className="font-bold text-slate-700 dark:text-slate-200">{fmt(wo.start_date)}</span> {wo.start_time ? <span className="font-semibold text-slate-500"> {wo.start_time}</span> : ''}
                                     </div>
-                                    <div className="mt-1.5 p-1.5 bg-slate-50 dark:bg-slate-800/50 rounded border border-slate-100 dark:border-slate-700/50">
-                                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5 flex items-center gap-1">
-                                            <Navigation className="w-2.5 h-2.5" /> 
-                                            Ora Reală Sosire (GPS)
+                                    <div className="mt-1.5 p-2 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-100 dark:border-slate-700/50 space-y-1.5">
+                                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                                            <Navigation className="w-2.5 h-2.5" />
+                                            {t('work_order_detail.planning.gps_real_times', 'Horaires Réels (GPS)')}
                                         </p>
-                                        <div className="text-xs font-bold">
-                                            {loadingGpsArrival ? (
-                                                <span className="text-slate-400 italic">Se verifică GPS...</span>
-                                            ) : gpsArrival?.arrived ? (
-                                                <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                                    {wo.start_date ? new Date(wo.start_date).toLocaleDateString('ro-RO', { day: '2-digit', month: 'short', year: 'numeric' }) : ''}, {gpsArrival.arrived}
-                                                </span>
-                                            ) : (
-                                                <span className="text-slate-400 italic">Nu există date GPS</span>
+                                        <div className="text-xs font-bold space-y-1 tabular-nums">
+                                            {loadingGpsArrival && !gpsArrival?.arrived ? (
+                                                <span className="text-slate-400 italic font-normal">{t('work_order_detail.planning.gps_checking', 'Vérification GPS...')}</span>
+                                            ) : gpsArrival?.arrived ? (() => {
+                                                const dMin = Number(gpsArrival.duration_min || 0);
+                                                const durText = dMin > 0
+                                                    ? (dMin >= 60 ? `${Math.floor(dMin / 60)}h ${String(dMin % 60).padStart(2, '0')}m` : `${dMin} min`)
+                                                    : null;
+                                                const isTodayOrder = String(wo.start_date || '').split('T')[0] === new Date().toLocaleDateString('en-CA');
+                                                return (
+                                                    <>
+                                                        <div className="flex items-center justify-between gap-1.5 text-emerald-600 dark:text-emerald-400">
+                                                            <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400 font-semibold">
+                                                                <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
+                                                                {t('planning.gps_arrived_short', 'Arrivée')}
+                                                            </span>
+                                                            <span className="whitespace-nowrap">{gpsArrival.arrived}</span>
+                                                        </div>
+                                                        <div className="flex items-center justify-between gap-1.5">
+                                                            <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400 font-semibold">
+                                                                <Clock className="w-3 h-3 text-sky-500 shrink-0" />
+                                                                {t('work_order_detail.planning.gps_departed_short', 'Départ')}
+                                                            </span>
+                                                            {gpsArrival.departed ? (
+                                                                <span className="text-slate-800 dark:text-slate-100 whitespace-nowrap">{gpsArrival.departed}</span>
+                                                            ) : isTodayOrder ? (
+                                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-black leading-none">LIVE</span>
+                                                            ) : (
+                                                                <span className="text-slate-400">—</span>
+                                                            )}
+                                                        </div>
+                                                        {durText && (
+                                                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
+                                                                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold">
+                                                                    {t('work_order_detail.planning.gps_duration_short', 'Durée sur site')}
+                                                                </span>
+                                                                <span className="text-[11px] font-black text-slate-900 dark:text-white whitespace-nowrap">{durText}</span>
+                                                            </div>
+                                                        )}
+                                                    </>
+                                                );
+                                            })() : (
+                                                <span className="text-slate-400 italic font-normal">{t('work_order_detail.planning.gps_no_data', 'Aucune donnée GPS')}</span>
                                             )}
                                         </div>
                                     </div>
@@ -3724,6 +3821,143 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
 
 
 
+
+            {/* ── Date Bremat (Calculator Camion) — salvate separat ─────────── */}
+            {(() => {
+                const machinePhotos = photos.filter(p => p.photo_type === 'machine_computer');
+                const latestMachinePhoto = machinePhotos.length > 0 ? machinePhotos[machinePhotos.length - 1] : null;
+                const bd = wo.bremat_data || wo.prices?.bremat_data || null;
+                const sandKg = bd?.sand_kg ?? wo.ai_sand_kg ?? null;
+                const sandLiters = bd?.sand_liters ?? null;
+                const sandM3 = bd?.sand_m3 ?? (sandLiters ? Number((sandLiters / 1000).toFixed(2)) : (sandKg ? Number((sandKg / 1500).toFixed(2)) : null));
+                const cementKg = bd?.cement_kg ?? wo.ai_cement_kg ?? null;
+                const waterKg = bd?.water_kg ?? null;
+                const mixCount = bd?.mix_count ?? null;
+                const screenDate = bd?.screen_date ?? null;
+                const verifiedMath = Boolean(bd?.verified_by_math);
+                const hasReadings = sandKg != null || cementKg != null || waterKg != null || mixCount != null;
+
+                if (!hasReadings && machinePhotos.length === 0) return null;
+
+                const fmtInt = (n) => (n != null && !Number.isNaN(Number(n))) ? Math.round(Number(n)).toLocaleString('fr-FR') : '—';
+
+                return (
+                    <Section
+                        icon={Calculator}
+                        title={t('work_order_detail.bremat.title', 'Données Bremat (Ordinateur Camion)')}
+                        headerRight={
+                            <div className="flex items-center gap-2 flex-wrap">
+                                {verifiedMath && (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 whitespace-nowrap">
+                                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                        {t('work_order_detail.bremat.verified', 'Vérifié mathématiquement')}
+                                    </span>
+                                )}
+                                {latestMachinePhoto?.id && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleReOcrBremat(latestMachinePhoto.id)}
+                                        disabled={reOcrLoading}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 transition-colors disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                        {reOcrLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                                        {reOcrLoading
+                                            ? t('work_order_detail.bremat.reading', 'Lecture IA...')
+                                            : t('work_order_detail.bremat.reread_ai', 'Re-lire IA')}
+                                    </button>
+                                )}
+                            </div>
+                        }
+                    >
+                        {hasReadings ? (
+                            <div className="space-y-3">
+                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                                    <div className="min-w-0 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 p-3">
+                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+                                            {t('work_order_detail.bremat.sand', 'Sable')}
+                                        </p>
+                                        <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                            {sandKg != null ? `${fmtInt(sandKg)} kg` : '—'}
+                                        </p>
+                                        {(sandM3 != null || sandLiters != null) && (
+                                            <p className="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                                                {sandM3 != null ? `${Number(sandM3).toFixed(2)} m³` : ''}
+                                                {sandM3 != null && sandLiters != null ? ' · ' : ''}
+                                                {sandLiters != null ? `${fmtInt(sandLiters)} l` : ''}
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    <div className="min-w-0 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 p-3">
+                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+                                            {t('work_order_detail.bremat.cement', 'Ciment')}
+                                        </p>
+                                        <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                            {cementKg != null ? `${fmtInt(cementKg)} kg` : '—'}
+                                        </p>
+                                        {sandM3 > 0 && cementKg != null && (
+                                            <p className="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                                                ~{Math.round(Number(cementKg) / Number(sandM3))} kg/m³
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    <div className="min-w-0 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 p-3">
+                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+                                            {t('work_order_detail.bremat.water', 'Eau')}
+                                        </p>
+                                        <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                            {waterKg != null ? `${fmtInt(waterKg)} kg` : '—'}
+                                        </p>
+                                    </div>
+
+                                    <div className="min-w-0 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 p-3">
+                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+                                            {t('work_order_detail.bremat.mix', 'Mix')}
+                                        </p>
+                                        <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                            {mixCount != null ? fmtInt(mixCount) : '—'}
+                                        </p>
+                                    </div>
+
+                                    <div className="min-w-0 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 p-3">
+                                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+                                            {t('work_order_detail.bremat.screen_date', 'Date écran')}
+                                        </p>
+                                        <p className="mt-1 text-base font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                            {screenDate || '—'}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {(wo.actual_sand_quantity || autoSandKg > 0) && sandKg != null && (
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-zinc-400 pt-1">
+                                        <span className="tabular-nums whitespace-nowrap">
+                                            {t('work_order_detail.bremat.bremat_tonnage', 'Bremat')}: <strong className="text-slate-700 dark:text-zinc-200">{(Number(sandKg) / 1000).toFixed(2)} T</strong>
+                                        </span>
+                                        {autoSandKg > 0 && (
+                                            <span className="tabular-nums whitespace-nowrap">
+                                                {t('work_order_detail.bremat.estimated_tonnage', 'Estimé devis')}: <strong className="text-slate-700 dark:text-zinc-200">{(Number(autoSandKg) / 1000).toFixed(2)} T</strong>
+                                            </span>
+                                        )}
+                                        {wo.actual_sand_quantity && (
+                                            <span className="tabular-nums whitespace-nowrap">
+                                                {t('work_order_detail.bremat.manual_sand', 'Saisi chef équipe')}: <strong className="text-slate-700 dark:text-zinc-200">{fmtInt(wo.actual_sand_quantity)} kg</strong>
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-300 dark:border-zinc-700 bg-slate-50/50 dark:bg-zinc-900/40 px-4 py-3 text-xs text-slate-600 dark:text-zinc-400">
+                                <span>
+                                    {t('work_order_detail.bremat.not_read_yet', "Photo d'écran Bremat disponible, mais pas encore analysée par IA.")}
+                                </span>
+                            </div>
+                        )}
+                    </Section>
+                );
+            })()}
 
 {/* ── Fotografii ──────────────────────────────────────────────────── */}
             <input type="file" ref={fileInputRef} onChange={handlePhotoUpload} accept="image/*" className="hidden" />

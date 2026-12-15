@@ -259,12 +259,49 @@ export default function AdminDashboard() {
         }, 15 * 60 * 1000)
         return () => clearInterval(wTimer)
     }, [fetchUserLocationWeather])
-    // On iPad / tablets (< 1280px or coarse touch pointer), keep sidebar minimized by default so Planning + Pending Quotes have full width
-    const [sidebarOpen, setSidebarOpen] = useState(() => {
-        if (typeof window === 'undefined') return true
-        const isTouchTablet = window.matchMedia && window.matchMedia('(pointer: coarse)').matches
-        return window.innerWidth >= 1280 && !isTouchTablet
-    })
+    // Default minimized (w-20) on both PC & iPad so Calendar/Tables get maximum width;
+    // on PC with mouse (hover: hover & pointer: fine), hovering floats the sidebar over content without shifting layout.
+    const [sidebarOpen, setSidebarOpen] = useState(false)
+    const [sidebarHovered, setSidebarHovered] = useState(false)
+    const hoverOpenTimerRef = useRef(null)
+    const hoverCloseTimerRef = useRef(null)
+
+    const isDesktopFinePointer = useCallback(() => {
+        if (typeof window === 'undefined') return false
+        return window.innerWidth >= 768 && window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches
+    }, [])
+
+    const handleSidebarMouseEnter = useCallback(() => {
+        if (sidebarOpen || !isDesktopFinePointer()) return
+        if (hoverCloseTimerRef.current) {
+            clearTimeout(hoverCloseTimerRef.current)
+            hoverCloseTimerRef.current = null
+        }
+        if (hoverOpenTimerRef.current) clearTimeout(hoverOpenTimerRef.current)
+        hoverOpenTimerRef.current = setTimeout(() => {
+            setSidebarHovered(true)
+        }, 110)
+    }, [sidebarOpen, isDesktopFinePointer])
+
+    const handleSidebarMouseLeave = useCallback(() => {
+        if (hoverOpenTimerRef.current) {
+            clearTimeout(hoverOpenTimerRef.current)
+            hoverOpenTimerRef.current = null
+        }
+        if (hoverCloseTimerRef.current) clearTimeout(hoverCloseTimerRef.current)
+        hoverCloseTimerRef.current = setTimeout(() => {
+            setSidebarHovered(false)
+        }, 180)
+    }, [])
+
+    useEffect(() => {
+        return () => {
+            if (hoverOpenTimerRef.current) clearTimeout(hoverOpenTimerRef.current)
+            if (hoverCloseTimerRef.current) clearTimeout(hoverCloseTimerRef.current)
+        }
+    }, [])
+
+    const sidebarExpanded = sidebarOpen || sidebarHovered
     const [showGlobalSearch, setShowGlobalSearch] = useState(false)
 
     // Global Fullscreen state synced with browser & Esc key (including Safari webkit fallback + iOS Chrome/Safari in-app fullscreen fallback)
@@ -742,7 +779,11 @@ export default function AdminDashboard() {
                     <div className="flex items-center gap-1.5 md:gap-4 shrink-0">
                          <button 
                              type="button"
-                             onClick={() => setSidebarOpen(!sidebarOpen)}
+                             onClick={() => {
+                                 const next = !sidebarOpen
+                                 setSidebarOpen(next)
+                                 if (!next) setSidebarHovered(false)
+                             }}
                              className="p-1.5 rounded-lg opacity-85 hover:opacity-100 hover:bg-black/10 transition-colors hidden md:block"
                              title={sidebarOpen ? t('admin.collapse_menu', 'Réduire le menu') : t('admin.expand_menu', 'Agrandir le menu')}
                              aria-label={sidebarOpen ? t('admin.collapse_menu', 'Réduire le menu') : t('admin.expand_menu', 'Agrandir le menu')}
@@ -1031,15 +1072,22 @@ export default function AdminDashboard() {
                 />
             )}
 
-            {/* Sidebar */}
-            <aside className={`
-                ${sidebarOpen ? 'w-56 translate-x-0' : 'w-20 -translate-x-full md:translate-x-0'} 
+            {/* Sidebar wrapper reserves pinned/collapsed width in flow so hover-expand floats over main with 0 layout jump */}
+            <div className={`md:shrink-0 md:ml-4 md:mb-3 md:relative md:z-[60] md:h-[calc(100dvh-100px)] transition-[width] duration-200 ${sidebarOpen ? 'md:w-56' : 'md:w-20'}`}>
+            <aside
+                onMouseEnter={handleSidebarMouseEnter}
+                onMouseLeave={handleSidebarMouseLeave}
+                className={`
+                ${sidebarExpanded ? 'w-56' : 'w-20'}
+                ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
                 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-[80]
+                md:absolute md:inset-y-0 md:left-0 md:h-full md:rounded-[24px]
                 ${darkMode
                     ? 'bg-[#1C1C1E] border border-white/10 text-[#F5F5F7]'
                     : 'bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)]'
-                } shadow-2xl
-                md:mb-3 md:ml-4 md:h-[calc(100dvh-100px)] md:rounded-[24px] max-md:border-r transition-all duration-300 flex flex-col relative shrink-0 overflow-hidden
+                }
+                ${sidebarHovered && !sidebarOpen ? 'shadow-[0_24px_60px_-12px_rgba(0,0,0,0.45)] ring-1 ring-white/15' : 'shadow-2xl'}
+                max-md:border-r transition-[width,transform,box-shadow] duration-200 ease-out flex flex-col shrink-0 overflow-hidden
             `}>
                 
                 {/* Mobile Quick Actions inside Sidebar (Language + Logout) */}
@@ -1059,32 +1107,36 @@ export default function AdminDashboard() {
                 <nav className="flex-1 px-3 py-4 space-y-4 overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                     {filteredCategories.map((cat, index) => (
                         <div key={cat.id} className="space-y-1">
-                            {/* Category Header (Only visible if sidebar open) */}
-                            {sidebarOpen && (
+                            {/* Category Header (Only visible if sidebar expanded) */}
+                            {sidebarExpanded && (
                                 <div 
                                     onClick={() => toggleCategory(cat.id)}
                                     className="flex items-center justify-between px-2 py-1.5 mb-1 cursor-pointer group select-none"
                                 >
-                                    <span className={`text-[11px] font-bold uppercase tracking-widest transition-colors ${darkMode ? 'text-[#8E8E93] group-hover:text-[#F5F5F7]' : 'opacity-75 group-hover:opacity-100'}`}>
+                                    <span className={`text-[11px] font-bold uppercase tracking-widest transition-colors whitespace-nowrap ${darkMode ? 'text-[#8E8E93] group-hover:text-[#F5F5F7]' : 'opacity-75 group-hover:opacity-100'}`}>
                                         {cat.label}
                                     </span>
-                                    <ChevronRight className={`w-3.5 h-3.5 transition-transform duration-200 ${expandedCategories[cat.id] ? 'rotate-90' : ''} ${darkMode ? 'text-[#8E8E93] group-hover:text-[#F5F5F7]' : 'opacity-75 group-hover:opacity-100'}`} />
+                                    <ChevronRight className={`w-3.5 h-3.5 transition-transform duration-200 shrink-0 ${expandedCategories[cat.id] ? 'rotate-90' : ''} ${darkMode ? 'text-[#8E8E93] group-hover:text-[#F5F5F7]' : 'opacity-75 group-hover:opacity-100'}`} />
                                 </div>
                             )}
 
                             {/* Items Container */}
-                            <div className={`space-y-1 overflow-hidden transition-all duration-300 ${sidebarOpen ? (expandedCategories[cat.id] ? 'max-h-[600px] opacity-100' : 'max-h-0 opacity-0') : 'max-h-none opacity-100'}`}>
+                            <div className={`space-y-1 overflow-hidden transition-all duration-300 ${sidebarExpanded ? (expandedCategories[cat.id] ? 'max-h-[600px] opacity-100' : 'max-h-0 opacity-0') : 'max-h-none opacity-100'}`}>
                                 {cat.items.map((item) => (
                                     <NavLink
                                         key={item.path}
                                         to={item.path}
+                                        onClick={() => {
+                                            if (sidebarHovered && !sidebarOpen) setSidebarHovered(false)
+                                            if (typeof window !== 'undefined' && window.innerWidth < 768) setSidebarOpen(false)
+                                        }}
                                         className={({ isActive }) => {
                                             let finalIsActive = isActive;
                                             if (location.pathname.startsWith('/admin/work-orders') && location.state?.from === '/admin/quotes') {
                                                 if (item.path === '/admin/quotes') finalIsActive = true;
                                                 if (item.path === '/admin/work-orders') finalIsActive = false;
                                             }
-                                            return `flex items-center gap-3 px-3 py-2.5 rounded-full transition-all duration-200 ${finalIsActive
+                                            return `relative flex items-center gap-3 px-3 py-2.5 rounded-full transition-all duration-200 ${finalIsActive
                                                 ? (darkMode
                                                     ? 'ui-segment-active font-bold'
                                                     : 'bg-white !text-[#111113] font-bold shadow-md')
@@ -1093,19 +1145,19 @@ export default function AdminDashboard() {
                                                     : 'opacity-90 font-medium hover:bg-black/10 hover:opacity-100')
                                             }`
                                         }}
-                                        title={!sidebarOpen ? item.label : undefined}
+                                        title={!sidebarExpanded ? item.label : undefined}
                                         aria-label={item.label}
                                     >
                                         <item.icon className="w-5 h-5 shrink-0" />
-                                        {sidebarOpen && <span className="text-sm truncate flex-1">{item.label}</span>}
+                                        {sidebarExpanded && <span className="text-sm truncate flex-1">{item.label}</span>}
                                         
                                         {/* Badge Support */}
-                                        {sidebarOpen && item.badge > 0 && (
+                                        {sidebarExpanded && item.badge > 0 && (
                                             <span className="ml-auto min-w-[20px] h-5 px-1.5 bg-orange-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
                                                 {item.badge > 99 ? '99+' : item.badge}
                                             </span>
                                         )}
-                                        {!sidebarOpen && item.badge > 0 && (
+                                        {!sidebarExpanded && item.badge > 0 && (
                                             <span className="absolute left-7 top-1 w-2 h-2 bg-orange-500 rounded-full" />
                                         )}
                                     </NavLink>
@@ -1113,7 +1165,7 @@ export default function AdminDashboard() {
                             </div>
 
                             {/* Separator when collapsed */}
-                            {!sidebarOpen && index < filteredCategories.length - 1 && (
+                            {!sidebarExpanded && index < filteredCategories.length - 1 && (
                                 <div className={`h-px my-3 mx-2 ${darkMode ? 'bg-white/10' : 'bg-current/15'}`} />
                             )}
                         </div>
@@ -1126,7 +1178,7 @@ export default function AdminDashboard() {
                         className="flex items-center justify-center w-full"
                         title="Smart Timesheet"
                     >
-                        {sidebarOpen ? (
+                        {sidebarExpanded ? (
                              <div className="bg-slate-900/40 px-4 py-2 rounded-xl shadow-inner flex items-center justify-center">
                                  <img src="https://getapp.ro/logo_getapp_original.png" alt="GetApp Smart Timesheet" className="h-6 w-auto object-contain" />
                              </div>
@@ -1136,8 +1188,8 @@ export default function AdminDashboard() {
                              </div>
                         )}
                     </div>
-                    {sidebarOpen && (
-                        <div className={`text-[10px] tabular-nums mt-1 opacity-70 select-none text-center ${darkMode ? 'text-slate-400' : 'text-white'}`}>
+                    {sidebarExpanded && (
+                        <div className={`text-[10px] tabular-nums mt-1 opacity-70 select-none text-center whitespace-nowrap ${darkMode ? 'text-slate-400' : 'text-white'}`}>
                             Build v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0'}
                             <br />
                             {typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : ''}
@@ -1145,6 +1197,7 @@ export default function AdminDashboard() {
                     )}
                 </div>
             </aside>
+            </div>
 
             {/* Main Content Area */}
                 {/* Main View Outlet */}

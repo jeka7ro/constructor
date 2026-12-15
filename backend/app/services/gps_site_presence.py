@@ -49,6 +49,8 @@ _today_presence: dict[str, dict] = {}
 _today_en_route: dict[str, dict] = {}
 # Dedup per-day WhatsApp alerts: (work_order_id, "at_site"|"departed")
 _notified_today: set[tuple[str, str]] = set()
+# Dedup DB persistence of GPS arrival/departure into work_orders.prices: wo_id -> (date, arr, dep, dur, veh)
+_persisted_gps_sig: dict[str, tuple] = {}
 _hydrated_date: str = ""
 _last_eval_ts: float = 0.0
 
@@ -111,13 +113,65 @@ def _haversine_km(lat1, lng1, lat2, lng2) -> float:
 
 
 def _reset_if_new_day(today_str: str):
-    global _state_date, _today_presence, _today_en_route, _notified_today, _hydrated_date
+    global _state_date, _today_presence, _today_en_route, _notified_today, _persisted_gps_sig, _hydrated_date
     if _state_date != today_str:
         _state_date = today_str
         _today_presence = {}
         _today_en_route = {}
         _notified_today = set()
+        _persisted_gps_sig = {}
         _hydrated_date = ""
+
+
+def _persist_wo_gps_times(
+    db,
+    wo_id: str,
+    arrived_at: Optional[str],
+    departed_at: Optional[str],
+    duration_minutes: Optional[int],
+    vehicle_name: Optional[str],
+    date_str: str,
+):
+    """
+    Persist real GPS arrival/departure/duration permanently inside work_orders.prices JSONB
+    using an atomic jsonb merge (||) so existing prices/proforma/reminder fields are never overwritten.
+    Deduplicated in-memory so each work order writes at most once on arrival and once on departure.
+    """
+    if not wo_id or not arrived_at:
+        return
+    sig = (date_str, arrived_at or "", departed_at or "", int(duration_minutes or 0), vehicle_name or "")
+    with _lock:
+        if _persisted_gps_sig.get(wo_id) == sig:
+            return
+    try:
+        import json as _json
+        patch = {
+            "gps_arrived_at": arrived_at,
+            "gps_date": date_str,
+        }
+        if departed_at:
+            patch["gps_departed_at"] = departed_at
+        if duration_minutes and duration_minutes > 0:
+            patch["gps_duration_minutes"] = int(duration_minutes)
+        if vehicle_name:
+            patch["gps_vehicle_name"] = vehicle_name
+        db.execute(
+            sqlt(
+                "UPDATE saas_app.work_orders "
+                "SET prices = (COALESCE(prices::jsonb, '{}'::jsonb) || CAST(:patch AS jsonb))::json "
+                "WHERE id = :wid"
+            ),
+            {"patch": _json.dumps(patch), "wid": str(wo_id)},
+        )
+        db.commit()
+        with _lock:
+            _persisted_gps_sig[wo_id] = sig
+    except Exception as exc:
+        logger.warning(f"Failed persisting GPS times for work_order {wo_id}: {exc}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
 
 def _is_crane(vehicle) -> bool:
@@ -610,6 +664,21 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 }
         _today_en_route = next_en_route
         _last_eval_ts = now_ts
+
+    # Persist newly detected arrival/departure times permanently into work_orders.prices (deduped)
+    persist_items = []
+    with _lock:
+        for wid_p, st_p in _today_presence.items():
+            arr_hm_p = st_p.get("arrived_at")
+            dep_hm_p = st_p.get("departed_at") if st_p.get("state") == "departed" else None
+            arr_ts_p = st_p.get("arrived_ts")
+            dep_ts_p = st_p.get("departed_ts")
+            dur_p = max(1, int(round((float(dep_ts_p) - float(arr_ts_p)) / 60.0))) if (dep_hm_p and arr_ts_p and dep_ts_p and dep_ts_p > arr_ts_p) else None
+            sig_p = (today_str, arr_hm_p or "", dep_hm_p or "", int(dur_p or 0), st_p.get("vehicle_name") or "")
+            if arr_hm_p and _persisted_gps_sig.get(wid_p) != sig_p:
+                persist_items.append((wid_p, arr_hm_p, dep_hm_p, dur_p, st_p.get("vehicle_name") or ""))
+    for wid_p, arr_hm_p, dep_hm_p, dur_p, vname_p in persist_items:
+        _persist_wo_gps_times(db, wid_p, arr_hm_p, dep_hm_p, dur_p, vname_p, today_str)
 
     # Optional WhatsApp group alerts — global org toggle OR per-client notify_group_on_gps (never alters wo.status)
     if pending_alerts:

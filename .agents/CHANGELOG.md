@@ -1,5 +1,67 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-15 14:35 — Sidebar Flotant la Hover (PC) & Bară Dreaptă Slim `56px` ↔ Extinsă (Planning)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/pages/admin/AdminDashboard.jsx`:** Sidebar-ul pornește restrâns implicit (`w-20` / `80px`) pe PC și iPad. Pe PC cu mouse (`hover: hover` + `pointer: fine`), hover-ul îl extinde lin la `224px` (`110ms` in / `180ms` out) ca overlay flotant peste pagină (0 „săritură” de layout pe calendar), cu auto-închidere la click pe rută și butonul din header păstrat ca Pin/Unpin. Pe iPad/touch rămâne restrâns fără hover.
+  - **`frontend/src/pages/admin/AdminOverview.jsx` + `frontend/src/index.css` + `i18n/{ro,fr,nl,en,de}.json`:** Adăugat modul **Bară Slim (`56px`) ↔ Extinsă (`220–260px`)** pe panoul din dreapta al Planning-ului (`Devis en attente` + `Camioane/Echipe`), memorat în `localStorage` și activ implicit pe laptopuri (`< 1600px`). În mod slim afișează buton de extindere, badge live cu nr. de devize (acceptă și drop direct din calendar), și pastilele colorate ale echipelor (draggabile direct pe calendar + click pentru extindere).
+- **Fișiere:** `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/index.css`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` (`6.26s`) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 14:16 — Salvare Separată `bremat_data` & Card Dedicat „Date Bremat (Calculator Camion)” în `WorkOrderDetail`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/vision_ocr.py`:** Adăugat helper unic `save_bremat_ocr_to_work_order(db, wo, ocr_data, photo_id)` care salvează atomic structura separată `bremat_data` (`sand_kg`, `sand_liters`, `sand_m3`, `cement_kg`, `water_kg`, `mix_count`, `screen_date`, `verified_by_math`, `confidence`, `photo_id`, `read_at`) în `work_orders.prices["bremat_data"]` (fără a afecta tarifele și fără a apărea pe PDF-ul clientului), păstrând și `ai_sand_kg`/`ai_cement_kg`.
+  - **`backend/app/api/worker_orders.py` & `backend/app/api/admin_work_orders.py`:** Conectat `save_bremat_ocr_to_work_order` la upload & `re-ocr`, expus `bremat_data`, `ai_sand_kg`, `ai_cement_kg` în serializer și adăugat endpoint admin `POST /admin/work-orders/{wo_id}/photos/{photo_id}/re-ocr`.
+  - **`frontend/src/pages/admin/WorkOrderDetail.jsx` + `i18n/{ro,fr,nl,en,de}.json`:** Adăugat secțiunea dedicată **Date Bremat (Calculator Camion)** cu KPI-uri separate (`Nisip kg / m³ / l`, `Ciment kg + kg/m³`, `Apă kg`, `Mix`, `Data ecranului`), badge **Verificat matematic**, linie discretă de comparație vs estimat deviz/introdus manual și buton **Re-citește AI**.
+  - **Extragere live (strict săptămâna aceasta `>= 2026-12-14`, 0 lucrări vechi):** Procesate și salvate în DB toate cele **5/5** lucrări din această săptămână (`verified=True`).
+- **Fișiere:** `backend/app/services/vision_ocr.py`, `backend/app/api/worker_orders.py`, `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + `npm run build` (`5.36s`) + 5/5 salvare live verificată în DB + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 14:02 — Update Modele Evergreen Gemini Vision (`gemini-flash-latest`) & Cheie Live pe Railway (Test 4/4 Exact)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/vision_ocr.py`:** Actualizat lista de modele Gemini la aliasuri evergreen + GA active (`gemini-flash-latest` → `gemini-3.5-flash` → `gemini-3.5-flash-lite` → `gemini-flash-lite-latest`), deoarece Google returnează `404` pe `gemini-2.5-flash` pentru cheile noi.
+  - **Railway (`pontaj-digital-api` / `production`):** Actualizat `GEMINI_API_KEY` direct prin Railway CLI (`--stdin`).
+  - **Test LIVE pe toate cele 4 poze reale Bremat din DB:** **4/4 100% exacte cifră cu cifră** (`7477/905`, `12856/1378`, `40216/4638`, `14469/1710`), `verified_by_math=True`, `confidence=high`, timp mediu `~6s/poză`.
+- **Fișiere:** `backend/app/services/vision_ocr.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** Test live 4/4 EXACT + `py_compile` + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 13:55 — Fix Cast `json`/`jsonb` în `_persist_wo_gps_times` & Backfill Istoric GPS 14 Zile (67 Lucrări)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/gps_site_presence.py`:** Corectat SQL-ul din `_persist_wo_gps_times` (`(COALESCE(prices::jsonb, '{}'::jsonb) || CAST(:patch AS jsonb))::json`) deoarece coloana `work_orders.prices` este de tip `json` în PostgreSQL.
+  - **Backfill DB aprobat explicit de utilizator (0 costuri suplimentare):** Salvate orele reale GPS (`gps_arrived_at`, `gps_departed_at`, `gps_duration_minutes`, `gps_vehicle_name`, `gps_date`) pe ultimele 14 zile (`2026-12-01` → `2026-12-15`) pentru **67 lucrări** (63 complete sosire+plecare+durată, 4 live/sosire azi), fără a modifica niciun `status` sau tarif.
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + verificare directă DB (67 rânduri confirmate, ex. `BV ISOFLEX` Binche `06:31 → 09:23 · 2h 52m`) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 13:52 — Salvare Permanentă Oră Sosire + Oră Plecare + Durată GPS în DB & Afișare în `WorkOrderDetail`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/gps_site_presence.py`:** Salvare atomică persistentă (`jsonb ||` în `work_orders.prices`) a `gps_arrived_at`, `gps_departed_at`, `gps_duration_minutes`, `gps_vehicle_name`, `gps_date` la detectarea sosirii/plecării (deduplicată în memorie, max 2 scrieri/lucrare/zi — datele rămân permanent în DB chiar și după ce expiră cele 14 zile din Flespi).
+  - **`backend/app/api/gps_verification.py`:** Reparat lipsa câmpului `"id"` pe ultima oprire din `build_itinerary`.
+  - **`frontend/src/pages/admin/WorkOrderDetail.jsx` + `i18n/{ro,fr,nl,en,de}.json`:** În secțiunea *Planificare & Echipă*, citește instant din `wo.prices` (0 apeluri Flespi dacă e salvat complet) și afișează curat **Sosire (GPS)**, **Plecare (GPS)** (sau `LIVE` azi) și **Durată pe șantier** (`Xh Ym`).
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/api/gps_verification.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 13:45 — Reparare & Recalibrare Motor OCR Bremat F-Series (`vision_ocr.py` + `WorkerOrdersPage.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/vision_ocr.py`:** Rescris complet motorul de citire pentru ecranele reale **Bremat F-Series** inspectate din DB:
+    - Actualizat modelele Gemini expirate (`gemini-1.5-flash`) la **`gemini-2.5-flash` → `gemini-2.5-flash-lite` → `gemini-2.0-flash`** (acceptă `GEMINI_API_KEY` sau `GOOGLE_API_KEY`) + fallback OpenAI **`gpt-4o-mini` → `gpt-4o`** (`detail: high`).
+    - Pre-procesare imagine cu auto-orientare EXIF (`ImageOps.exif_transpose`), rezoluție `2048px` și amplificare ușoară contrast/claritate pentru cifrele LCD galbene pe albastru.
+    - Prompt exact pe geometria Bremat F-Series: silozul galben (`Cement`), silozul nisip (`Sand`/`Zand` kg + litri `l` convertiți exact în `m³`), bazin `Water`, `Mix`, cu protecție strictă contra confundării rețetei per șarjă din dreapta-jos (`189 kg` / `23 kg`).
+    - **Cross-check fizic & matematic în 3 straturi (`_reconcile_bremat_readings`):** verifică legea densității Bremat (`sand_kg / sand_liters ≈ 1.50`), respinge valorile de șarjă și auto-corectează reflexiile/zgârieturile folosind `Mix × batch`.
+  - **`frontend/src/pages/employee/WorkerOrdersPage.jsx`:** Afișare completă a valorilor verificate (`Sable kg + m³ · Ciment kg · Eau kg · Mix`), auto-completare `m³` la reîncărcare și mesaj clar în loc de succes fals când lipsește cheia AI pe server.
+- **Fișiere:** `backend/app/services/vision_ocr.py`, `frontend/src/pages/employee/WorkerOrdersPage.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** Test unitar pe toate cele 4 ecrane reale Bremat (inclusiv corupție cifră & confuzie șarjă) + `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE
+
+### 2026-12-15 13:34 — Fix Suprapunere Verticală Carduri Calendar (`136px` slot) + Oră Finalizare Netruncheată pe `LIVE`
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Mărit înălțimea sloturilor orare din `ShortWorksCalendar.jsx` de la `120px` la `136px` (`minHeight: 122px`, spațiu curat `10–14px` între carduri fără nicio suprapunere verticală) și afișat curat `06:05 → ~21:20` pe cardurile `LIVE` fără trunchiere cu `...` (numele echipei alternative rămâne în tooltip). Confirmat că GPS-ul nu modifică niciodată statusul lucrării (`completed` rămâne exclusiv la șeful de echipă / admin).
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE
+
 ### 2026-12-15 13:16 — Număr Ordine Lucrare pe Zi (`Lucrarea 1 din 2 / 3`) în Mesajele WhatsApp GPS
 - **Autor:** Antigravity
 - **Ce s-a făcut:** Adăugat calculul automat al ordinii lucrării pe zi per echipă (`📋 Lucrarea : 1 din 2`) în `gps_site_presence.py` și `whatsapp_service.py`, afișat direct în mesajele WhatsApp de sosire și plecare.

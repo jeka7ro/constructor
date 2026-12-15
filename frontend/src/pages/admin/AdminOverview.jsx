@@ -4,7 +4,7 @@ import api from '../../lib/api'
 import {
     Users, Building2, Clock, CheckCircle, TrendingUp, Calendar, BarChart3, Activity,
     Loader2, Coffee, MapPin, RefreshCw, Timer, Trophy, AlertTriangle, Zap,
-    ArrowUpRight, ArrowDownRight, ChevronRight, Eye, ShieldAlert, WifiOff,
+    ArrowUpRight, ArrowDownRight, ChevronLeft, ChevronRight, Eye, ShieldAlert, WifiOff,
     X, Phone, Mail, FileText, ArrowLeft, Package, ClipboardList, ExternalLink, Truck, Plus, Edit2, Search, GripVertical,
     Star, Copy, CalendarDays, Trash2, Wind, Thermometer, Layers
 } from 'lucide-react'
@@ -410,6 +410,22 @@ export default function AdminOverview() {
     const [clients, setClients] = useState([])
     const [pendingQuotes, setPendingQuotes] = useState([])
     const [showPendingQuotesModal, setShowPendingQuotesModal] = useState(false)
+    const [rightRailSlim, setRightRailSlim] = useState(() => {
+        if (typeof window === 'undefined') return false
+        try {
+            const saved = localStorage.getItem('pontaj_planning_right_rail_slim_v1')
+            if (saved === '1' || saved === 'true') return true
+            if (saved === '0' || saved === 'false') return false
+        } catch {}
+        return window.innerWidth < 1600
+    })
+    const toggleRightRailSlim = useCallback((nextVal) => {
+        setRightRailSlim(prev => {
+            const resolved = typeof nextVal === 'boolean' ? nextVal : !prev
+            try { localStorage.setItem('pontaj_planning_right_rail_slim_v1', resolved ? '1' : '0') } catch {}
+            return resolved
+        })
+    }, [])
     const [mapModalData, setMapModalData] = useState(null)
     const [starredQuotes, setStarredQuotes] = useState(() => {
         try { return JSON.parse(localStorage.getItem('starred_quotes') || '[]') } catch(e) { return [] }
@@ -1406,7 +1422,9 @@ export default function AdminOverview() {
                     ref={calendarWrapperRef}
                     className={isCalendarFull 
                         ? "w-screen h-screen bg-slate-50 dark:bg-slate-950 flex overflow-hidden gap-0 p-4 md:p-6" 
-                        : "grid grid-cols-1 lg:grid-cols-[1fr_minmax(0,220px)] 2xl:grid-cols-[1fr_minmax(0,260px)] gap-3 mb-3 tps-planning-split-grid"
+                        : rightRailSlim
+                            ? "grid grid-cols-1 lg:grid-cols-[1fr_56px] gap-3 mb-3 tps-planning-split-grid tps-planning-rail-slim transition-[grid-template-columns] duration-200"
+                            : "grid grid-cols-1 lg:grid-cols-[1fr_minmax(0,220px)] 2xl:grid-cols-[1fr_minmax(0,260px)] gap-3 mb-3 tps-planning-split-grid transition-[grid-template-columns] duration-200"
                     }
                 >
                     <div className={isCalendarFull ? "flex-1 h-full min-w-0" : "min-w-0"}>
@@ -1477,7 +1495,136 @@ export default function AdminOverview() {
                         </CalendarErrorBoundary>
                     </div>
                     {!isCalendarFull && (
-                    <div className="hidden md:grid grid-cols-1 md:grid-cols-2 lg:flex lg:flex-col gap-2.5 md:h-[420px] lg:h-[calc(100dvh-104px)] lg:min-h-[540px]">
+                    <>
+                    {/* Slim Right Rail (56px) on lg+ when collapsed — frees +170-210px for Calendar */}
+                    {rightRailSlim && (
+                        <div
+                            className="hidden lg:flex flex-col items-center gap-2 py-2 px-1.5 bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 h-[calc(100dvh-104px)] min-h-[540px] select-none"
+                            onDragOver={(e) => {
+                                e.preventDefault();
+                                if (e.dataTransfer.types.includes("type") || e.dataTransfer.types.includes("text/plain")) {
+                                    e.dataTransfer.dropEffect = "move";
+                                }
+                            }}
+                            onDrop={async (e) => {
+                                e.preventDefault();
+                                const type = e.dataTransfer.getData("type");
+                                if (type === "workOrder") {
+                                    const woId = e.dataTransfer.getData("text/plain") || e.dataTransfer.getData("id");
+                                    if (woId) {
+                                        try {
+                                            knownQuotesRef.current.add(String(woId));
+                                            setTimeout(() => {
+                                                setAllWorkOrders(prev => {
+                                                    const woInCalendar = prev.find(w => String(w.id) === String(woId));
+                                                    if (woInCalendar) {
+                                                        setPendingQuotes(pq => {
+                                                            if (pq.some(q => String(q.id) === String(woId))) return pq;
+                                                            return [...pq, { ...woInCalendar, status: 'pending', scheduled_date: null }];
+                                                        });
+                                                        return prev.filter(w => String(w.id) !== String(woId));
+                                                    }
+                                                    return prev;
+                                                });
+                                            }, 50);
+                                            await api.put(`/admin/work-orders/${woId}`, {
+                                                start_date: null,
+                                                start_time: null,
+                                                end_time: null,
+                                                status: 'pending',
+                                                assigned_team_id: null
+                                            });
+                                            lastMutationTime.current = Date.now();
+                                            fetchWorkOrdersStats();
+                                            fetchPendingQuotes();
+                                        } catch (err) {
+                                            console.error("Error unplanning order:", err);
+                                            showToast(t('overview.error_unplanning', "Erreur lors de l'annulation de la planification."), 'error');
+                                        }
+                                    }
+                                }
+                            }}
+                        >
+                            {/* Expand Button */}
+                            <button
+                                type="button"
+                                onClick={() => toggleRightRailSlim(false)}
+                                className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-sm hover:opacity-90 active:scale-95 transition-all shrink-0"
+                                style={{ backgroundColor: tenant?.primary_color || '#2563eb' }}
+                                title={t('overview.expand_side_panel', 'Agrandir le panneau (Devis & Équipes)')}
+                                aria-label={t('overview.expand_side_panel', 'Agrandir le panneau (Devis & Équipes)')}
+                            >
+                                <ChevronLeft className="w-4 h-4" />
+                            </button>
+
+                            {/* Pending Quotes Slim Pill */}
+                            <button
+                                type="button"
+                                onClick={() => toggleRightRailSlim(false)}
+                                className="w-10 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1.5 bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 transition-colors shrink-0 relative"
+                                title={`${t('overview.pending_quotes', 'Devis en attente')} (${pendingQuotes.length})`}
+                                aria-label={`${t('overview.pending_quotes', 'Devis en attente')} (${pendingQuotes.length})`}
+                            >
+                                <ClipboardList className="w-4 h-4 shrink-0" style={{ color: tenant?.primary_color || '#2563eb' }} />
+                                <span
+                                    className="px-1.5 py-0.5 rounded-full text-[10px] font-black text-white tabular-nums leading-none"
+                                    style={{ backgroundColor: pendingQuotes.length > 0 ? (tenant?.primary_color || '#2563eb') : '#94a3b8' }}
+                                >
+                                    {pendingQuotes.length}
+                                </span>
+                            </button>
+
+                            <div className="w-6 h-px bg-slate-200 dark:bg-slate-700/80 shrink-0" />
+
+                            {/* Teams / Trucks Slim Stack — each dot is draggable directly onto the calendar! */}
+                            <div className="flex-1 w-full flex flex-col items-center gap-1.5 overflow-y-auto [&::-webkit-scrollbar]:hidden py-1 min-h-0">
+                                <button
+                                    type="button"
+                                    onClick={() => toggleRightRailSlim(false)}
+                                    className="w-10 py-1.5 rounded-xl flex flex-col items-center justify-center gap-1 bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 transition-colors shrink-0"
+                                    title={`${t('admin_overview.trucks_teams', 'Camions (Équipes)')} (${teams.length})`}
+                                    aria-label={`${t('admin_overview.trucks_teams', 'Camions (Équipes)')} (${teams.length})`}
+                                >
+                                    <Truck className="w-4 h-4 shrink-0" style={{ color: tenant?.primary_color || '#2563eb' }} />
+                                    <span className="text-[10px] font-extrabold text-slate-600 dark:text-slate-300 tabular-nums leading-none">
+                                        {teams.length}
+                                    </span>
+                                </button>
+
+                                {teams.slice().sort((a, b) => {
+                                    const aHasPlate = a.plate_number && a.plate_number !== 'NN' ? 1 : 0;
+                                    const bHasPlate = b.plate_number && b.plate_number !== 'NN' ? 1 : 0;
+                                    if (bHasPlate !== aHasPlate) return bHasPlate - aHasPlate;
+                                    return (a.name || '').localeCompare(b.name || '');
+                                }).map(team => {
+                                    const cleanTeamName = (team.name || '').replace(/^echipa\s*/i, '');
+                                    const initials = cleanTeamName.slice(0, 2).toUpperCase();
+                                    return (
+                                        <div
+                                            key={`slim-team-${team.id}`}
+                                            draggable
+                                            onDragStart={(e) => {
+                                                e.dataTransfer.setData("type", "team");
+                                                e.dataTransfer.setData("id", String(team.id));
+                                                e.currentTarget.classList.add('opacity-50', 'scale-90');
+                                            }}
+                                            onDragEnd={(e) => {
+                                                e.currentTarget.classList.remove('opacity-50', 'scale-90');
+                                            }}
+                                            onClick={() => toggleRightRailSlim(false)}
+                                            className="w-8 h-8 rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing border-2 border-white dark:border-slate-800 shadow-sm hover:scale-110 transition-transform shrink-0 text-[10px] font-black text-white"
+                                            style={{ backgroundColor: team.color || '#3b82f6' }}
+                                            title={`${cleanTeamName}${team.plate_number && team.plate_number !== 'NN' ? ` · ${team.plate_number}` : ''}`}
+                                        >
+                                            {initials}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    <div className={`${rightRailSlim ? 'hidden md:grid lg:hidden' : 'hidden md:grid lg:flex lg:flex-col'} grid-cols-1 md:grid-cols-2 gap-2.5 md:h-[420px] lg:h-[calc(100dvh-104px)] lg:min-h-[540px]`}>
                             {/* Panel DEVIS — draggable pe calendar si invers */}
                             <div 
                                 className="bg-white dark:bg-slate-900 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 flex-1 flex flex-col overflow-hidden min-h-0 max-h-[360px] md:max-h-[420px] lg:max-h-none"
@@ -1528,18 +1675,32 @@ export default function AdminOverview() {
                                 }}
                             >
                                 <div 
-                                    className="apple-header-glass px-3.5 h-[56px] shrink-0 flex items-center justify-between gap-2 border-b border-white/20 cursor-pointer hover:opacity-95 transition-opacity" 
+                                    className="apple-header-glass px-3 h-[48px] shrink-0 flex items-center justify-between gap-1.5 border-b border-white/20 cursor-pointer hover:opacity-95 transition-opacity" 
                                     style={{ backgroundColor: tenant?.primary_color || '#2563eb' }}
                                     onClick={() => setShowPendingQuotesModal(true)}
                                     title={t('overview.pending_quotes', 'Devis en attente')}
                                 >
-                                    <h3 className="font-extrabold text-white flex items-center gap-2 text-xs uppercase tracking-wider leading-none min-w-0">
-                                        <ClipboardList className="w-4 h-4 text-white shrink-0" />
+                                    <h3 className="font-extrabold text-white flex items-center gap-1.5 text-[11px] uppercase tracking-wider leading-none min-w-0">
+                                        <ClipboardList className="w-3.5 h-3.5 text-white shrink-0" />
                                         <span className="truncate">{t('overview.pending_quotes', 'Devis en attente')}</span>
                                     </h3>
-                                    <span className="px-2.5 py-1 rounded-full bg-white/20 text-white font-black text-[11px] tabular-nums shrink-0 leading-none">
-                                        {pendingQuotes.length}
-                                    </span>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                        <span className="px-2 py-0.5 rounded-full bg-white/20 text-white font-black text-[10px] tabular-nums leading-none">
+                                            {pendingQuotes.length}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                toggleRightRailSlim(true);
+                                            }}
+                                            className="hidden lg:inline-flex items-center justify-center w-6 h-6 rounded-lg bg-white/15 hover:bg-white/30 text-white transition-colors"
+                                            title={t('overview.collapse_side_panel', 'Réduire en mode compact')}
+                                            aria-label={t('overview.collapse_side_panel', 'Réduire en mode compact')}
+                                        >
+                                            <ChevronRight className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
                                 </div>
                                 
                                 <div className="flex-1 overflow-y-auto p-1.5 space-y-1.5 custom-scrollbar apple-scroll-container min-h-0 bg-slate-50/50 dark:bg-slate-950/30">
@@ -1867,6 +2028,7 @@ export default function AdminOverview() {
                             </div>
                         </div>
                     </div>
+                    </>
                     )}
 
             {/* Activity Popup (Portal) */}

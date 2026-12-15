@@ -1812,7 +1812,12 @@
       "route_steps": "ROUTE (SCHRITTE)",
       "total_distance": "GESAMTDISTANZ",
       "base": "Basis",
-      "destination": "Ziel"
+      "destination": "Ziel",
+      "gps_real_times": "Tatsächliche Zeiten (GPS)",
+      "gps_checking": "GPS wird geprüft...",
+      "gps_departed_short": "Abfahrt",
+      "gps_duration_short": "Dauer vor Ort",
+      "gps_no_data": "Keine GPS-Daten"
     },
     "access_notes": "Zugangsnotizen",
     "general_details": {
@@ -2016,6 +2021,23 @@
       "action_confirmed": "Confirmé par client",
       "action_changed": "Modifié par Admin",
       "new_date": "Nouvelle date:"
+    },
+    "bremat": {
+      "title": "Bremat-Daten (LKW-Computer)",
+      "verified": "Mathematisch geprüft",
+      "reread_ai": "KI neu lesen",
+      "reading": "KI liest...",
+      "read_success": "Bremat-Daten ausgelesen und gespeichert!",
+      "read_error": "Bremat-Bildschirm konnte nicht gelesen werden.",
+      "sand": "Sand",
+      "cement": "Zement",
+      "water": "Wasser",
+      "mix": "Mix",
+      "screen_date": "Bildschirmdatum",
+      "bremat_tonnage": "Bremat",
+      "estimated_tonnage": "Angebotsschätzung",
+      "manual_sand": "Vom Vorarbeiter eingegeben",
+      "not_read_yet": "Bremat-Bildschirmfoto vorhanden, noch nicht von der KI analysiert."
     }
   },
   "admin_dashboard": {
@@ -3000,7 +3022,9 @@
     "new_quotes_desc": "Sie haben {{num}} neue Angebotsanfragen erhalten. Möchten Sie diese jetzt ansehen?",
     "reschedule_title": "Le client demande une reprogrammation !",
     "reschedule_desc": "Le client a demandé une autre date pour le travail.",
-    "go_to_order": "Voir la commande"
+    "go_to_order": "Voir la commande",
+    "expand_side_panel": "Panel erweitern (Angebote & Teams)",
+    "collapse_side_panel": "Kompaktansicht einklappen"
   },
   "planning": {
     "cannot_complete_future": "Sie können keinen zukünftigen Arbeitsauftrag abschließen.",

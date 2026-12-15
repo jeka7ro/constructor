@@ -1887,7 +1887,12 @@
       "route_steps": "TRAJET (ÉTAPES)",
       "total_distance": "DISTANCE TOTALE",
       "base": "Base",
-      "destination": "Destination"
+      "destination": "Destination",
+      "gps_real_times": "Horaires Réels (GPS)",
+      "gps_checking": "Vérification GPS...",
+      "gps_departed_short": "Départ",
+      "gps_duration_short": "Durée sur site",
+      "gps_no_data": "Aucune donnée GPS"
     },
     "access_notes": "Notes d'Accès",
     "general_details": {
@@ -2101,6 +2106,23 @@
       "action_confirmed": "Confirmé par client",
       "action_changed": "Modifié par Admin",
       "new_date": "Nouvelle date:"
+    },
+    "bremat": {
+      "title": "Données Bremat (Ordinateur Camion)",
+      "verified": "Vérifié mathématiquement",
+      "reread_ai": "Re-lire IA",
+      "reading": "Lecture IA...",
+      "read_success": "Données Bremat extraites et enregistrées !",
+      "read_error": "Impossible de lire l'écran Bremat.",
+      "sand": "Sable",
+      "cement": "Ciment",
+      "water": "Eau",
+      "mix": "Mix",
+      "screen_date": "Date écran",
+      "bremat_tonnage": "Bremat",
+      "estimated_tonnage": "Estimé devis",
+      "manual_sand": "Saisi chef d'équipe",
+      "not_read_yet": "Photo d'écran Bremat disponible, mais pas encore analysée par IA."
     }
   },
   "admin_dashboard": {
@@ -3203,7 +3225,9 @@
     "new_quotes_desc": "Vous avez reçu {{num}} nouveau(x) devis. Voulez-vous les voir maintenant ?",
     "reschedule_title": "Le client demande une reprogrammation !",
     "reschedule_desc": "Le client a demandé une autre date pour le travail.",
-    "go_to_order": "Voir la commande"
+    "go_to_order": "Voir la commande",
+    "expand_side_panel": "Agrandir le panneau (Devis & Équipes)",
+    "collapse_side_panel": "Réduire en mode compact"
   },
   "calculator": {
     "back": "Retour",

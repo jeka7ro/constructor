@@ -1813,7 +1813,12 @@
       "route_steps": "ROUTE (STAPPEN)",
       "total_distance": "TOTALE AFSTAND",
       "base": "Basis",
-      "destination": "Bestemming"
+      "destination": "Bestemming",
+      "gps_real_times": "Werkelijke Uren (GPS)",
+      "gps_checking": "GPS controleren...",
+      "gps_departed_short": "Vertrek",
+      "gps_duration_short": "Duur op werf",
+      "gps_no_data": "Geen GPS-gegevens"
     },
     "access_notes": "Toegangsnotities",
     "general_details": {
@@ -2022,7 +2027,24 @@
     "mark_unread_desc": "Marchează înapoi ca Nou (Necitit)",
     "confirm_complete": "Êtes-vous sûr de vouloir marquer cette commande comme terminée ?",
     "marked_completed": "Commande marquée comme terminée !",
-    "btn_history": "Historique"
+    "btn_history": "Historique",
+    "bremat": {
+      "title": "Bremat-gegevens (Vrachtwagencomputer)",
+      "verified": "Wiskundig geverifieerd",
+      "reread_ai": "Opnieuw lezen (AI)",
+      "reading": "AI leest...",
+      "read_success": "Bremat-gegevens uitgelezen en opgeslagen!",
+      "read_error": "Kan het Bremat-scherm niet lezen.",
+      "sand": "Zand",
+      "cement": "Cement",
+      "water": "Water",
+      "mix": "Mix",
+      "screen_date": "Schermdatum",
+      "bremat_tonnage": "Bremat",
+      "estimated_tonnage": "Geschat offerte",
+      "manual_sand": "Ingevoerd ploegbaas",
+      "not_read_yet": "Foto van Bremat-scherm beschikbaar, maar nog niet geanalyseerd door AI."
+    }
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -2973,7 +2995,9 @@
     "new_quotes_desc": "Je hebt {{num}} nieuwe offerteaanvragen ontvangen. Wil je ze nu bekijken?",
     "reschedule_title": "Le client demande une reprogrammation !",
     "reschedule_desc": "Le client a demandé une autre date pour le travail.",
-    "go_to_order": "Voir la commande"
+    "go_to_order": "Voir la commande",
+    "expand_side_panel": "Paneel uitvouwen (Offertes & Teams)",
+    "collapse_side_panel": "Samenvouwen naar compacte modus"
   },
   "calculator": {
     "back": "Terug",

@@ -658,6 +658,10 @@ body.modal-scroll-locked {
     grid-template-columns: 1fr 295px !important;
     gap: 0.875rem !important;
   }
+
+  .tps-planning-split-grid.tps-planning-rail-slim {
+    grid-template-columns: 1fr 56px !important;
+  }
 }
 
 /* Tier 2: Screens >= 2480px or >= 2350px at 25:10 aspect ratio (Ultra-Wide / 4K / 5K) */
@@ -666,6 +670,10 @@ body.modal-scroll-locked {
   .tps-planning-split-grid {
     grid-template-columns: 1fr 340px !important;
     gap: 1.1rem !important;
+  }
+
+  .tps-planning-split-grid.tps-planning-rail-slim {
+    grid-template-columns: 1fr 56px !important;
   }
 
   .tps-orders-ultrawide-split {
@@ -716,6 +724,10 @@ body.modal-scroll-locked {
   .tps-planning-split-grid {
     grid-template-columns: 1fr 375px !important;
     gap: 1.25rem !important;
+  }
+
+  .tps-planning-split-grid.tps-planning-rail-slim {
+    grid-template-columns: 1fr 56px !important;
   }
 }
 

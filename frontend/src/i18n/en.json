@@ -1811,7 +1811,12 @@
       "route_steps": "ROUTE (STEPS)",
       "total_distance": "TOTAL DISTANCE",
       "base": "Base",
-      "destination": "Destination"
+      "destination": "Destination",
+      "gps_real_times": "Actual Times (GPS)",
+      "gps_checking": "Checking GPS...",
+      "gps_departed_short": "Departure",
+      "gps_duration_short": "Time on site",
+      "gps_no_data": "No GPS data"
     },
     "access_notes": "Access Notes",
     "general_details": {
@@ -2022,6 +2027,23 @@
       "action_confirmed": "Confirmé par client",
       "action_changed": "Modifié par Admin",
       "new_date": "Nouvelle date:"
+    },
+    "bremat": {
+      "title": "Bremat Data (Truck Computer)",
+      "verified": "Math verified",
+      "reread_ai": "Re-read AI",
+      "reading": "Reading AI...",
+      "read_success": "Bremat data extracted and saved!",
+      "read_error": "Unable to read Bremat screen.",
+      "sand": "Sand",
+      "cement": "Cement",
+      "water": "Water",
+      "mix": "Mix",
+      "screen_date": "Screen date",
+      "bremat_tonnage": "Bremat",
+      "estimated_tonnage": "Quote estimate",
+      "manual_sand": "Entered by foreman",
+      "not_read_yet": "Bremat screen photo available, not yet analyzed by AI."
     }
   },
   "admin_dashboard": {
@@ -3088,7 +3110,9 @@
     "new_quotes_desc": "You have received {{num}} new quote requests. Do you want to view them now?",
     "reschedule_title": "Le client demande une reprogrammation !",
     "reschedule_desc": "Le client a demandé une autre date pour le travail.",
-    "go_to_order": "Voir la commande"
+    "go_to_order": "Voir la commande",
+    "expand_side_panel": "Expand panel (Quotes & Teams)",
+    "collapse_side_panel": "Collapse to slim rail"
   },
   "calculator": {
     "back": "Back",

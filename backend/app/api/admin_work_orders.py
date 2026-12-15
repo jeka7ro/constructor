@@ -896,6 +896,9 @@ def _serialize(wo: WorkOrder, db: Session = None, force_recalc: bool = False, pa
         "actual_surface_m2": wo.actual_surface_m2,
         "actual_thickness_cm": wo.actual_thickness_cm,
         "actual_sand_quantity": wo.actual_sand_quantity,
+        "ai_sand_kg": getattr(wo, "ai_sand_kg", None),
+        "ai_cement_kg": getattr(wo, "ai_cement_kg", None),
+        "bremat_data": wo_prices.get("bremat_data") if isinstance(wo_prices, dict) else None,
         "status": wo.status,
         "duration_days": getattr(wo, "duration_days", 1),
         "prices": wo_prices,
@@ -2417,11 +2420,63 @@ async def upload_instruction_photo(
     db.add(photo)
     db.commit()
 
+    ocr_data = None
+    bremat_data = None
+    if photo_type == "machine_computer":
+        from app.services.vision_ocr import extract_machine_screen_data, save_bremat_ocr_to_work_order
+        ocr_data = extract_machine_screen_data(image_bytes=content)
+        bremat_data = save_bremat_ocr_to_work_order(db, wo, ocr_data, photo_id=photo.id)
+
     return {
         "photo_id": photo.id,
         "photo_url": file_url,
         "photo_type": photo_type,
+        "ocr_data": ocr_data,
+        "bremat_data": bremat_data,
         "message": "Poza a fost adaugata cu succes."
+    }
+
+
+@router.post("/work-orders/{wo_id}/photos/{photo_id}/re-ocr")
+def admin_re_ocr_photo(
+    wo_id: str,
+    photo_id: str,
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """Re-analizează poza ecranului Bremat și salvează datele separate în work_orders.prices['bremat_data']."""
+    wo = db.query(WorkOrder).filter(
+        WorkOrder.id == wo_id,
+        WorkOrder.organization_id == current_admin.organization_id,
+    ).first()
+    if not wo:
+        raise HTTPException(status_code=404, detail="Comanda nu a fost gasita.")
+
+    photo = db.query(WorkOrderPhoto).filter(
+        WorkOrderPhoto.id == photo_id,
+        WorkOrderPhoto.work_order_id == wo_id,
+    ).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Poza nu a fost gasita.")
+
+    import requests as _requests
+    url = get_file_url(photo.photo_path)
+    try:
+        res = _requests.get(url, timeout=20)
+        res.raise_for_status()
+        content = res.content
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Eroare la descarcarea pozei: {str(exc)}")
+
+    from app.services.vision_ocr import extract_machine_screen_data, save_bremat_ocr_to_work_order
+    ocr_data = extract_machine_screen_data(image_bytes=content)
+    bremat_data = save_bremat_ocr_to_work_order(db, wo, ocr_data, photo_id=photo.id)
+
+    return {
+        "ocr_data": ocr_data,
+        "bremat_data": bremat_data,
+        "ai_sand_kg": getattr(wo, "ai_sand_kg", None),
+        "ai_cement_kg": getattr(wo, "ai_cement_kg", None),
     }
 
 

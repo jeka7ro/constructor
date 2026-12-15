@@ -1861,7 +1861,12 @@
       "route_steps": "TRAJET (ETAPE)",
       "total_distance": "DISTANȚA TOTALĂ",
       "base": "Baza",
-      "destination": "Destinație"
+      "destination": "Destinație",
+      "gps_real_times": "Orar Real (GPS)",
+      "gps_checking": "Se verifică GPS...",
+      "gps_departed_short": "Plecare",
+      "gps_duration_short": "Durată pe șantier",
+      "gps_no_data": "Nu există date GPS"
     },
     "access_notes": "Note Acces",
     "general_details": {
@@ -2075,7 +2080,24 @@
     },
     "pdf_nav_click": "Click pentru navigare în PDF",
     "pdf_nav_exit": "Închide modul PDF",
-    "pdf_fullscreen": "Deschide pe tot ecranul"
+    "pdf_fullscreen": "Deschide pe tot ecranul",
+    "bremat": {
+      "title": "Date Bremat (Calculator Camion)",
+      "verified": "Verificat matematic",
+      "reread_ai": "Re-citește AI",
+      "reading": "Se citește AI...",
+      "read_success": "Datele Bremat au fost extrase și salvate!",
+      "read_error": "Nu s-a putut citi ecranul Bremat.",
+      "sand": "Nisip",
+      "cement": "Ciment",
+      "water": "Apă",
+      "mix": "Mix",
+      "screen_date": "Data ecranului",
+      "bremat_tonnage": "Bremat",
+      "estimated_tonnage": "Estimat deviz",
+      "manual_sand": "Introdus șef echipă",
+      "not_read_yet": "Poză cu ecranul Bremat disponibilă, dar neanalizată încă de AI."
+    }
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -3285,7 +3307,9 @@
     "new_quotes_desc": "Aveți {{num}} cerere/cereri nouă(noi) de deviz. Doriți să vizualizați acum?",
     "reschedule_title": "Le client demande une reprogrammation !",
     "reschedule_desc": "Le client a demandé une autre date pour le travail.",
-    "go_to_order": "Voir la commande"
+    "go_to_order": "Voir la commande",
+    "expand_side_panel": "Extinde panoul (Devize & Echipe)",
+    "collapse_side_panel": "Restrânge în mod compact (Slim)"
   },
   "Setările au fost salvate cu succes!": "succes",
   "alerts": {

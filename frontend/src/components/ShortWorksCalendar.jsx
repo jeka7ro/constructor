@@ -1013,7 +1013,7 @@ export default function ShortWorksCalendar({
         lastAutoScrolledWeekRef.current = weekKey;
         const hasTopBufferRow = minOrderHour > dynamicStartHour;
         if (hasTopBufferRow && containerRef.current.scrollTop === 0) {
-            containerRef.current.scrollTop = 120;
+            containerRef.current.scrollTop = 136;
         }
         setShowScrollHint(false);
     }, [weekStart, weeklyOrders, dynamicStartHour, minOrderHour, deletedIds]);
@@ -1381,7 +1381,7 @@ export default function ShortWorksCalendar({
                 <div className="w-11 flex-shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 sticky left-0 z-20">
                     <div className="h-14 border-b border-slate-200 dark:border-slate-800 sticky top-0 bg-slate-50 dark:bg-slate-900/80 z-20" />
                     {Array.from({ length: END_HOUR - dynamicStartHour }).map((_, i) => (
-                        <div key={i} className="h-[120px] border-b border-slate-200 dark:border-slate-800 flex items-start justify-center text-[12px] text-slate-700 dark:text-slate-300 font-extrabold pt-1.5 bg-slate-50/50 dark:bg-slate-900/50 tabular-nums">
+                        <div key={i} className="h-[136px] border-b border-slate-200 dark:border-slate-800 flex items-start justify-center text-[12px] text-slate-700 dark:text-slate-300 font-extrabold pt-1.5 bg-slate-50/50 dark:bg-slate-900/50 tabular-nums">
                             {`${(i + dynamicStartHour).toString().padStart(2, '0')}:00`}
                         </div>
                     ))}
@@ -1456,7 +1456,7 @@ export default function ShortWorksCalendar({
                     </div>
 
                     {/* Events Grid */}
-                    <div className="relative grid bg-slate-50/30 dark:bg-slate-900/30" style={{ gridTemplateColumns: gridColsTemplate, gridTemplateRows: `repeat(${END_HOUR - dynamicStartHour}, minmax(120px, 120px))` }}>
+                    <div className="relative grid bg-slate-50/30 dark:bg-slate-900/30" style={{ gridTemplateColumns: gridColsTemplate, gridTemplateRows: `repeat(${END_HOUR - dynamicStartHour}, minmax(136px, 136px))` }}>
                         {weeklyOrders.length === 0 && (
                             <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
                                 <span className="text-slate-400 text-sm">{t('admin_overview.no_orders_week', 'Nicio comandă în această săptămână')}</span>
@@ -1727,9 +1727,9 @@ export default function ShortWorksCalendar({
                                             ${heldOrder?.id === wo.id ? 'ring-2 ring-yellow-400 bg-yellow-50 dark:bg-yellow-900/50' : ''}
                                             ${(pendingReschedule && String(pendingReschedule.id) === String(wo.id)) ? '!transition-none z-[60]' : ''}`}
                                         style={{
-                                            top: `${(wo.rowStart - 1) * 120 + 4}px`,
+                                            top: `${(wo.rowStart - 1) * 136 + 5}px`,
                                             height: 'auto',
-                                            minHeight: '111px',
+                                            minHeight: '122px',
                                             left: leftValue,
                                             width: widthValue,
                                             borderLeftColor: borderLeftColorVal,
@@ -2011,7 +2011,7 @@ export default function ShortWorksCalendar({
                                                                     title={liveTip}
                                                                     className="text-[10px] font-bold text-slate-700 dark:text-slate-200 truncate tabular-nums whitespace-nowrap"
                                                                 >
-                                                                    {showOtherTeamName ? `${gpsPres.vehicle_name}${liveSpan ? ` · ${liveSpan}` : ''}` : liveSpan}
+                                                                    {liveSpan || (showOtherTeamName ? gpsPres.vehicle_name : '')}
                                                                 </span>
                                                             </div>
                                                         );

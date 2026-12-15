@@ -99,6 +99,7 @@ def _serialize_order(wo: WorkOrder, user_id: str, db: Session) -> dict:
         "actual_sand_quantity": wo.actual_sand_quantity,
         "ai_sand_kg": wo.ai_sand_kg,
         "ai_cement_kg": wo.ai_cement_kg,
+        "bremat_data": wo.prices.get("bremat_data") if isinstance(wo.prices, dict) else None,
         "status": wo.status,
         "is_quote": wo.is_quote,
         "assigned_team_id": wo.assigned_team_id,
@@ -215,6 +216,7 @@ def get_my_orders(
             "actual_sand_quantity": wo.actual_sand_quantity,
             "ai_sand_kg": wo.ai_sand_kg,
             "ai_cement_kg": wo.ai_cement_kg,
+            "bremat_data": wo.prices.get("bremat_data") if isinstance(wo.prices, dict) else None,
             "status": wo.status,
             "assigned_team_id": wo.assigned_team_id,
             "assigned_team_name": wo.assigned_team.name if wo.assigned_team else None,
@@ -541,15 +543,11 @@ async def upload_photo(
 
     # OCR processing if machine_computer
     ocr_data = None
+    bremat_data = None
     if photo_type == "machine_computer":
-        from app.services.vision_ocr import extract_machine_screen_data
+        from app.services.vision_ocr import extract_machine_screen_data, save_bremat_ocr_to_work_order
         ocr_data = extract_machine_screen_data(image_bytes=content)
-        if ocr_data and ocr_data.get('status') == 'success':
-            if ocr_data.get('sand_kg') is not None:
-                wo.ai_sand_kg = ocr_data['sand_kg']
-            if ocr_data.get('cement_kg') is not None:
-                wo.ai_cement_kg = ocr_data['cement_kg']
-            db.commit()
+        bremat_data = save_bremat_ocr_to_work_order(db, wo, ocr_data, photo_id=photo.id)
 
     return {
         "photo_id": photo.id,
@@ -558,7 +556,8 @@ async def upload_photo(
         "completion_count": completion_count,
         "min_required": wo.min_photos_required,
         "can_close": completion_count >= wo.min_photos_required,
-        "ocr_data": ocr_data
+        "ocr_data": ocr_data,
+        "bremat_data": bremat_data,
     }
 
 
@@ -596,17 +595,11 @@ def re_ocr_photo(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Eroare la descarcarea pozei: {str(e)}")
 
-    from app.services.vision_ocr import extract_machine_screen_data
+    from app.services.vision_ocr import extract_machine_screen_data, save_bremat_ocr_to_work_order
     ocr_data = extract_machine_screen_data(image_bytes=content)
-    
-    if ocr_data and ocr_data.get('status') == 'success':
-        if ocr_data.get('sand_kg') is not None:
-            wo.ai_sand_kg = ocr_data['sand_kg']
-        if ocr_data.get('cement_kg') is not None:
-            wo.ai_cement_kg = ocr_data['cement_kg']
-        db.commit()
+    bremat_data = save_bremat_ocr_to_work_order(db, wo, ocr_data, photo_id=photo.id)
 
-    return {"ocr_data": ocr_data, "message": "Analiza AI completată."}
+    return {"ocr_data": ocr_data, "bremat_data": bremat_data, "message": "Analiza AI completată."}
 
 @router.get("/{order_id}/photos")
 def get_photos(
