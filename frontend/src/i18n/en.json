@@ -805,7 +805,12 @@
     "gps_col_diff_km": "Km Diff",
     "gps_other_truck": "Other truck",
     "gps_no_data": "No GPS data for the selected period.",
-    "gps_loading": "Computing Flespi GPS metrics..."
+    "gps_loading": "Computing Flespi GPS metrics...",
+    "col_surface_est_real": "Surface (Est. / Real)",
+    "col_duration_est_real": "On-site duration (Est. / Real)",
+    "est_short": "Est.",
+    "real_short": "Real",
+    "orders_short": "jobs"
   },
   "auth": {
     "login": "Login",
@@ -1790,7 +1795,8 @@
       "avg": "avg",
       "route": "Route",
       "round_trip": "round trip",
-      "base_dist": "Distance Base"
+      "base_dist": "Distance Base",
+      "total_ht": "Net Total"
     },
     "location": {
       "no_address": "No address specified",
@@ -1831,7 +1837,9 @@
       "estimated_price": "ESTIMATED PRICE",
       "team_leader_short": "TEAM LEADER",
       "client_beneficiary": "BENEFICIARY",
-      "quote_number": "Numéro de Devis"
+      "quote_number": "Quote Number",
+      "client_language": "Client language",
+      "change_language": "Change language"
     },
     "measurements": {
       "title": "Measurements & Volumes",
@@ -1941,7 +1949,8 @@
       "no_quantities": "No quantity recorded",
       "confirmed_surface": "Surface confirmée",
       "confirmed_thickness": "Épaisseur confirmée",
-      "confirmed_sand": "Sable"
+      "confirmed_sand": "Sable",
+      "awaiting_real": "Awaiting field confirmation"
     },
     "status": {
       "acknowledged_on": "Acknowledged on",
@@ -1994,7 +2003,7 @@
       "materials": "Matériaux Sélectionnés (Calcul)"
     },
     "team_leader_details": {
-      "title": "Équipe (Confirmations & Quantités)"
+      "title": "Execution & Quantities"
     },
     "documents": {
       "title": "Documents & Fichiers",
@@ -2044,6 +2053,12 @@
       "estimated_tonnage": "Quote estimate",
       "manual_sand": "Entered by foreman",
       "not_read_yet": "Bremat screen photo available, not yet analyzed by AI."
+    },
+    "tabs": {
+      "overview": "Execution & Details",
+      "pricing": "Pricing & Invoice",
+      "media": "Photos & Documents",
+      "chat": "Client Chat"
     }
   },
   "admin_dashboard": {
@@ -2883,8 +2898,8 @@
     "from_base": "de la base",
     "no_orders_day": "Aucun chantier ce jour.",
     "none": "Aucun matériau supplémentaire",
-    "yes": "Oui",
-    "no": "Non"
+    "yes": "Yes",
+    "no": "No"
   },
   "weather": {
     "location": "Météo locale",
@@ -3307,7 +3322,8 @@
     "pur_aspiration": "Aspiration",
     "pur_niveller": "Niveler",
     "pur_poncage": "Ponçage",
-    "pur_protection": "Protection"
+    "pur_protection": "Protection",
+    "surface_n": "Surface {{n}}"
   },
   "analytics": {
     "screed_table_title": "Tableau de Calcul (Chape)",

@@ -1,5 +1,6 @@
 import { useAuthStore } from '../../store/authStore';
 import { getPrice, buildQuoteItems } from "../../utils/pricingEngine";
+import { estimateOnSiteWorkMinutes, formatMinutesHM } from "../../utils/workDurationEstimator";
 import { useState, useEffect, useCallback, useRef, Fragment } from 'react'
 import { createPortal } from 'react-dom'
 import { SAND_STATIONS } from '../../data/sandStations'
@@ -318,6 +319,8 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
     const [calcRealEditForm, setCalcRealEditForm] = useState(null)
     const [generatingProforma, setGeneratingProforma] = useState(false)
     const [activeDocTab, setActiveDocTab] = useState('devis')
+    const [activeDetailTab, setActiveDetailTab] = useState('overview')
+    useEffect(() => { setActiveDetailTab('overview') }, [id])
     const [pdfScrollActive, setPdfScrollActive] = useState(false)
     const [docDrawerState, setDocDrawerState] = useState(null)
     const [isDownloadingPdf, setIsDownloadingPdf] = useState(false)
@@ -2137,22 +2140,100 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 </div>
             </div>
 
-            <div className="hidden sm:grid sm:grid-cols-5 gap-2.5">
-                <KPI icon={Users}    label={t('work_order_detail.kpi.employees', 'Employés')}       value={workersValue}     sub={workersSub}       color="purple" />
-                <KPI icon={Package}  label={matLabel}       value={matValue}         sub={matSub}           color="amber" />
-                <KPI icon={BarChart2} label={t('work_order_detail.kpi.volume', 'Volume')}         value={volumeTotal > 0 ? volumeTotal : '—'} sub={volSub} color="green" />
-                <KPI icon={Layers}   label={t('work_order_detail.kpi.thickness', 'Épaisseur')}        value={maxThickness > 0 ? `${maxThickness.toFixed(1)} cm` : '—'} sub={t('work_order_detail.kpi.avg', 'moyenne')} color="rose" />
-                <KPI icon={({ className }) => <TruckSVG color="currentColor" className={className} />} label={t('work_order_detail.kpi.base_dist', 'Distance Base')}       
-                    value={
-                        <div className="flex items-center gap-1.5">
-                            <span>{wo.route_distance_km ? `${parseFloat(wo.route_distance_km).toFixed(1)} km` : (wo.prices?.distance_km ? `${(parseFloat(wo.prices.distance_km) * 2).toFixed(1)} km` : (
-                                (wo.route_segments && wo.route_segments.length > 0) ? `${(((wo.route_segments).reduce((sum, seg) => sum + (parseFloat(seg.km) || 0), 0)) * 2).toFixed(1)} km` : '—'
-                            ))}</span>
+            {/* ── Unified Apple macOS Tahoe Metric Strip (Desktop >= 640px) ─── */}
+            {(() => {
+                const distDisplay = wo.route_distance_km
+                    ? `${parseFloat(wo.route_distance_km).toFixed(1)} km`
+                    : (wo.prices?.distance_km
+                        ? `${(parseFloat(wo.prices.distance_km) * 2).toFixed(1)} km`
+                        : ((wo.route_segments && wo.route_segments.length > 0)
+                            ? `${(((wo.route_segments).reduce((sum, seg) => sum + (parseFloat(seg.km) || 0), 0)) * 2).toFixed(1)} km`
+                            : '—'));
+                let headerTotalNet = 0;
+                try {
+                    const qBuilt = buildQuoteItems(wo, pricingSettings);
+                    headerTotalNet = Number(qBuilt?.net || qBuilt?.total || 0);
+                } catch {}
+                if (!(headerTotalNet > 0)) headerTotalNet = parseFloat(wo.estimated_price) || 0;
+                const teamDotColor = wo.assigned_team_color || wo.team_color || '#2563eb';
+                return (
+                    <div className="hidden sm:grid sm:grid-cols-6 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.06)] divide-x divide-slate-200/70 dark:divide-zinc-800 overflow-hidden tabular-nums">
+                        <div className="px-3.5 py-2.5 min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                {t('work_order_detail.kpi.employees', 'Équipe')}
+                            </p>
+                            <p className="mt-0.5 text-[14.5px] font-black text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: teamDotColor }} />
+                                <span className="truncate">{workersValue}</span>
+                            </p>
+                            <p className="text-[10.5px] font-medium text-slate-400 dark:text-zinc-500 truncate">{workersSub}</p>
                         </div>
-                    } 
-                    sub={t('work_order_detail.kpi.round_trip', 'aller-retour')} color="slate" />
 
-            </div>
+                        <div className="px-3.5 py-2.5 min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                {matLabel}
+                            </p>
+                            <p className="mt-0.5 text-[14.5px] font-black text-amber-600 dark:text-amber-400 truncate whitespace-nowrap">
+                                {matValue}
+                            </p>
+                            <p className="text-[10.5px] font-medium text-slate-400 dark:text-zinc-500 truncate">{matSub}</p>
+                        </div>
+
+                        <div className="px-3.5 py-2.5 min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                {t('work_order_detail.kpi.volume', 'Surface')}
+                            </p>
+                            <p className="mt-0.5 text-[14.5px] font-black text-emerald-600 dark:text-emerald-400 truncate whitespace-nowrap">
+                                {volumeTotal > 0 ? `${volumeTotal} ${volSub}` : '—'}
+                            </p>
+                            <p className="text-[10.5px] font-medium text-slate-400 dark:text-zinc-500 truncate whitespace-nowrap">
+                                {wo.actual_surface_m2 ? `${t('reports.real_short', 'Réel')}: ${wo.actual_surface_m2} m²` : volSub}
+                            </p>
+                        </div>
+
+                        <div className="px-3.5 py-2.5 min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                {t('work_order_detail.kpi.thickness', 'Épaisseur')}
+                            </p>
+                            <p className="mt-0.5 text-[14.5px] font-black text-slate-900 dark:text-white truncate whitespace-nowrap">
+                                {maxThickness > 0 ? `${maxThickness.toFixed(1)} cm` : '—'}
+                            </p>
+                            <p className="text-[10.5px] font-medium text-slate-400 dark:text-zinc-500 truncate">
+                                {wo.actual_thickness_cm ? `${t('reports.real_short', 'Réel')}: ${Number(wo.actual_thickness_cm).toFixed(1)} cm` : t('work_order_detail.kpi.avg', 'moyenne')}
+                            </p>
+                        </div>
+
+                        <div className="px-3.5 py-2.5 min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                {t('work_order_detail.kpi.base_dist', 'Distance Base')}
+                            </p>
+                            <p className="mt-0.5 text-[14.5px] font-black text-slate-900 dark:text-white truncate whitespace-nowrap">
+                                {distDisplay}
+                            </p>
+                            <p className="text-[10.5px] font-medium text-slate-400 dark:text-zinc-500 truncate">
+                                {t('work_order_detail.kpi.round_trip', 'aller-retour')}
+                            </p>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => setActiveDetailTab('pricing')}
+                            className="px-3.5 py-2.5 min-w-0 text-left hover:bg-slate-50/90 dark:hover:bg-zinc-800/60 transition-colors cursor-pointer"
+                            title={t('work_order_detail.tabs.pricing', 'Prix & Facturation')}
+                        >
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                {t('work_order_detail.kpi.total_ht', 'Total HT')}
+                            </p>
+                            <p className="mt-0.5 text-[14.5px] font-black text-[color:var(--tenant-accent)] dark:text-sky-400 truncate whitespace-nowrap">
+                                {headerTotalNet > 0 ? `${Math.round(headerTotalNet).toLocaleString('fr-FR')} €` : '—'}
+                            </p>
+                            <p className="text-[10.5px] font-semibold text-slate-400 dark:text-zinc-500 truncate">
+                                {wo.is_invoiced ? t('invoicing.status_invoiced', 'Facturé') : t('work_order_detail.invoicing.not_invoiced', 'Non facturé')}
+                            </p>
+                        </button>
+                    </div>
+                );
+            })()}
 
             {/* ── Locație & Hartă (Moved up for Mobile) ────────────────────── */}
             <div className="bg-transparent rounded-2xl border-0 overflow-hidden">
@@ -2247,346 +2328,431 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
 
 
 
-            {/* ── Main Grid ───────────────────────────────────────────────────── */}
+            {/* ── Apple macOS Tahoe Segmented Tab Bar ───────────────────────── */}
+            {(() => {
+                let tabNetVal = 0;
+                try {
+                    const qBuilt = buildQuoteItems(wo, pricingSettings);
+                    tabNetVal = Number(qBuilt?.net || qBuilt?.total || 0);
+                } catch {}
+                if (!(tabNetVal > 0)) tabNetVal = parseFloat(wo.estimated_price) || 0;
+                const mediaCount = photos.length + (wo.documents?.length || 0);
+                const visibleMessagesCount = messages.filter(m => m.message !== '[reaction]').length;
+                const detailTabs = [
+                    {
+                        id: 'overview',
+                        label: t('work_order_detail.tabs.overview', 'Exécution & Détails'),
+                        icon: ClipboardList,
+                        badge: null,
+                    },
+                    {
+                        id: 'pricing',
+                        label: t('work_order_detail.tabs.pricing', 'Prix & Facture'),
+                        icon: Calculator,
+                        badge: tabNetVal > 0 ? `${Math.round(tabNetVal).toLocaleString('fr-FR')} €` : null,
+                    },
+                    {
+                        id: 'media',
+                        label: t('work_order_detail.tabs.media', 'Photos & Documents'),
+                        icon: Camera,
+                        badge: mediaCount > 0 ? String(mediaCount) : null,
+                    },
+                    {
+                        id: 'chat',
+                        label: t('work_order_detail.tabs.chat', 'Chat Client'),
+                        icon: MessageSquare,
+                        badge: visibleMessagesCount > 0 ? String(visibleMessagesCount) : null,
+                        highlightBadge: visibleMessagesCount > 0,
+                    },
+                ];
 
+                return (
+                    <div className="pt-1 pb-1.5 flex items-center justify-between gap-3 flex-wrap">
+                        <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-200/75 dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 overflow-x-auto max-w-full">
+                            {detailTabs.map(tab => {
+                                const Icon = tab.icon;
+                                const isActive = activeDetailTab === tab.id;
+                                return (
+                                    <button
+                                        key={tab.id}
+                                        type="button"
+                                        onClick={() => setActiveDetailTab(tab.id)}
+                                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                                            isActive
+                                                ? 'ui-segment-active shadow-sm'
+                                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-zinc-800/70'
+                                        }`}
+                                    >
+                                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{tab.label}</span>
+                                        {tab.badge && (
+                                            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums leading-none ${
+                                                isActive
+                                                    ? 'bg-white/20 text-current'
+                                                    : tab.highlightBadge
+                                                        ? 'bg-rose-500 text-white'
+                                                        : 'bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200/70 dark:border-zinc-700'
+                                            }`}>
+                                                {tab.badge}
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                );
+            })()}
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch mb-4">
+            {/* ── TAB 1: Detalii Generale (shown in Overview) ───────────────── */}
+            {activeDetailTab === 'overview' && (
+            <div className="mb-4">
                 <div className="flex flex-col gap-4">
 
                     <Section 
                         className="flex-1" 
                         icon={FileText} 
                         title={t('work_order_detail.general_details.title', 'Détails Généraux')} 
-                        contentClassName="!p-4"
+                        headerRight={
+                            <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-black bg-slate-100 dark:bg-zinc-800 text-slate-900 dark:text-white border border-slate-200/80 dark:border-zinc-700 tabular-nums whitespace-nowrap">
+                                    #{wo.quote_number || wo.id?.slice(0, 8).toUpperCase()}
+                                </span>
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide whitespace-nowrap ${wo.start_date ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400'}`}>
+                                    <span className={`w-1.5 h-1.5 rounded-full ${wo.start_date ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                                    {t('planning.planned', 'Planifié')}
+                                </span>
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide whitespace-nowrap ${wo.is_invoiced ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'}`}>
+                                    <span className={`w-1.5 h-1.5 rounded-full ${wo.is_invoiced ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                                    {wo.is_invoiced ? t('invoicing.status_invoiced', 'Facturé') : t('work_order_detail.invoicing.not_invoiced', 'Non facturé')}
+                                </span>
+                                {wo.billtobox_status === 'sent' && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                                        Billtobox ✓
+                                    </span>
+                                )}
+                            </div>
+                        }
+                        contentClassName="!p-4 flex flex-col gap-3"
                     >
-                                            {/* Row 1: Quote Number, Planned, Invoiced, Billtobox */}
-                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-2.5 pb-2.5 border-b border-slate-100 dark:border-slate-700/50">
-                                                <div>
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('work_order_detail.general_details.quote_number', 'Numéro de Devis')}</p>
-                                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                                        <p className="text-[15.5px] font-black tracking-tight text-slate-900 dark:text-white tabular-nums">{wo.quote_number || wo.id?.slice(0, 8).toUpperCase()}</p>
-                                                        {wo.source_system === 'we-r' || wo.source_system === 'calculator_public' ? (
-                                                            <span className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700 bg-amber-500/15 px-2 py-0.5 rounded-full">{t('source.we_r', 'WE-R')}</span>
-                                                        ) : wo.source_system === 'devis_online' ? (
-                                                            <span className="text-[10px] font-extrabold uppercase tracking-wide text-sky-700 bg-sky-500/15 px-2 py-0.5 rounded-full">{t('source.devis', 'Devis en ligne')}</span>
-                                                        ) : wo.source_system === 'robaws' ? (
-                                                            <span className="text-[10px] font-extrabold uppercase tracking-wide text-indigo-700 bg-indigo-500/15 px-2 py-0.5 rounded-full">{t('source.robaws', 'Robaws')}</span>
-                                                        ) : wo.source_system === 'partner' ? (
-                                                            <span className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700 bg-emerald-500/15 px-2 py-0.5 rounded-full">{t('source.partner', 'Partenaire')}</span>
-                                                        ) : (
-                                                            <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">{t('source.manual', 'Manual')}</span>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('planning.planned', 'Planifié')}</p>
-                                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold uppercase tracking-wider ${wo.start_date ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'}`}>
-                                                        {wo.start_date ? t('planning.yes', 'Oui') : t('planning.no', 'Non')}
-                                                    </span>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('invoicing.status_invoiced', 'Facturé')}</p>
-                                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold uppercase tracking-wider ${wo.is_invoiced ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'}`}>
-                                                        {wo.is_invoiced ? t('general.yes', 'Oui') : t('general.no', 'Non')}
-                                                    </span>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">Billtobox</p>
-                                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold uppercase tracking-wider ${wo.billtobox_status === 'sent' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'}`}>
-                                                        {wo.billtobox_status === 'sent' ? t('invoicing.billtobox_sent', 'Envoyé') : t('general.no', 'Non')}
-                                                    </span>
-                                                </div>
-                                            </div>
+                        {/* Band 1: Client Identity, Contact & Language — Single Unified Apple Inset Card */}
+                        <div className="rounded-xl bg-slate-50/90 dark:bg-zinc-900/70 border border-slate-200/70 dark:border-zinc-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <p className="text-[15.5px] font-black text-slate-900 dark:text-white tracking-tight truncate">
+                                        {wo.client_name}
+                                    </p>
+                                    {(wo.client_type === 'pf' || wo.client_type === 'fizica' || wo.client_type === 'pj' || wo.client_type === 'juridica') && (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 whitespace-nowrap">
+                                            {(wo.client_type === 'pf' || wo.client_type === 'fizica') ? t('quotes.pf', 'Particulier') : t('quotes.pj', 'Entreprise')}
+                                        </span>
+                                    )}
+                                    {(wo.work_type === 'new' || wo.work_type === 'repair') && (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 whitespace-nowrap">
+                                            {wo.work_type === 'new' ? t('quotes.construction_new', 'Nouvelle') : t('quotes.construction_renovation', 'Rénovation')}
+                                        </span>
+                                    )}
+                                    {wo.client_cui && (
+                                        <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                                            {wo.client_cui}
+                                        </span>
+                                    )}
+                                </div>
 
-                                            {/* Row 2: 3 Dates + Client Language on 1 single 4-column row */}
-                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-2.5 pb-2.5 border-b border-slate-100 dark:border-slate-700/50">
-                                                <div>
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('quotes.date', 'Date Devis')}</p>
-                                                    <div className="flex items-center gap-1.5 text-[14.5px] font-bold text-slate-800 dark:text-slate-100 tabular-nums">
-                                                        <CalendarDays className="w-4 h-4 text-slate-400 shrink-0" />
-                                                        <span>{wo.created_at ? new Date(wo.created_at).toLocaleDateString('ro-RO') : '—'}</span>
-                                                    </div>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('quotes.approx_date', 'Date Approx.')}</p>
-                                                    <div className="flex items-center gap-1.5 text-[14.5px] font-bold text-slate-800 dark:text-slate-100 tabular-nums">
-                                                        <CalendarDays className="w-4 h-4 text-slate-400 shrink-0" />
-                                                        <span>{wo.approximate_date ? new Date(wo.approximate_date).toLocaleDateString('ro-RO') : '—'}</span>
-                                                    </div>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('work_order_detail.status.confirmed_by_team', 'Confirmé Équipe')}</p>
-                                                    <div className="flex items-center gap-1.5 text-[14.5px] font-bold text-slate-800 dark:text-slate-100 tabular-nums">
-                                                        <CalendarDays className="w-4 h-4 text-slate-400 shrink-0" />
-                                                        <span>{wo.start_date ? `${new Date(wo.start_date).toLocaleDateString('ro-RO')}${wo.start_time ? ` ${wo.start_time}` : ''}` : '—'}</span>
-                                                    </div>
-                                                </div>
-                                                <div>
-                                                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Langue Client</p>
-                                                    {isEditingLang ? (
-                                                        <div className="flex items-center gap-1.5">
-                                                            <select
-                                                                value={editLang}
-                                                                onChange={(e) => setEditLang(e.target.value)}
-                                                                className="text-xs font-bold bg-white border border-slate-300 rounded px-2 py-0.5"
-                                                            >
-                                                                <option value="fr">FR</option>
-                                                                <option value="en">EN</option>
-                                                                <option value="nl">NL</option>
-                                                                <option value="ro">RO</option>
-                                                            </select>
-                                                            <button
-                                                                onClick={async () => {
-                                                                    try {
-                                                                        await api.put(`/admin/work-orders/${id}`, { client_language: editLang });
-                                                                        wo.client_language = editLang;
-                                                                        setIsEditingLang(false);
-                                                                    } catch (e) {
-                                                                        console.error(e);
-                                                                    }
-                                                                }}
-                                                                className="p-1 bg-green-100 text-green-700 rounded hover:bg-green-200"
-                                                            >
-                                                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                                            </button>
-                                                            <button
-                                                                onClick={() => setIsEditingLang(false)}
-                                                                className="p-1 bg-slate-100 text-slate-600 rounded hover:bg-slate-200"
-                                                            >
-                                                                <X className="w-3.5 h-3.5" />
-                                                            </button>
-                                                        </div>
-                                                    ) : (
-                                                        <div className="flex items-center gap-1.5 group">
-                                                            <span className="text-[14.5px] font-extrabold text-slate-800 dark:text-slate-200 uppercase">
-                                                                {wo.client_language || 'FR'}
-                                                            </span>
-                                                            <button 
-                                                                onClick={() => { setEditLang(wo.client_language || 'fr'); setIsEditingLang(true); }}
-                                                                className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-[color:var(--tenant-bg)] transition-opacity cursor-pointer"
-                                                                title="Schimbă limba"
-                                                            >
-                                                                <Edit2 className="w-3.5 h-3.5" />
-                                                            </button>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
+                                <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap text-xs">
+                                    {wo.client_phone ? (
+                                        <a href={`tel:${wo.client_phone}`} className="font-bold text-slate-800 dark:text-zinc-100 hover:text-[color:var(--tenant-accent)] tabular-nums whitespace-nowrap">
+                                            {wo.client_phone}
+                                        </a>
+                                    ) : (
+                                        <span className="text-slate-400 font-medium">{t('common.phone', 'Téléphone')}: —</span>
+                                    )}
+                                    {wo.client_email && (
+                                        <>
+                                            <span className="text-slate-300 dark:text-zinc-700">·</span>
+                                            <a href={`mailto:${wo.client_email}`} className="font-semibold text-[color:var(--tenant-bg)] hover:underline truncate max-w-[260px]">
+                                                {wo.client_email}
+                                            </a>
+                                        </>
+                                    )}
+                                    {!isPastOrCompletedWorkOrder && (wo.client_phone || wo.client_email) && (
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenReminderModal}
+                                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold shadow-2xs transition-colors cursor-pointer border whitespace-nowrap ${
+                                                isReminderConfirmed
+                                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                                                    : isReminderSent
+                                                        ? 'bg-sky-500 hover:bg-sky-600 text-white border-sky-600'
+                                                        : 'bg-white dark:bg-zinc-800 hover:bg-emerald-50 text-emerald-600 border-emerald-500'
+                                            }`}
+                                            title={t('planning.send_whatsapp_reminder', 'Envoyer un rappel WhatsApp & Email au client (avec demande de confirmation)')}
+                                        >
+                                            {isReminderConfirmed ? (
+                                                <>
+                                                    <CheckCheck className="w-3 h-3 shrink-0 stroke-[2.6]" />
+                                                    <span>{t('planning.reminder_confirmed_short', 'Confirmé ✓✓')}</span>
+                                                </>
+                                            ) : isReminderSent ? (
+                                                <>
+                                                    <Send className="w-3 h-3 shrink-0" />
+                                                    <span>{t('planning.reminder_sent_short', 'Rappel Envoyé ✓')}</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <svg className="w-3 h-3 fill-current shrink-0" viewBox="0 0 24 24">
+                                                        <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12 0 2.126.556 4.122 1.532 5.854l-1.532 5.596 5.736-1.505c1.694.922 3.633 1.447 5.698 1.447 6.627 0 12-5.373 12-12 0-6.627-5.373-12-12-12z"/>
+                                                    </svg>
+                                                    <span>{t('planning.reminder_short_btn', 'Rappel WhatsApp')}</span>
+                                                </>
+                                            )}
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
 
-                                            {/* Row 3: Client + Phone + Type/Construction/CUI compacted */}
-                                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pb-2.5 mb-2.5 border-b border-slate-100 dark:border-slate-700/50">
-                                                <div className="sm:col-span-4 min-w-0">
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('work_order_detail.general_details.client', 'Client')}</p>
-                                                    <p className="text-[15.5px] font-black text-slate-900 dark:text-slate-100 truncate">
-                                                        {wo.client_name} <span className="text-xs text-slate-400">{getLanguageFlag(wo.client_language)}</span>
-                                                    </p>
-                                                    {wo.client_email && (
-                                                        <a href={`mailto:${wo.client_email}`} className="text-[13.5px] font-bold text-[color:var(--tenant-bg)] hover:underline block truncate transition-colors">
-                                                            {wo.client_email}
-                                                        </a>
-                                                    )}
-                                                </div>
-                                                <div className="sm:col-span-5">
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('common.phone', 'Téléphone')}</p>
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <p className="text-[15px] font-black text-slate-900 dark:text-slate-100 tabular-nums">{wo.client_phone || '—'}</p>
-                                                        {!isPastOrCompletedWorkOrder && (wo.client_phone || wo.client_email) && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={handleOpenReminderModal}
-                                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-extrabold shadow-2xs transition-colors cursor-pointer border ${
-                                                                    isReminderConfirmed
-                                                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
-                                                                        : isReminderSent
-                                                                            ? 'bg-sky-500 hover:bg-sky-600 text-white border-sky-600'
-                                                                            : 'bg-white dark:bg-slate-800 hover:bg-emerald-50 text-emerald-600 border-emerald-500'
-                                                                }`}
-                                                                title={t('planning.send_whatsapp_reminder', 'Envoyer un rappel WhatsApp & Email au client (avec demande de confirmation)')}
-                                                            >
-                                                                {isReminderConfirmed ? (
-                                                                    <>
-                                                                        <CheckCheck className="w-3.5 h-3.5 shrink-0 stroke-[2.6]" />
-                                                                        <span>{t('planning.reminder_confirmed_short', 'Confirmé ✓✓')}</span>
-                                                                    </>
-                                                                ) : isReminderSent ? (
-                                                                    <>
-                                                                        <Send className="w-3.5 h-3.5 shrink-0" />
-                                                                        <span>{t('planning.reminder_sent_short', 'Rappel Envoyé ✓')}</span>
-                                                                    </>
-                                                                ) : (
-                                                                    <>
-                                                                        <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24">
-                                                                            <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12 0 2.126.556 4.122 1.532 5.854l-1.532 5.596 5.736-1.505c1.694.922 3.633 1.447 5.698 1.447 6.627 0 12-5.373 12-12 0-6.627-5.373-12-12-12z"/>
-                                                                        </svg>
-                                                                        <span>{t('planning.reminder_short_btn', 'Rappel WhatsApp')}</span>
-                                                                    </>
-                                                                )}
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                                <div className="sm:col-span-3">
-                                                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('work_order_detail.project_info.client_type', 'Client / Șantier')}</p>
-                                                    <div className="flex flex-wrap gap-1">
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[12px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
-                                                            {(wo.client_type === 'pf' || wo.client_type === 'fizica') ? t('quotes.pf', 'Particulier') : 
-                                                             (wo.client_type === 'pj' || wo.client_type === 'juridica') ? t('quotes.pj', 'Entreprise') : '—'}
-                                                        </span>
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[12px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
-                                                            {wo.work_type === 'new' ? t('quotes.construction_new', 'Nouvelle') : 
-                                                             wo.work_type === 'repair' ? t('quotes.construction_renovation', 'Rénovation') : '—'}
-                                                        </span>
-                                                        {wo.client_cui && (
-                                                            <span className="text-[12px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
-                                                                {wo.client_cui}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
+                            {/* Client Language Compact Pill (Editable inline) */}
+                            <div className="shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1 sm:border-l sm:border-slate-200/80 dark:sm:border-zinc-800 sm:pl-3">
+                                <span className="text-[9.5px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-wider whitespace-nowrap">
+                                    {t('work_order_detail.general_details.client_language', 'Langue client')}
+                                </span>
+                                {isEditingLang ? (
+                                    <div className="flex items-center gap-1">
+                                        <select
+                                            value={editLang}
+                                            onChange={(e) => setEditLang(e.target.value)}
+                                            className="text-xs font-bold bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-600 rounded-md px-1.5 py-0.5"
+                                        >
+                                            <option value="fr">FR</option>
+                                            <option value="nl">NL</option>
+                                            <option value="en">EN</option>
+                                            <option value="ro">RO</option>
+                                            <option value="de">DE</option>
+                                        </select>
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                try {
+                                                    await api.put(`/admin/work-orders/${id}`, { client_language: editLang });
+                                                    wo.client_language = editLang;
+                                                    setIsEditingLang(false);
+                                                } catch (e) {
+                                                    console.error(e);
+                                                }
+                                            }}
+                                            className="p-1 bg-emerald-100 text-emerald-700 rounded-md hover:bg-emerald-200"
+                                        >
+                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsEditingLang(false)}
+                                            className="p-1 bg-slate-100 text-slate-600 rounded-md hover:bg-slate-200"
+                                        >
+                                            <X className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => { setEditLang(wo.client_language || 'fr'); setIsEditingLang(true); }}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 text-xs font-extrabold text-slate-800 dark:text-zinc-100 hover:border-slate-300 transition-colors uppercase cursor-pointer"
+                                        title={t('work_order_detail.general_details.change_language', 'Changer la langue')}
+                                    >
+                                        <Globe className="w-3 h-3 text-slate-400" />
+                                        <span>{wo.client_language || 'FR'}</span>
+                                        <Edit2 className="w-2.5 h-2.5 text-slate-400" />
+                                    </button>
+                                )}
+                            </div>
+                        </div>
 
-                                            {/* Row 4: Surface & Materials on ONE single horizontal line per surface */}
-                                            {(wo.volumes && wo.volumes.length > 0) && (
-                                                <div className="mb-2.5 pb-2.5 border-b border-slate-100 dark:border-slate-700/50">
-                                                    <div className="space-y-1.5">
-                                                        {wo.volumes.map((v, i) => {
-                                                            const options = [];
-                                                            if (v.has_foil) options.push(t('materials.foil', 'Film'));
-                                                            if (v.has_mesh) options.push(t('materials.mesh', 'Treillis métallique'));
-                                                            if (v.has_duramint || v.has_fiber) options.push(t('materials.fiber', 'Fibre'));
-                                                            if (v.has_sound_insulation) options.push(t('materials.sound_insulation', 'Isolation acoustique'));
-                                                            if (v.has_floor_heating_add) options.push(t('materials.floor_heating_add', 'Additif pour chauffage'));
-                                                            if (v.pur_aspiration) options.push(t('materials.pur_aspiration', 'Aspiration'));
-                                                            if (v.pur_niveller) options.push(t('materials.pur_niveller', 'Niveler'));
-                                                            if (v.pur_poncage) options.push(t('materials.pur_poncage', 'Ponçage'));
-                                                            if (v.pur_protection) options.push(t('materials.pur_protection', 'Protection'));
-                                                            
-                                                            return (
-                                                                <div key={i} className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50/90 dark:bg-slate-800/50 rounded-xl border border-slate-200/80 dark:border-slate-700 flex-wrap">
-                                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                                        <span className="text-[13.5px] font-black text-slate-900 dark:text-slate-100 uppercase tracking-wide">
-                                                                            {v.label?.match(/^\d+$/) 
-                                                                                ? t('materials.surface_n', 'Surface {{n}}', { n: v.label }) 
-                                                                                : ((v.label || '').toLowerCase().match(/chape|[sșş]ap[aăâ]/) ? t('materials.surface_n', 'Surface {{n}}', { n: i + 1 }) : v.label || 'Surface')}
-                                                                        </span>
-                                                                        {options.map((opt, j) => (
-                                                                            <span key={j} className="inline-flex items-center bg-sky-500/15 dark:bg-sky-900/30 text-[color:var(--tenant-bg)] dark:text-sky-300 border border-sky-500/25 px-2 py-0.5 rounded-md text-[11px] font-extrabold uppercase tracking-wider">
-                                                                                {opt}
-                                                                            </span>
-                                                                        ))}
-                                                                    </div>
-                                                                    <span className="text-[14px] font-extrabold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-800 px-2.5 py-0.5 rounded-lg shadow-2xs border border-slate-200/90 dark:border-slate-600 tabular-nums shrink-0">
-                                                                        {v.quantity || 0} {v.unit || 'm²'} <span className="text-slate-300 dark:text-slate-600 mx-1">|</span> {v.thickness || 0} CM
-                                                                    </span>
-                                                                </div>
-                                                            );
-                                                        })}
-                                                    </div>
+                        {/* Band 2: Key Dates Strip — 3 Equal Inset Tiles */}
+                        <div className="grid grid-cols-3 gap-2.5">
+                            <div className="min-w-0 rounded-xl bg-slate-50/80 dark:bg-zinc-900/60 border border-slate-200/60 dark:border-zinc-800 px-3 py-2">
+                                <div className="flex items-center justify-between gap-1">
+                                    <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                        {t('quotes.date', 'Date Devis')}
+                                    </p>
+                                    <span className={`text-[9px] font-extrabold uppercase tracking-wide px-1.5 py-0.2 rounded-full whitespace-nowrap shrink-0 ${
+                                        wo.source_system === 'we-r' || wo.source_system === 'calculator_public'
+                                            ? 'text-amber-700 bg-amber-500/15'
+                                            : wo.source_system === 'devis_online'
+                                                ? 'text-sky-700 bg-sky-500/15'
+                                                : wo.source_system === 'robaws'
+                                                    ? 'text-indigo-700 bg-indigo-500/15'
+                                                    : wo.source_system === 'partner'
+                                                        ? 'text-emerald-700 bg-emerald-500/15'
+                                                        : 'text-slate-500 bg-slate-200/70 dark:bg-zinc-800 dark:text-zinc-400'
+                                    }`}>
+                                        {wo.source_system === 'we-r' || wo.source_system === 'calculator_public'
+                                            ? t('source.we_r', 'WE-R')
+                                            : wo.source_system === 'devis_online'
+                                                ? t('source.devis', 'Devis en ligne')
+                                                : wo.source_system === 'robaws'
+                                                    ? t('source.robaws', 'Robaws')
+                                                    : wo.source_system === 'partner'
+                                                        ? t('source.partner', 'Partenaire')
+                                                        : t('source.manual', 'Manual')}
+                                    </span>
+                                </div>
+                                <p className="mt-0.5 text-[13px] font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap truncate">
+                                    {wo.created_at ? new Date(wo.created_at).toLocaleDateString('ro-RO') : '—'}
+                                </p>
+                            </div>
+                            <div className="min-w-0 rounded-xl bg-slate-50/80 dark:bg-zinc-900/60 border border-slate-200/60 dark:border-zinc-800 px-3 py-2">
+                                <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                    {t('quotes.approx_date', 'Date Approx.')}
+                                </p>
+                                <p className="mt-0.5 text-[13px] font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap truncate">
+                                    {wo.approximate_date ? new Date(wo.approximate_date).toLocaleDateString('ro-RO') : '—'}
+                                </p>
+                            </div>
+                            <div className="min-w-0 rounded-xl bg-slate-50/80 dark:bg-zinc-900/60 border border-slate-200/60 dark:border-zinc-800 px-3 py-2">
+                                <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                    {t('work_order_detail.status.confirmed_by_team', 'Confirmé Équipe')}
+                                </p>
+                                <p className="mt-0.5 text-[13px] font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap truncate">
+                                    {wo.start_date ? `${new Date(wo.start_date).toLocaleDateString('ro-RO')}${wo.start_time ? ` · ${wo.start_time.slice(0, 5)}` : ''}` : '—'}
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* Band 3: Surfaces & Options — Clean Horizontal Rows */}
+                        {(wo.volumes && wo.volumes.length > 0) && (
+                            <div className="space-y-1.5">
+                                {wo.volumes.map((v, i) => {
+                                    const options = [];
+                                    if (v.has_foil) options.push(t('materials.foil', 'Film'));
+                                    if (v.has_mesh) options.push(t('materials.mesh', 'Treillis métallique'));
+                                    if (v.has_duramint || v.has_fiber) options.push(t('materials.fiber', 'Fibre'));
+                                    if (v.has_sound_insulation) options.push(t('materials.sound_insulation', 'Isolation acoustique'));
+                                    if (v.has_floor_heating_add) options.push(t('materials.floor_heating_add', 'Additif pour chauffage'));
+                                    if (v.pur_aspiration) options.push(t('materials.pur_aspiration', 'Aspiration'));
+                                    if (v.pur_niveller) options.push(t('materials.pur_niveller', 'Niveler'));
+                                    if (v.pur_poncage) options.push(t('materials.pur_poncage', 'Ponçage'));
+                                    if (v.pur_protection) options.push(t('materials.pur_protection', 'Protection'));
+
+                                    return (
+                                        <div key={i} className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50/90 dark:bg-zinc-900/60 rounded-xl border border-slate-200/70 dark:border-zinc-800 flex-wrap">
+                                            <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                                <span className="text-[12.5px] font-black text-slate-900 dark:text-white uppercase tracking-wide">
+                                                    {v.label?.match(/^\d+$/)
+                                                        ? t('materials.surface_n', 'Surface {{n}}', { n: v.label })
+                                                        : ((v.label || '').toLowerCase().match(/chape|[sșş]ap[aăâ]/) ? t('materials.surface_n', 'Surface {{n}}', { n: i + 1 }) : v.label || t('materials.surface_n', 'Surface {{n}}', { n: i + 1 }))}
+                                                </span>
+                                                {options.map((opt, j) => (
+                                                    <span key={j} className="inline-flex items-center bg-sky-500/12 dark:bg-sky-900/30 text-[color:var(--tenant-bg)] dark:text-sky-300 border border-sky-500/20 px-2 py-0.5 rounded-md text-[10.5px] font-extrabold uppercase tracking-wide whitespace-nowrap">
+                                                        {opt}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            <span className="text-[13px] font-extrabold text-slate-900 dark:text-white bg-white dark:bg-zinc-800 px-2.5 py-0.5 rounded-lg border border-slate-200/80 dark:border-zinc-700 tabular-nums shrink-0 whitespace-nowrap">
+                                                {v.quantity || 0} {v.unit || 'm²'} <span className="text-slate-300 dark:text-zinc-600 mx-1">·</span> {v.thickness || 0} cm
+                                            </span>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        {/* Band 4: Client Confirmation & Street View — Balanced Side-by-Side Inset Cards */}
+                        <div className={`grid grid-cols-1 ${(!wo.external_id && ((wo.site_latitude && wo.site_longitude) || wo.site_address)) ? 'sm:grid-cols-12' : ''} gap-2.5 items-stretch mt-auto`}>
+                            <div className={`${(!wo.external_id && ((wo.site_latitude && wo.site_longitude) || wo.site_address)) ? 'sm:col-span-7' : ''} flex flex-col`}>
+                                {wo.reschedule_requested && (
+                                    <div className="mb-2 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl p-2.5">
+                                        <div className="flex items-center gap-1.5">
+                                            <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                            <span className="font-extrabold text-amber-800 dark:text-amber-300 uppercase text-[10.5px]">{t('work_order_detail.reschedule_requested', 'Reprogrammation demandée')}</span>
+                                        </div>
+                                        {wo.reschedule_requested_date && (
+                                            <div className="text-xs font-bold text-amber-900 dark:text-amber-200 mt-0.5 tabular-nums">
+                                                {t('work_order_detail.requested_date', 'Date souhaitée :')} {new Date(wo.reschedule_requested_date).toLocaleDateString('fr-FR')}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                {isReminderConfirmed ? (
+                                    <div className="flex-1 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/25 px-3 py-2.5 flex items-center justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                                {t('work_order_detail.status.date_confirmed_at', 'Confirmé par le client')}
+                                            </p>
+                                            <p className="mt-0.5 text-xs font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
+                                                {wo.start_date ? `${new Date(wo.start_date).toLocaleDateString('ro-RO')}${wo.start_time ? ` · ${wo.start_time.slice(0, 5)}` : ''}` : fmtFull(validConfirmedAt || wo.date_confirmed_at)}
+                                            </p>
+                                            <p className="text-[11px] font-medium text-emerald-700/80 dark:text-emerald-300/80 tabular-nums">
+                                                {fmtFull(validConfirmedAt || wo.date_confirmed_at)}
+                                            </p>
+                                        </div>
+                                        <div className="flex flex-col items-end gap-1 shrink-0">
+                                            {hasSig && (
+                                                <div className="bg-white dark:bg-zinc-900 rounded-lg border border-emerald-200 dark:border-emerald-800 p-1">
+                                                    <img src={wo.client_signature} alt="Signature" className="h-8 object-contain" />
                                                 </div>
                                             )}
+                                            {wo.date_history && wo.date_history.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setHistoryModalOpen(true)}
+                                                    className="text-[10.5px] font-bold text-emerald-700 hover:underline uppercase cursor-pointer"
+                                                >
+                                                    {t('work_order_detail.btn_history', 'Historique')}
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="flex-1 rounded-xl border border-dashed border-slate-200 dark:border-zinc-700 bg-slate-50/70 dark:bg-zinc-900/50 px-3 py-2.5 flex flex-col justify-between gap-1">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+                                                {t('work_order_detail.general_details.client_beneficiary', 'Confirmation client')}
+                                            </span>
+                                            {wo.start_date && (
+                                                <span className="text-[11.5px] font-extrabold text-amber-700 dark:text-amber-400 tabular-nums whitespace-nowrap">
+                                                    {new Date(wo.start_date).toLocaleDateString('ro-RO')}{wo.start_time ? ` · ${wo.start_time.slice(0, 5)}` : ''}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400 flex items-center gap-1.5">
+                                                <Circle className="w-3 h-3 text-amber-500 shrink-0" />
+                                                {t('work_order_detail.status.not_confirmed_by_client', 'En attente de confirmation client')}
+                                            </span>
+                                            {wo.date_history && wo.date_history.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setHistoryModalOpen(true)}
+                                                    className="text-[10.5px] font-bold text-slate-500 hover:text-slate-800 dark:hover:text-zinc-200 underline uppercase cursor-pointer shrink-0"
+                                                >
+                                                    {t('work_order_detail.btn_history', 'Historique')}
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
 
-                                            {/* Row 5: Beneficiary Confirmation + Street View side-by-side */}
-                                            <div className={`grid grid-cols-1 ${(!wo.external_id && ((wo.site_latitude && wo.site_longitude) || wo.site_address)) ? 'xl:grid-cols-12' : ''} gap-3 items-start`}>
-                                                <div className={(!wo.external_id && ((wo.site_latitude && wo.site_longitude) || wo.site_address)) ? 'xl:col-span-7' : ''}>
-                                                    <p className="text-[11px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-1">{t('work_order_detail.general_details.client_beneficiary', 'Client / Bénéficiaire')}</p>
-                                                    {(wo.confirmed_at || isReminderConfirmed) ? (
-                                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                                            <div className="flex-1">
-                                                                {wo.reschedule_requested && (
-                                                                    <div className="mb-2 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-                                                                        <div className="flex items-center gap-1.5 mb-0.5">
-                                                                            <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
-                                                                            <span className="font-extrabold text-amber-800 uppercase text-[11px]">{t('work_order_detail.reschedule_requested', 'Le client a demandé une reprogrammation')}</span>
-                                                                        </div>
-                                                                        {wo.reschedule_requested_date && (
-                                                                            <div className="text-xs font-bold text-amber-900">
-                                                                                {t('work_order_detail.requested_date', 'Date souhaitée :')} {new Date(wo.reschedule_requested_date).toLocaleDateString('fr-FR')}
-                                                                            </div>
-                                                                        )}
-                                                                    </div>
-                                                                )}
-                                                                {wo.start_date && (
-                                                                    <div className="flex items-center justify-between text-[13px] mb-1">
-                                                                        <span className={`font-extrabold uppercase ${isReminderConfirmed ? 'text-slate-600' : 'text-red-500'}`}>{t('work_order_detail.status.accepted_date', 'Data Intervenției Acceptată')}</span>
-                                                                        <span className={`font-black tabular-nums ${isReminderConfirmed ? 'text-[color:var(--tenant-bg)]' : 'text-red-600 animate-pulse'}`}>
-                                                                            {new Date(wo.start_date).toLocaleDateString('ro-RO')} {wo.start_time && ` • ${wo.start_time}`}
-                                                                        </span>
-                                                                    </div>
-                                                                )}
-                                                                {isReminderConfirmed ? (
-                                                                    <div className="flex items-center justify-between text-xs border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 rounded-xl">
-                                                                        <div className="flex flex-col">
-                                                                            <span className="font-extrabold text-emerald-700 uppercase text-[10.5px]">{t('work_order_detail.status.date_confirmed_at', 'Confirmé par le client')}</span>
-                                                                            <span className="font-black text-emerald-700 text-[13.5px]">{wo.client_name}</span>
-                                                                        </div>
-                                                                        <div className="flex flex-col items-end gap-0.5">
-                                                                            <span className="font-extrabold text-emerald-700 tabular-nums">{fmtFull(validConfirmedAt || wo.date_confirmed_at)}</span>
-                                                                            {wo.date_history && wo.date_history.length > 0 && (
-                                                                                <button 
-                                                                                    onClick={() => setHistoryModalOpen(true)}
-                                                                                    className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 underline uppercase cursor-pointer"
-                                                                                >
-                                                                                    {t('work_order_detail.btn_history', 'Historique')}
-                                                                                </button>
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-                                                                ) : (
-                                                                    wo.date_history && wo.date_history.length > 0 && (
-                                                                        <div className="flex items-center justify-end text-xs pt-1">
-                                                                            <button 
-                                                                                onClick={() => setHistoryModalOpen(true)}
-                                                                                className="text-[11px] font-bold text-slate-500 hover:text-slate-800 underline uppercase cursor-pointer"
-                                                                            >
-                                                                                {t('work_order_detail.btn_history', 'Historique')}
-                                                                            </button>
-                                                                        </div>
-                                                                    )
-                                                                )}
-                                                            </div>
-                                                            {hasSig && (
-                                                                <div className="flex-shrink-0 bg-white dark:bg-slate-900 rounded-xl border border-emerald-200 p-1.5 flex items-center justify-center">
-                                                                    <img src={wo.client_signature} alt="Semnătură" className="h-10 object-contain" />
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    ) : (
-                                                        <div className="flex flex-col gap-1 py-2 px-3 bg-slate-50/90 dark:bg-slate-800/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
-                                                            {wo.start_date && (
-                                                                <div className="flex items-center justify-between text-[13px]">
-                                                                    <span className="font-extrabold uppercase text-red-500">{t('work_order_detail.status.accepted_date', 'Data Intervenției Acceptată')}</span>
-                                                                    <span className="font-black text-red-600 animate-pulse tabular-nums">
-                                                                        {new Date(wo.start_date).toLocaleDateString('ro-RO')} {wo.start_time && ` • ${wo.start_time}`}
-                                                                    </span>
-                                                                </div>
-                                                            )}
-                                                            <div className="flex items-center justify-between">
-                                                                <p className="text-[12.5px] text-slate-500 font-semibold">{t('work_order_detail.status.not_confirmed_by_client', 'Neconfirmat de client.')}</p>
-                                                                {wo.date_history && wo.date_history.length > 0 && (
-                                                                    <button 
-                                                                        onClick={() => setHistoryModalOpen(true)}
-                                                                        className="text-[11px] font-bold text-slate-500 hover:text-slate-800 underline uppercase cursor-pointer"
-                                                                    >
-                                                                        {t('work_order_detail.btn_history', 'Historique')}
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                </div>
-
-                                                {(!wo.external_id && ((wo.site_latitude && wo.site_longitude) || wo.site_address)) && (
-                                                    <div className="xl:col-span-5">
-                                                        <StreetViewPhotos lat={wo.site_latitude} lng={wo.site_longitude} address={wo.site_address} />
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </Section>
+                            {(!wo.external_id && ((wo.site_latitude && wo.site_longitude) || wo.site_address)) && (
+                                <div className="sm:col-span-5 rounded-xl bg-slate-50/80 dark:bg-zinc-900/60 border border-slate-200/60 dark:border-zinc-800 px-3 py-2 flex flex-col justify-center">
+                                    <StreetViewPhotos lat={wo.site_latitude} lng={wo.site_longitude} address={wo.site_address} />
+                                </div>
+                            )}
+                        </div>
+                    </Section>
                 </div>
+            </div>
+            )}
+
+            {/* ── TAB 4: Chat Client ────────────────────────────────────────── */}
+            {activeDetailTab === 'chat' && (
+            <div className="mb-4">
                 <div className="flex flex-col gap-4 h-full">
 
                     <Section 
-                        className="flex-1 flex flex-col min-h-[340px] max-h-[520px] h-full" 
+                        className="flex-1 flex flex-col min-h-[440px] max-h-[640px] h-full" 
                         icon={MessageSquare} 
                         title={t('admin.chat_with_client', 'Chat avec le client')}
                         contentClassName="!p-0 flex flex-col flex-1 h-full min-h-0 relative"
@@ -2929,8 +3095,10 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
 
                 </div>
             </div>
+            )}
 
-            {(wo.documents && wo.documents.length > 0) && (
+            {/* ── TAB 3 (Part 1): Documents & Fișiere ───────────────────────── */}
+            {activeDetailTab === 'media' && (wo.documents && wo.documents.length > 0) && (
                 <div className="mb-5">
                     <Section icon={Paperclip} title={t('work_order_detail.documents.title', 'Documents & Fichiers')}>
                         <div className="mb-4">
@@ -2986,6 +3154,8 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 </div>
             )}
 
+            {/* ── TAB 2: Calcul Cost & Facturare / PDF ──────────────────────── */}
+            {activeDetailTab === 'pricing' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
                 {/* ─── Calcul Cost ────────────────────────────────────────── */}
                 <div className="flex flex-col h-full">
@@ -3531,155 +3701,180 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                     </Section>
                 </div>
             </div>
+            )}
 
+            {/* ── TAB 1 (Part 2): Planificare & Echipă + Execuție & Cantități ─ */}
+            {activeDetailTab === 'overview' && (
+            <>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch mb-5">
+                {/* ── Card 1: Planificare, GPS Real & Traseu ─────────────────── */}
+                <div className="h-full flex flex-col">
+                    {(() => {
+                        const dMin = Number(gpsArrival?.duration_min || 0);
+                        const durText = dMin > 0
+                            ? (dMin >= 60 ? `${Math.floor(dMin / 60)}h ${String(dMin % 60).padStart(2, '0')}m` : `${dMin} min`)
+                            : null;
+                        const estWorkMin = estimateOnSiteWorkMinutes(wo);
+                        const isTodayOrder = String(wo.start_date || '').split('T')[0] === new Date().toLocaleDateString('en-CA');
+                        const totalRouteKm = (wo.route_segments || []).reduce((sum, seg) => sum + (parseFloat(seg.km) || 0), 0);
+                        const vehicleLabel = wo.assigned_vehicle_plate
+                            ? `${wo.assigned_vehicle_plate}${wo.assigned_vehicle_name ? ' · ' + wo.assigned_vehicle_name : ''}`
+                            : (wo.assigned_vehicle_name || null);
+                        const teamChipColor = wo.assigned_team_color || wo.team_color || '#2563eb';
 
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch mb-5">
-                <div className="h-full">
-                    <Section className="h-full" icon={({ className }) => <TruckSVG color={wo.team_color || '#2563eb'} className={className} />} title={t('work_order_detail.planning.title', "Planificare, Echipaj & Traseu")}>
-                        <div className="flex flex-col md:flex-row gap-3">
-                            {/* Left: Schedule + Crew */}
-                            <div className="flex-shrink-0 md:w-44 space-y-2">
-                                <div>
-                                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">{t('work_order_detail.planning.schedule', 'Orar Planificat')}</p>
-                                    <div className="flex items-baseline gap-1 text-xs">
-                                        <span className="font-bold text-slate-700 dark:text-slate-200">{fmt(wo.start_date)}</span> {wo.start_time ? <span className="font-semibold text-slate-500"> {wo.start_time}</span> : ''}
-                                    </div>
-                                    <div className="mt-1.5 p-2 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-100 dark:border-slate-700/50 space-y-1.5">
-                                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-                                            <Navigation className="w-2.5 h-2.5" />
-                                            {t('work_order_detail.planning.gps_real_times', 'Horaires Réels (GPS)')}
-                                        </p>
-                                        <div className="text-xs font-bold space-y-1 tabular-nums">
-                                            {loadingGpsArrival && !gpsArrival?.arrived ? (
-                                                <span className="text-slate-400 italic font-normal">{t('work_order_detail.planning.gps_checking', 'Vérification GPS...')}</span>
-                                            ) : gpsArrival?.arrived ? (() => {
-                                                const dMin = Number(gpsArrival.duration_min || 0);
-                                                const durText = dMin > 0
-                                                    ? (dMin >= 60 ? `${Math.floor(dMin / 60)}h ${String(dMin % 60).padStart(2, '0')}m` : `${dMin} min`)
-                                                    : null;
-                                                const isTodayOrder = String(wo.start_date || '').split('T')[0] === new Date().toLocaleDateString('en-CA');
-                                                return (
-                                                    <>
-                                                        <div className="flex items-center justify-between gap-1.5 text-emerald-600 dark:text-emerald-400">
-                                                            <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400 font-semibold">
-                                                                <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
-                                                                {t('planning.gps_arrived_short', 'Arrivée')}
-                                                            </span>
-                                                            <span className="whitespace-nowrap">{gpsArrival.arrived}</span>
-                                                        </div>
-                                                        <div className="flex items-center justify-between gap-1.5">
-                                                            <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400 font-semibold">
-                                                                <Clock className="w-3 h-3 text-sky-500 shrink-0" />
-                                                                {t('work_order_detail.planning.gps_departed_short', 'Départ')}
-                                                            </span>
-                                                            {gpsArrival.departed ? (
-                                                                <span className="text-slate-800 dark:text-slate-100 whitespace-nowrap">{gpsArrival.departed}</span>
-                                                            ) : isTodayOrder ? (
-                                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-black leading-none">LIVE</span>
-                                                            ) : (
-                                                                <span className="text-slate-400">—</span>
-                                                            )}
-                                                        </div>
-                                                        {durText && (
-                                                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
-                                                                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold">
-                                                                    {t('work_order_detail.planning.gps_duration_short', 'Durée sur site')}
-                                                                </span>
-                                                                <span className="text-[11px] font-black text-slate-900 dark:text-white whitespace-nowrap">{durText}</span>
-                                                            </div>
-                                                        )}
-                                                    </>
-                                                );
-                                            })() : (
-                                                <span className="text-slate-400 italic font-normal">{t('work_order_detail.planning.gps_no_data', 'Aucune donnée GPS')}</span>
-                                            )}
-                                        </div>
-                                    </div>
-                                </div>
-                                <div className="border-t border-slate-100 dark:border-slate-700 pt-2">
-                                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1">{t('work_order_detail.planning.crew', 'Echipaj')}</p>
-                                    <div className="space-y-1 text-xs">
-                                        <div>
-                                            <span className="text-[9px] font-bold text-slate-400 uppercase block">{t('work_order_detail.planning.manager', 'Responsabil')}</span>
-                                            <span className="font-semibold text-slate-800 dark:text-slate-200">{wo.assigned_team_name || '—'}</span>
-                                        </div>
-                                        <div>
-                                            <span className="text-[9px] font-bold text-slate-400 uppercase block">{t('work_order_detail.planning.vehicle', 'Vehicul')}</span>
-                                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                                                {wo.assigned_vehicle_plate ? `${wo.assigned_vehicle_plate}${wo.assigned_vehicle_name ? ' · ' + wo.assigned_vehicle_name : ''}` : wo.assigned_vehicle_name || '—'}
+                        return (
+                            <Section
+                                className="flex-1"
+                                icon={({ className }) => <TruckSVG color={teamChipColor} className={className} />}
+                                title={t('work_order_detail.planning.title', 'Planification & Équipe')}
+                                headerRight={
+                                    <div className="flex items-center gap-2 flex-wrap justify-end">
+                                        {wo.assigned_team_name && (
+                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-100 border border-slate-200/80 dark:border-zinc-700 whitespace-nowrap">
+                                                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: teamChipColor }} />
+                                                {wo.assigned_team_name}
+                                                {vehicleLabel && <span className="text-slate-400 dark:text-zinc-400 font-semibold">· {vehicleLabel}</span>}
                                             </span>
-                                        </div>
+                                        )}
+                                    </div>
+                                }
+                                contentClassName="!p-4 flex flex-col gap-3.5"
+                            >
+                                {/* Top 3-column Apple Inset Metrics Strip: Planificat | GPS Real | Durată */}
+                                <div className="grid grid-cols-3 gap-2.5">
+                                    <div className="min-w-0 rounded-xl bg-slate-50/90 dark:bg-zinc-900/70 border border-slate-200/70 dark:border-zinc-800 px-3 py-2.5">
+                                        <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                                            {t('work_order_detail.planning.schedule', 'Horaire planifié')}
+                                        </p>
+                                        <p className="mt-1 text-[13px] font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap truncate">
+                                            {fmt(wo.start_date)}
+                                        </p>
+                                        <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                                            {wo.start_time ? wo.start_time.slice(0, 5) : '—'}
+                                        </p>
+                                    </div>
+
+                                    <div className="min-w-0 rounded-xl bg-slate-50/90 dark:bg-zinc-900/70 border border-slate-200/70 dark:border-zinc-800 px-3 py-2.5">
+                                        <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 flex items-center gap-1 truncate">
+                                            <Navigation className="w-2.5 h-2.5 shrink-0" />
+                                            <span className="truncate">{t('work_order_detail.planning.gps_real_times', 'Horaires Réels (GPS)')}</span>
+                                        </p>
+                                        {loadingGpsArrival && !gpsArrival?.arrived ? (
+                                            <p className="mt-1 text-[11.5px] italic text-slate-400 truncate">{t('work_order_detail.planning.gps_checking', 'Vérification...')}</p>
+                                        ) : gpsArrival?.arrived ? (
+                                            <>
+                                                <div className="mt-1 flex items-center gap-1 text-[13px] font-extrabold tabular-nums whitespace-nowrap">
+                                                    <span className="text-emerald-600 dark:text-emerald-400">{gpsArrival.arrived}</span>
+                                                    <span className="text-slate-400 text-[11px]">→</span>
+                                                    {gpsArrival.departed ? (
+                                                        <span className="text-slate-900 dark:text-white">{gpsArrival.departed}</span>
+                                                    ) : isTodayOrder ? (
+                                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-black leading-none">LIVE</span>
+                                                    ) : (
+                                                        <span className="text-slate-400">—</span>
+                                                    )}
+                                                </div>
+                                                <p className="text-[10.5px] font-semibold text-slate-500 dark:text-zinc-400 truncate">
+                                                    {t('planning.gps_arrived_short', 'Arrivée')} / {t('work_order_detail.planning.gps_departed_short', 'Départ')}
+                                                </p>
+                                            </>
+                                        ) : (
+                                            <p className="mt-1 text-[12px] font-semibold text-slate-400">—</p>
+                                        )}
+                                    </div>
+
+                                    <div className="min-w-0 rounded-xl bg-slate-50/90 dark:bg-zinc-900/70 border border-slate-200/70 dark:border-zinc-800 px-3 py-2.5">
+                                        <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 flex items-center gap-1 truncate">
+                                            <Clock className="w-2.5 h-2.5 shrink-0" />
+                                            <span className="truncate">{t('work_order_detail.planning.gps_duration_short', 'Durée sur site')}</span>
+                                        </p>
+                                        <p className="mt-1 text-[13.5px] font-black text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                            {durText || (gpsArrival?.arrived && isTodayOrder ? 'LIVE' : '—')}
+                                        </p>
+                                        <p className="text-[10.5px] font-semibold text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap truncate">
+                                            {estWorkMin > 0 ? `${t('reports.est_short', 'Est.')} ~${formatMinutesHM(estWorkMin)}` : '—'}
+                                        </p>
                                     </div>
                                 </div>
-                            </div>
-                            {/* Divider */}
-                            <div className="w-px bg-slate-100 dark:bg-slate-700 hidden md:block flex-shrink-0"></div>
-                            <div className="h-px bg-slate-100 dark:bg-slate-700 md:hidden"></div>
-                            {/* Right: Route */}
-                            <div className="flex-1 min-w-0">
-                                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 flex items-center gap-1">
-                                    <TruckSVG color={wo.team_color || '#2563eb'} className="w-3 h-3"/>
-                                    {t('work_order_detail.planning.route_hops', 'Traseu (Etape)')}
-                                </p>
-                                {(wo.route_segments && wo.route_segments.length > 0) ? (
-                                    <>
-                                        <div className="relative pl-5 space-y-1.5 before:absolute before:inset-y-2 before:left-[9px] before:w-0.5 before:bg-slate-200 dark:before:bg-slate-700">
-                                            {wo.route_segments.map((seg, idx) => (
-                                                <div key={idx} className="relative">
-                                                    <div className="absolute -left-[24px] top-1.5 w-2.5 h-2.5 rounded-full bg-fuchsia-500 ring-2 ring-white dark:ring-slate-800 shadow-sm"></div>
-                                                    <div className="bg-slate-50 dark:bg-slate-700/40 rounded-lg px-2 py-1 border border-slate-100 dark:border-slate-700/50 flex items-center justify-between gap-1 min-w-0">
-                                                        <p className="text-[11px] font-medium text-slate-700 dark:text-slate-300 leading-tight min-w-0 flex-1">
-                                                            <span className="block truncate">{seg.from}</span>
-                                                            <span className="text-slate-400">→ </span>
-                                                            <span className="block truncate">{seg.to}</span>
-                                                        </p>
-                                                        <span className="text-[9px] font-black text-fuchsia-600 dark:text-fuchsia-400 bg-fuchsia-100 dark:bg-fuchsia-900/30 px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap">{seg.km} km</span>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-700 flex justify-between items-center">
-                                            <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">{t('work_order_detail.planning.total_dist', 'Distance Totale (Aller-Retour)')}</span>
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-sm font-black text-slate-900 dark:text-white">{((wo.route_segments || []).reduce((sum, seg) => sum + (parseFloat(seg.km) || 0), 0)).toFixed(1)} km</span>
+
+                                {/* Route Hops — Compact & Clean */}
+                                <div className="flex-1 flex flex-col justify-between min-w-0">
+                                    <div>
+                                        <div className="flex items-center justify-between gap-2 mb-2">
+                                            <p className="text-[10px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-wider flex items-center gap-1.5">
+                                                <TruckSVG color={teamChipColor} className="w-3.5 h-3.5" />
+                                                {t('work_order_detail.planning.route_hops', 'Itinéraire (Étapes)')}
+                                            </p>
+                                            <div className="flex items-center gap-1.5">
+                                                {totalRouteKm > 0 && (
+                                                    <span className="text-xs font-black text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                                        {totalRouteKm.toFixed(1)} km
+                                                    </span>
+                                                )}
                                                 {wo.status !== 'completed' && wo.status !== 'cancelled' && (
-                                                    <button 
+                                                    <button
+                                                        type="button"
                                                         onClick={handleRecalculateRoute}
                                                         disabled={isRecalculatingRoute}
-                                                        title={t('work_order_detail.recalculate', 'Recalculer l\'itinéraire')}
-                                                        className={`p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded text-slate-400 hover:text-blue-500 transition-colors ${isRecalculatingRoute ? 'opacity-50 animate-spin' : ''}`}
+                                                        title={t('work_order_detail.recalculate', "Recalculer l'itinéraire")}
+                                                        className={`p-1 hover:bg-slate-100 dark:hover:bg-zinc-800 rounded-md text-slate-400 hover:text-[color:var(--tenant-accent)] transition-colors ${isRecalculatingRoute ? 'opacity-50 animate-spin' : ''}`}
                                                     >
                                                         <RefreshCw className="w-3.5 h-3.5" />
                                                     </button>
                                                 )}
                                             </div>
                                         </div>
-                                    </>
-                                ) : (
-                                    <div className="flex flex-col items-center justify-center py-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-dashed border-slate-200 dark:border-slate-700">
-                                        <span className="text-xs text-slate-400 font-medium mb-2">{t('work_order_detail.planning.no_route', 'Aucun itinéraire enregistré')}</span>
-                                        {wo.status !== 'completed' && wo.status !== 'cancelled' && (
-                                            <button 
-                                                onClick={handleRecalculateRoute}
-                                                disabled={isRecalculatingRoute}
-                                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded bg-blue-50 text-blue-600 text-[10px] font-bold uppercase tracking-wider hover:bg-blue-100 transition-colors ${isRecalculatingRoute ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                            >
-                                                <RefreshCw className={`w-3 h-3 ${isRecalculatingRoute ? 'animate-spin' : ''}`} />
-                                                {t('work_order_detail.recalculate', 'Recalculer l\'itinéraire')}
-                                            </button>
+
+                                        {(wo.route_segments && wo.route_segments.length > 0) ? (
+                                            <div className="relative pl-4 space-y-1.5 before:absolute before:inset-y-2 before:left-[5px] before:w-px before:bg-slate-200 dark:before:bg-zinc-700">
+                                                {wo.route_segments.map((seg, idx) => (
+                                                    <div key={idx} className="relative">
+                                                        <div className="absolute -left-[15px] top-2.5 w-2 h-2 rounded-full ring-2 ring-white dark:ring-zinc-900" style={{ backgroundColor: teamChipColor }} />
+                                                        <div className="bg-slate-50/80 dark:bg-zinc-900/60 rounded-xl px-3 py-1.5 border border-slate-200/60 dark:border-zinc-800 flex items-center justify-between gap-2 min-w-0">
+                                                            <p className="text-[11.5px] font-medium text-slate-700 dark:text-zinc-300 leading-snug min-w-0 flex-1 truncate" title={`${seg.from} → ${seg.to}`}>
+                                                                <span>{seg.from}</span>
+                                                                <span className="mx-1.5 text-slate-400">→</span>
+                                                                <span className="font-semibold text-slate-900 dark:text-white">{seg.to}</span>
+                                                            </p>
+                                                            <span className="text-[10.5px] font-extrabold text-slate-700 dark:text-zinc-200 bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 px-2 py-0.5 rounded-full shrink-0 tabular-nums whitespace-nowrap">
+                                                                {seg.km} km
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-slate-50/70 dark:bg-zinc-900/50 rounded-xl border border-dashed border-slate-200 dark:border-zinc-800">
+                                                <span className="text-xs text-slate-400 font-medium">{t('work_order_detail.planning.no_route', 'Aucun itinéraire enregistré')}</span>
+                                                {wo.status !== 'completed' && wo.status !== 'cancelled' && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleRecalculateRoute}
+                                                        disabled={isRecalculatingRoute}
+                                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 text-[11px] font-bold hover:bg-slate-50 transition-colors ${isRecalculatingRoute ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                                    >
+                                                        <RefreshCw className={`w-3 h-3 ${isRecalculatingRoute ? 'animate-spin' : ''}`} />
+                                                        {t('work_order_detail.recalculate', "Recalculer")}
+                                                    </button>
+                                                )}
+                                            </div>
                                         )}
                                     </div>
-                                )}
-                            </div>
-                        </div>
-                    </Section>
+                                </div>
+                            </Section>
+                        );
+                    })()}
                 </div>
+
+                {/* ── Card 2: Execuție & Cantități (Estimat vs Real) ─────────── */}
                 <div className="h-full flex flex-col">
                     {(() => {
-                        const hasConsumed = (wo.materials_consumed || []).filter(m => m.name).length > 0 || wo.actual_surface_m2 || wo.actual_sand_quantity;
-                        const sectionTitle = t('work_order_detail.team_leader_details.title', 'Équipe Davide (Confirmations & Quantités)');
-                        
+                        const consumedList = (wo.materials_consumed || []).filter(m => m.name);
+                        const hasConsumed = consumedList.length > 0 || Boolean(wo.actual_surface_m2) || Boolean(wo.actual_thickness_cm) || Boolean(wo.actual_sand_quantity);
+                        const sectionTitle = t('work_order_detail.team_leader_details.title', 'Exécution & Quantités');
+                        const estTotalSqm = (wo.volumes || []).reduce((acc, v) => acc + (parseFloat(v.quantity) || 0), 0);
+                        const realDiffSqm = (wo.actual_surface_m2 && estTotalSqm > 0) ? Math.round(parseFloat(wo.actual_surface_m2) - estTotalSqm) : null;
+
                         let selectedMats = [];
                         if (wo.volumes && wo.volumes.length > 0) {
                             wo.volumes.forEach(v => {
@@ -3691,129 +3886,147 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                             });
                         }
                         selectedMats = [...new Set(selectedMats)];
-                        
-                        return (
-                            <Section className="flex-1" icon={Wrench} title={sectionTitle} contentClassName="!p-3">
-                                            <div className="mb-4 pb-4 border-b border-slate-100 dark:border-slate-700">
-                                                <p className="text-[10px] whitespace-nowrap font-bold text-slate-400 uppercase tracking-wider mb-2">{t('work_order_detail.general_details.team_leader_short', 'Chef Équipe')}</p>
-                                                {wo.team_leader_confirmed_at ? (
-                                                    <div className="flex flex-col gap-1">
-                                                        <div className="flex items-center whitespace-nowrap shrink-0 gap-1.5">
-                                                            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                                                            <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase">{t('work_order_detail.status.confirmed', 'Confirmé')}</span>
-                                                        </div>
-                                                        <span className="text-xs text-slate-600 dark:text-slate-400 font-semibold pl-5">{fmtFull(wo.team_leader_confirmed_at)}</span>
-                                                    </div>
-                                                ) : (
-                                                    <div className="flex items-center whitespace-nowrap shrink-0 gap-1.5">
-                                                        <Circle className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
-                                                        <span className="text-xs font-semibold text-slate-400">{t('work_order_detail.status.awaiting_confirmation', 'En attente de confirmation')}</span>
-                                                    </div>
-                                                )}
-                                                {wo.team_leader_confirmation_note && (
-                                                    <div className="p-2 bg-slate-50 dark:bg-slate-700/50 rounded-xl mt-2">
-                                                        <p className="text-[10px] whitespace-nowrap font-bold text-slate-500 uppercase tracking-wider mb-1">{t('common.note', 'Note')}</p>
-                                                        <p className="text-xs text-slate-700 dark:text-slate-300">{wo.team_leader_confirmation_note}</p>
-                                                    </div>
-                                                )}
-                                            </div>
-                                            <div className="flex flex-col gap-3">
-                                                <div className="flex-1">
-                                                    <div className="flex items-center flex-wrap gap-2">
-                                                        <div className="flex items-center whitespace-nowrap shrink-0 gap-1.5">
-                                                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
-                                                            <p className="text-[10px] whitespace-nowrap font-bold text-slate-500 uppercase tracking-wider">{t('work_order_detail.materials_volumes.planned', 'Planifié / Estimé')}</p>
-                                                        </div>
-                                                        {(wo.volumes || []).length > 0 && (
-                                                            <>
-                                                                <div className="w-px h-3 bg-slate-200 dark:bg-slate-700"></div>
-                                                                <p className="text-[10px] whitespace-nowrap font-bold text-slate-500 uppercase tracking-wider">{t('work_order_detail.materials_volumes.works_volumes', 'Travaux / Volumes')}</p>
-                                                                <div className="flex items-center gap-2 flex-wrap">
-                                                                    {wo.volumes.map((v, i) => (
-                                                                        <div key={i} className="flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                                                            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{translateDynamicLabel(v.label)}</span>
-                                                                            <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">{v.quantity} {v.unit}</span>
-                                                                        </div>
-                                                                    ))}
-                                                                </div>
-                                                            </>
-                                                        )}
-                                                        {(wo.materials?.length > 0 || selectedMats.length > 0 || autoSandKg > 0) && (
-                                                            <>
-                                                                <div className="w-px h-3 bg-slate-200 dark:bg-slate-700"></div>
-                                                                <p className="text-[10px] whitespace-nowrap font-bold text-slate-500 uppercase tracking-wider">{t('work_order_detail.materials.required', 'Matériaux Requis')}</p>
-                                                                <div className="flex items-center gap-2 flex-wrap">
-                                                                    {(wo.materials || []).map((m, i) => (
-                                                                        <div key={`m-${i}`} className="flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                                                            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{translateDynamicLabel(m.name)}</span>
-                                                                            <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">{m.quantity} {m.unit}</span>
-                                                                        </div>
-                                                                    ))}
-                                                                    {selectedMats.map((mat, i) => (
-                                                                        <div key={`sel-${i}`} className="flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                                                            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{mat}</span>
-                                                                            <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200"></span>
-                                                                        </div>
-                                                                    ))}
-                                                                    {autoSandKg > 0 && (
-                                                                        <div className="flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-700/30 rounded-lg">
-                                                                            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">{t('work_order_detail.kpi.sand_est', 'Sable (estimé)')}</span>
-                                                                            <span className="text-[11px] font-bold text-amber-800 dark:text-amber-200">{(autoSandKg/1000).toFixed(1)} t</span>
-                                                                        </div>
-                                                                    )}
-                                                                </div>
-                                                            </>
-                                                        )}
-                                                    </div>
-                                            {!(wo.volumes?.length) && !(wo.materials?.length) && selectedMats.length === 0 && autoSandKg === 0 && (
-                                                <p className="text-sm text-slate-400 text-center py-4">{t('work_order_detail.materials.no_quantity', 'Aucune quantité enregistrée')}</p>
-                                            )}
-                                        
-                                                </div>
-                                                {hasConsumed ? (
-                                                    <>
-                                                        <div className="w-full h-px bg-slate-100 dark:bg-slate-700/50 my-1"></div>
-                                                        <div className="flex items-center flex-wrap gap-2 pt-1">
-                                                            <div className="flex items-center whitespace-nowrap shrink-0 gap-1.5">
-                                                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                                                <p className="text-[10px] whitespace-nowrap font-bold text-slate-500 uppercase tracking-wider">{t('work_order_detail.materials_volumes.consumed', 'RÉELLEMENT CONSOMMÉ')}</p>
-                                                            </div>
-                                                            <div className="flex items-center gap-2 flex-wrap">
-                                                                {wo.actual_surface_m2 && (
-                                                                    <div className="flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                                                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{t('work_order_detail.materials_volumes.confirmed_surface', 'Surface confirmée')}</span>
-                                                                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">{wo.actual_surface_m2} m²</span>
-                                                                    </div>
-                                                                )}
-                                                                
-                                                                {wo.actual_thickness_cm && (
-                                                                    <div className="flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                                                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{t('work_order_detail.materials_volumes.confirmed_thickness', 'Épaisseur confirmée')}</span>
-                                                                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">{(Math.round(parseFloat(wo.actual_thickness_cm) * 2) / 2).toFixed(1)} cm</span>
-                                                                    </div>
-                                                                )}
-                                                                
-                                                                {wo.actual_sand_quantity && (
-                                                                    <div className="flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                                                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{t('work_order_detail.materials_volumes.confirmed_sand', 'Sable')}</span>
-                                                                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">{wo.actual_sand_quantity} kg</span>
-                                                                    </div>
-                                                                )}
 
-                                                                {(wo.materials_consumed || []).filter(m => m.name).map((m, i) => (
-                                                                    <div key={i} className="flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg">
-                                                                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{m.name} {m.note && `(${m.note})`}</span>
-                                                                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">{m.quantity} {m.unit}</span>
-                                                                    </div>
-                                                                ))}
-                                                            </div>
-                                                        </div>
-                                                    </>
-                                                ) : (
-                                                    <div className="flex-1 hidden xl:block"></div>
+                        return (
+                            <Section
+                                className="flex-1"
+                                icon={Wrench}
+                                title={sectionTitle}
+                                headerRight={
+                                    wo.team_leader_confirmed_at ? (
+                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 whitespace-nowrap tabular-nums">
+                                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                            {t('work_order_detail.status.confirmed', 'Confirmé')} · {fmtTime(wo.team_leader_confirmed_at)}
+                                        </span>
+                                    ) : (
+                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200/80 dark:bg-zinc-800 dark:text-zinc-400 dark:border-zinc-700 whitespace-nowrap">
+                                            <Circle className="w-3 h-3 shrink-0" />
+                                            {t('work_order_detail.status.awaiting_confirmation', 'En attente')}
+                                        </span>
+                                    )
+                                }
+                                contentClassName="!p-4 flex flex-col gap-3"
+                            >
+                                {/* Clean 2-Column Side-by-Side Comparison: Estimat (Left) vs Real (Right) */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+                                    {/* Column 1: PLANIFICAT / ESTIMAT */}
+                                    <div className="min-w-0 rounded-xl bg-slate-50/90 dark:bg-zinc-900/70 border border-slate-200/70 dark:border-zinc-800 p-3 flex flex-col gap-2.5">
+                                        <div className="flex items-center gap-1.5">
+                                            <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
+                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                                                {t('work_order_detail.materials_volumes.planned', 'Planifié / Estimé')}
+                                            </span>
+                                        </div>
+
+                                        {(wo.volumes || []).length > 0 && (
+                                            <div className="space-y-1.5">
+                                                {wo.volumes.map((v, i) => (
+                                                    <div key={i} className="flex items-center justify-between gap-2 text-xs">
+                                                        <span className="font-semibold text-slate-600 dark:text-zinc-400 truncate">{translateDynamicLabel(v.label)}</span>
+                                                        <span className="font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                                            {v.quantity} {v.unit || 'm²'}{v.thickness ? ` · ${v.thickness} cm` : ''}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {(wo.materials?.length > 0 || selectedMats.length > 0 || autoSandKg > 0) && (
+                                            <div className="pt-2 border-t border-slate-200/70 dark:border-zinc-800 flex flex-wrap gap-1.5 mt-auto">
+                                                {(wo.materials || []).map((m, i) => (
+                                                    <span key={`m-${i}`} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 tabular-nums whitespace-nowrap">
+                                                        {translateDynamicLabel(m.name)} <strong className="font-bold">{m.quantity} {m.unit}</strong>
+                                                    </span>
+                                                ))}
+                                                {selectedMats.map((mat, i) => (
+                                                    <span key={`sel-${i}`} className="inline-flex items-center px-2 py-0.5 rounded-md bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 whitespace-nowrap">
+                                                        {mat}
+                                                    </span>
+                                                ))}
+                                                {autoSandKg > 0 && (
+                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums whitespace-nowrap">
+                                                        {t('work_order_detail.kpi.sand_est', 'Sable (estimé)')}: {(autoSandKg / 1000).toFixed(1)} t
+                                                    </span>
                                                 )}
                                             </div>
-                                        </Section>
+                                        )}
+
+                                        {!(wo.volumes?.length) && !(wo.materials?.length) && selectedMats.length === 0 && autoSandKg === 0 && (
+                                            <p className="text-xs text-slate-400 my-auto">{t('work_order_detail.materials.no_quantity', 'Aucune quantité enregistrée')}</p>
+                                        )}
+                                    </div>
+
+                                    {/* Column 2: REAL / CONFIRMAT ECHIPĂ */}
+                                    <div className={`min-w-0 rounded-xl p-3 flex flex-col gap-2.5 border ${
+                                        hasConsumed
+                                            ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/50'
+                                            : 'bg-slate-50/50 dark:bg-zinc-900/40 border-dashed border-slate-200 dark:border-zinc-800'
+                                    }`}>
+                                        <div className="flex items-center gap-1.5">
+                                            <span className={`w-2 h-2 rounded-full shrink-0 ${hasConsumed ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-zinc-600'}`} />
+                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                                                {t('work_order_detail.materials_volumes.consumed', 'Réel (Chef d’équipe)')}
+                                            </span>
+                                        </div>
+
+                                        {hasConsumed ? (
+                                            <div className="space-y-1.5">
+                                                {wo.actual_surface_m2 && (
+                                                    <div className="flex items-center justify-between gap-2 text-xs">
+                                                        <span className="font-semibold text-slate-600 dark:text-zinc-400">{t('work_order_detail.materials_volumes.confirmed_surface', 'Surface réelle')}</span>
+                                                        <span className="inline-flex items-center gap-1.5 font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                                                            {wo.actual_surface_m2} m²
+                                                            {realDiffSqm !== null && realDiffSqm !== 0 && (
+                                                                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${realDiffSqm > 0 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300'}`}>
+                                                                    {realDiffSqm > 0 ? `+${realDiffSqm}` : realDiffSqm}
+                                                                </span>
+                                                            )}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                {wo.actual_thickness_cm && (
+                                                    <div className="flex items-center justify-between gap-2 text-xs">
+                                                        <span className="font-semibold text-slate-600 dark:text-zinc-400">{t('work_order_detail.materials_volumes.confirmed_thickness', 'Épaisseur réelle')}</span>
+                                                        <span className="font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                                            {(Math.round(parseFloat(wo.actual_thickness_cm) * 2) / 2).toFixed(1)} cm
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                {wo.actual_sand_quantity && (
+                                                    <div className="flex items-center justify-between gap-2 text-xs">
+                                                        <span className="font-semibold text-slate-600 dark:text-zinc-400">{t('work_order_detail.materials_volumes.confirmed_sand', 'Sable')}</span>
+                                                        <span className="font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
+                                                            {Number(wo.actual_sand_quantity).toLocaleString('fr-FR')} kg
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                {consumedList.length > 0 && (
+                                                    <div className="pt-1.5 border-t border-emerald-200/50 dark:border-emerald-900/40 flex flex-wrap gap-1.5">
+                                                        {consumedList.map((m, i) => (
+                                                            <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 tabular-nums whitespace-nowrap">
+                                                                {m.name}{m.note ? ` (${m.note})` : ''}: <strong className="font-bold">{m.quantity} {m.unit}</strong>
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <div className="flex-1 flex flex-col items-center justify-center text-center py-3 gap-1">
+                                                <span className="text-xs font-semibold text-slate-400 dark:text-zinc-500">
+                                                    {t('work_order_detail.materials_volumes.awaiting_real', 'En attente de saisie terrain')}
+                                                </span>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {wo.team_leader_confirmation_note && (
+                                    <div className="px-3 py-2 bg-slate-50 dark:bg-zinc-900/60 border border-slate-200/70 dark:border-zinc-800 rounded-xl flex items-start gap-2">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 mt-0.5">{t('common.note', 'Note')}:</span>
+                                        <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">{wo.team_leader_confirmation_note}</p>
+                                    </div>
+                                )}
+                            </Section>
                         );
                     })()}
                 </div>
@@ -3958,9 +4171,12 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                     </Section>
                 );
             })()}
+            </>
+            )}
 
-{/* ── Fotografii ──────────────────────────────────────────────────── */}
+{/* ── TAB 3 (Part 2): Fotografii ──────────────────────────────────── */}
             <input type="file" ref={fileInputRef} onChange={handlePhotoUpload} accept="image/*" className="hidden" />
+            {activeDetailTab === 'media' && (
             <Section 
                 icon={Camera} 
                 title={`${t('work_order_detail.photos.title', 'Photos')} (${photos.length})`}
@@ -4095,6 +4311,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                     </div>
                 )}
             </Section>
+            )}
 
             {/* ── Modal Editare Calcul (focalizat) ─────────────────────────── */}
             {calcEditOpen && calcEditForm && createPortal(

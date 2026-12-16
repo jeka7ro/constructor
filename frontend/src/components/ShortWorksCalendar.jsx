@@ -1112,6 +1112,7 @@ export default function ShortWorksCalendar({
                     getOrderReminderState={getOrderReminderState}
                     onOpenReminderModal={handleOpenReminderModal}
                     todayPresence={todayPresence}
+                    orderDurationEstimates={orderDurationEstimates}
                     onOrderClick={(wo) => {
                         if (isSelectingForHolding) {
                             const dateStr = wo.start_date || wo.deadline_date;

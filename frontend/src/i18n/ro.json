@@ -845,7 +845,12 @@
     "gps_col_diff_km": "Diferență Km",
     "gps_other_truck": "Alt camion",
     "gps_no_data": "Nu există date GPS în intervalul selectat.",
-    "gps_loading": "Se calculează datele GPS Flespi..."
+    "gps_loading": "Se calculează datele GPS Flespi...",
+    "col_surface_est_real": "Suprafață (Est. / Real)",
+    "col_duration_est_real": "Durată șantier (Est. / Real)",
+    "est_short": "Est.",
+    "real_short": "Real",
+    "orders_short": "lucrări"
   },
   "auth": {
     "login": "Autentificare",
@@ -1840,7 +1845,8 @@
       "avg": "medie",
       "route": "Traseu",
       "round_trip": "dus-întors",
-      "base_dist": "Distance Base"
+      "base_dist": "Distance Base",
+      "total_ht": "Total HT"
     },
     "location": {
       "no_address": "Fără adresă specificată",
@@ -1881,7 +1887,9 @@
       "estimated_price": "PREȚ ESTIMATIV",
       "team_leader_short": "ȘEF ECHIPĂ",
       "client_beneficiary": "BENEFICIAR",
-      "quote_number": "Numéro de Devis"
+      "quote_number": "Nr. Deviz",
+      "client_language": "Limbă client",
+      "change_language": "Schimbă limba"
     },
     "measurements": {
       "title": "Măsurători & Volume",
@@ -1992,7 +2000,8 @@
       "title_no_consumed": "Cantități și materiale (estimate)",
       "confirmed_surface": "Suprafata confirmata",
       "confirmed_thickness": "Grosimea confirmata",
-      "confirmed_sand": "Sable"
+      "confirmed_sand": "Sable",
+      "awaiting_real": "În așteptare confirmare din teren"
     },
     "status": {
       "acknowledged_on": "A luat la cunoștință pe",
@@ -2063,7 +2072,7 @@
     "sync_prices_confirm": "Sigur doriți să resincronizați această comandă cu prețul global actual? Acest lucru va schimba permanent prețurile istorice ale comenzii.",
     "pdf_preview": "PREZENTARE GENERALĂ A CITATULUI",
     "team_leader_details": {
-      "title": "Équipe (Confirmations & Quantités)"
+      "title": "Execuție & Cantități"
     },
     "maps_not_loaded": "Google Maps non chargé.",
     "invalid_coords": "Coordonnées invalides pour le calcul.",
@@ -2097,6 +2106,12 @@
       "estimated_tonnage": "Estimat deviz",
       "manual_sand": "Introdus șef echipă",
       "not_read_yet": "Poză cu ecranul Bremat disponibilă, dar neanalizată încă de AI."
+    },
+    "tabs": {
+      "overview": "Execuție & Detalii",
+      "pricing": "Prețuri & Factură",
+      "media": "Poze & Documente",
+      "chat": "Chat Client"
     }
   },
   "admin_dashboard": {
@@ -2943,8 +2958,8 @@
     "from_base": "de la base",
     "no_orders_day": "Aucun chantier ce jour.",
     "none": "Fără materiale suplimentare",
-    "yes": "Oui",
-    "no": "Non"
+    "yes": "Da",
+    "no": "Nu"
   },
   "weather": {
     "location": "Météo locale",
@@ -3200,7 +3215,8 @@
     "pur_aspiration": "Aspiration",
     "pur_niveller": "Niveler",
     "pur_poncage": "Ponçage",
-    "pur_protection": "Protection"
+    "pur_protection": "Protection",
+    "surface_n": "Suprafață {{n}}"
   },
   "analytics": {
     "screed_table_title": "Tabel de calcul (șapă)",

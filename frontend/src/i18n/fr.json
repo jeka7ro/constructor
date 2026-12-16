@@ -876,7 +876,12 @@
     "gps_col_diff_km": "Différence Km",
     "gps_other_truck": "Autre camion",
     "gps_no_data": "Aucune donnée GPS sur la période sélectionnée.",
-    "gps_loading": "Calcul des données GPS Flespi..."
+    "gps_loading": "Calcul des données GPS Flespi...",
+    "col_surface_est_real": "Surface (Est. / Réel)",
+    "col_duration_est_real": "Durée chantier (Est. / Réel)",
+    "est_short": "Est.",
+    "real_short": "Réel",
+    "orders_short": "chantiers"
   },
   "auth": {
     "login": "Connexion",
@@ -1866,7 +1871,8 @@
       "avg": "moy.",
       "route": "Itinéraire",
       "round_trip": "aller-retour",
-      "base_dist": "Distance Base"
+      "base_dist": "Distance Base",
+      "total_ht": "Total HT"
     },
     "location": {
       "no_address": "Pas d'adresse",
@@ -1907,7 +1913,9 @@
       "estimated_price": "PRIX ESTIMÉ",
       "team_leader_short": "CHEF D'ÉQUIPE",
       "client_beneficiary": "BÉNÉFICIAIRE",
-      "quote_number": "Numéro de Devis"
+      "quote_number": "Numéro de Devis",
+      "client_language": "Langue client",
+      "change_language": "Changer la langue"
     },
     "measurements": {
       "title": "Mesures & Volumes",
@@ -2028,7 +2036,8 @@
       "no_quantities": "Aucune quantité enregistrée",
       "confirmed_surface": "Surface confirmée",
       "confirmed_thickness": "Épaisseur confirmée",
-      "confirmed_sand": "Sable"
+      "confirmed_sand": "Sable",
+      "awaiting_real": "En attente de saisie terrain"
     },
     "status": {
       "acknowledged_on": "A pris connaissance le",
@@ -2082,7 +2091,7 @@
       "materials": "Matériaux Sélectionnés (Calcul)"
     },
     "team_leader_details": {
-      "title": "Équipe (Confirmations & Quantités)"
+      "title": "Exécution & Quantités"
     },
     "calc_estimatif": "estimatif",
     "sync_prices_title": "Resynchroniser les prix avec les tarifs globaux actuels",
@@ -2123,6 +2132,12 @@
       "estimated_tonnage": "Estimé devis",
       "manual_sand": "Saisi chef d'équipe",
       "not_read_yet": "Photo d'écran Bremat disponible, mais pas encore analysée par IA."
+    },
+    "tabs": {
+      "overview": "Exécution & Détails",
+      "pricing": "Prix & Facture",
+      "media": "Photos & Documents",
+      "chat": "Chat Client"
     }
   },
   "admin_dashboard": {
@@ -3416,7 +3431,8 @@
     "pur_aspiration": "Aspiration",
     "pur_niveller": "Niveler",
     "pur_poncage": "Ponçage",
-    "pur_protection": "Protection"
+    "pur_protection": "Protection",
+    "surface_n": "Surface {{n}}"
   },
   "analytics": {
     "screed_table_title": "Tableau de Calcul (Chape)",

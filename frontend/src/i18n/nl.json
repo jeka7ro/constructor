@@ -805,7 +805,12 @@
     "gps_col_diff_km": "Verschil Km",
     "gps_other_truck": "Andere vrachtwagen",
     "gps_no_data": "Geen GPS-gegevens in de geselecteerde periode.",
-    "gps_loading": "Flespi GPS-gegevens berekenen..."
+    "gps_loading": "Flespi GPS-gegevens berekenen...",
+    "col_surface_est_real": "Oppervlakte (Gesch. / Echt)",
+    "col_duration_est_real": "Werftijd (Gesch. / Echt)",
+    "est_short": "Gesch.",
+    "real_short": "Echt",
+    "orders_short": "werven"
   },
   "auth": {
     "login": "Inloggen",
@@ -1792,7 +1797,8 @@
       "avg": "gemiddeld",
       "route": "Route",
       "round_trip": "retour",
-      "base_dist": "Distance Base"
+      "base_dist": "Distance Base",
+      "total_ht": "Totaal excl. BTW"
     },
     "location": {
       "no_address": "Geen adres",
@@ -1833,7 +1839,9 @@
       "estimated_price": "GESCHATTE PRIJS",
       "team_leader_short": "TEAMLEIDER",
       "client_beneficiary": "BEGUNSTIGDE",
-      "quote_number": "Numéro de Devis"
+      "quote_number": "Offertenummer",
+      "client_language": "Taal klant",
+      "change_language": "Taal wijzigen"
     },
     "measurements": {
       "title": "Metingen & Volumes",
@@ -1943,7 +1951,8 @@
       "no_quantities": "Geen hoeveelheid geregistreerd",
       "confirmed_surface": "Bevestigde oppervlakte",
       "confirmed_thickness": "Bevestigde dikte",
-      "confirmed_sand": "Zand"
+      "confirmed_sand": "Zand",
+      "awaiting_real": "Wacht op invoer op de werf"
     },
     "status": {
       "acknowledged_on": "Gelezen op",
@@ -1996,7 +2005,7 @@
       "materials": "Geselecteerde Materialen (Berekening)"
     },
     "team_leader_details": {
-      "title": "Équipe (Confirmations & Quantités)"
+      "title": "Uitvoering & Hoeveelheden"
     },
     "documents": {
       "title": "Documenten & Bestanden",
@@ -2044,6 +2053,12 @@
       "estimated_tonnage": "Geschat offerte",
       "manual_sand": "Ingevoerd ploegbaas",
       "not_read_yet": "Foto van Bremat-scherm beschikbaar, maar nog niet geanalyseerd door AI."
+    },
+    "tabs": {
+      "overview": "Uitvoering & Details",
+      "pricing": "Prijzen & Factuur",
+      "media": "Foto's & Documenten",
+      "chat": "Klantchat"
     }
   },
   "admin_dashboard": {
@@ -3192,7 +3207,8 @@
     "pur_aspiration": "Aspiration",
     "pur_niveller": "Niveler",
     "pur_poncage": "Ponçage",
-    "pur_protection": "Protection"
+    "pur_protection": "Protection",
+    "surface_n": "Oppervlakte {{n}}"
   },
   "invoicing": {
     "status_invoiced": "Gefactureerd",

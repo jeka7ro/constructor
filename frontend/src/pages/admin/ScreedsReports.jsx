@@ -15,6 +15,7 @@ import {
 } from 'recharts'
 import DataTable from '../../components/DataTable'
 import { buildQuoteItems } from '../../utils/priceCalculator'
+import { estimateOnSiteWorkMinutes, formatMinutesHM } from '../../utils/workDurationEstimator'
 
 const toLocalISO = (d) => {
     const tzOffset = d.getTimezoneOffset() * 60000
@@ -62,7 +63,8 @@ function extractCityFromAddress(address) {
 const _orderMetricsMemo = new Map()
 
 function extractOrderMetrics(wo, pricingSettings) {
-    const cacheKey = `${wo.id}:${wo.updated_at || ''}:${wo.is_invoiced ? 1 : 0}:${pricingSettings ? 'ps' : 'nops'}`
+    const woPricesObj = (wo.prices && typeof wo.prices === 'object') ? wo.prices : {}
+    const cacheKey = `${wo.id}:${wo.updated_at || ''}:${wo.is_invoiced ? 1 : 0}:${wo.actual_surface_m2 || ''}:${woPricesObj.gps_arrived_at || ''}:${woPricesObj.gps_departed_at || ''}:${woPricesObj.gps_duration_minutes || ''}:${pricingSettings ? 'ps' : 'nops'}`
     if (_orderMetricsMemo.has(cacheKey)) {
         return _orderMetricsMemo.get(cacheKey)
     }
@@ -70,6 +72,8 @@ function extractOrderMetrics(wo, pricingSettings) {
     let chapeSqm = 0
     let purSqm = 0
     let epsSqm = 0
+    let estSqmSum = 0
+    let realVolSqmSum = 0
     let weightedThicknessSum = 0
     let hasFoil = Boolean(wo.has_foil || wo.actual_has_foil)
     let hasMesh = Boolean(wo.has_mesh || wo.actual_has_mesh)
@@ -83,9 +87,13 @@ function extractOrderMetrics(wo, pricingSettings) {
 
     if (volumes.length > 0) {
         volumes.forEach(v => {
-            const qty = parseFloat(v.actual_quantity || v.quantity) || 0
-            const thick = parseFloat(v.actual_thickness || v.thickness) || 6
+            const estQty = parseFloat(v.quantity) || 0
+            const realQty = parseFloat(v.actual_quantity) || 0
+            const qty = estQty > 0 ? estQty : realQty
+            const thick = parseFloat(v.thickness || v.actual_thickness) || 6
             const lbl = String(v.label || '').toLowerCase()
+            if (estQty > 0) estSqmSum += estQty
+            if (realQty > 0) realVolSqmSum += realQty
             if (qty <= 0) return
 
             if (lbl.includes('pur') || lbl.includes('mousse')) {
@@ -102,8 +110,11 @@ function extractOrderMetrics(wo, pricingSettings) {
             }
         })
     } else {
-        const surf = parseFloat(wo.actual_surface_m2 || wo.surface_m2 || wo.surface_area) || 0
-        const thick = parseFloat(wo.actual_thickness_cm || wo.thickness_cm || wo.thickness) || 6
+        const estSurf = parseFloat(wo.surface_m2 || wo.surface_area) || 0
+        const realSurf = parseFloat(wo.actual_surface_m2) || 0
+        const surf = estSurf > 0 ? estSurf : realSurf
+        const thick = parseFloat(wo.thickness_cm || wo.thickness || wo.actual_thickness_cm) || 6
+        if (estSurf > 0) estSqmSum = estSurf
         if (surf > 0) {
             chapeSqm = surf
             weightedThicknessSum = surf * thick
@@ -114,7 +125,19 @@ function extractOrderMetrics(wo, pricingSettings) {
     }
 
     const totalSqm = chapeSqm + purSqm + epsSqm
+    const estimatedSqm = estSqmSum > 0 ? estSqmSum : totalSqm
+    const explicitActualSurface = parseFloat(wo.actual_surface_m2) || 0
+    const realSqm = explicitActualSurface > 0 ? explicitActualSurface : (realVolSqmSum > 0 ? realVolSqmSum : 0)
+    const hasRealSqm = realSqm > 0
     const avgThickness = chapeSqm > 0 ? (weightedThicknessSum / chapeSqm) : (parseFloat(wo.thickness_cm || wo.thickness) || 6)
+
+    // Estimated on-site work duration (same progressive engine as Calendar) vs Real GPS on-site duration saved in DB
+    const estimatedWorkMinutes = estimateOnSiteWorkMinutes(wo)
+    const gpsArrivedAt = woPricesObj.gps_arrived_at || null
+    const gpsDepartedAt = woPricesObj.gps_departed_at || null
+    const gpsDurationMinutes = (woPricesObj.gps_duration_minutes && Number(woPricesObj.gps_duration_minutes) > 0)
+        ? Math.round(Number(woPricesObj.gps_duration_minutes))
+        : 0
 
     // Sand (Tonnes)
     let sandTons = 0
@@ -225,6 +248,13 @@ function extractOrderMetrics(wo, pricingSettings) {
         purSqm,
         epsSqm,
         totalSqm,
+        estimatedSqm,
+        realSqm,
+        hasRealSqm,
+        estimatedWorkMinutes,
+        gpsArrivedAt,
+        gpsDepartedAt,
+        gpsDurationMinutes,
         avgThickness,
         sandTons,
         cementTons,
@@ -248,6 +278,13 @@ function extractOrderMetrics(wo, pricingSettings) {
 function summarizePeriod(items, teamsMap, unassignedLabel) {
     let totalOrders = items.length
     let totalSqm = 0
+    let totalEstimatedSqm = 0
+    let totalRealSqm = 0
+    let realSqmCount = 0
+    let totalEstWorkMinutes = 0
+    let totalRealDurationMinutes = 0
+    let gpsDurationCount = 0
+    let timedSqmSum = 0
     let chapeSqm = 0
     let purSqm = 0
     let epsSqm = 0
@@ -305,6 +342,17 @@ function summarizePeriod(items, teamsMap, unassignedLabel) {
 
     items.forEach(item => {
         totalSqm += item.totalSqm
+        totalEstimatedSqm += (item.estimatedSqm || item.totalSqm)
+        if (item.hasRealSqm && item.realSqm > 0) {
+            totalRealSqm += item.realSqm
+            realSqmCount += 1
+        }
+        totalEstWorkMinutes += (item.estimatedWorkMinutes || 0)
+        if (item.gpsDurationMinutes > 0) {
+            totalRealDurationMinutes += item.gpsDurationMinutes
+            gpsDurationCount += 1
+            timedSqmSum += (item.hasRealSqm && item.realSqm > 0 ? item.realSqm : (item.estimatedSqm || item.totalSqm))
+        }
         chapeSqm += item.chapeSqm
         purSqm += item.purSqm
         epsSqm += item.epsSqm
@@ -413,6 +461,13 @@ function summarizePeriod(items, teamsMap, unassignedLabel) {
                 color: tColor,
                 count: 0,
                 volume: 0,
+                estimatedSqm: 0,
+                realSqm: 0,
+                realSqmCount: 0,
+                estDurationMinutes: 0,
+                realDurationMinutes: 0,
+                gpsDurationCount: 0,
+                timedSqmSum: 0,
                 chape: 0,
                 pur: 0,
                 eps: 0,
@@ -427,6 +482,17 @@ function summarizePeriod(items, teamsMap, unassignedLabel) {
         const tm = byTeamMap[tName]
         tm.count += 1
         tm.volume += item.totalSqm
+        tm.estimatedSqm += (item.estimatedSqm || item.totalSqm)
+        if (item.hasRealSqm && item.realSqm > 0) {
+            tm.realSqm += item.realSqm
+            tm.realSqmCount += 1
+        }
+        tm.estDurationMinutes += (item.estimatedWorkMinutes || 0)
+        if (item.gpsDurationMinutes > 0) {
+            tm.realDurationMinutes += item.gpsDurationMinutes
+            tm.gpsDurationCount += 1
+            tm.timedSqmSum += (item.hasRealSqm && item.realSqm > 0 ? item.realSqm : (item.estimatedSqm || item.totalSqm))
+        }
         tm.chape += item.chapeSqm
         tm.pur += item.purSqm
         tm.eps += item.epsSqm
@@ -454,6 +520,15 @@ function summarizePeriod(items, teamsMap, unassignedLabel) {
                 count: tm.count,
                 activeDays,
                 volume: Math.round(tm.volume),
+                estimatedSqm: Math.round(tm.estimatedSqm),
+                realSqm: Math.round(tm.realSqm),
+                realSqmCount: tm.realSqmCount,
+                estDurationMinutes: Math.round(tm.estDurationMinutes),
+                avgEstDurationMinutes: tm.count > 0 ? Math.round(tm.estDurationMinutes / tm.count) : 0,
+                realDurationMinutes: Math.round(tm.realDurationMinutes),
+                gpsDurationCount: tm.gpsDurationCount,
+                avgRealDurationMinutes: tm.gpsDurationCount > 0 ? Math.round(tm.realDurationMinutes / tm.gpsDurationCount) : 0,
+                realSqmPerHour: tm.realDurationMinutes > 0 ? Number((tm.timedSqmSum / (tm.realDurationMinutes / 60)).toFixed(1)) : 0,
                 chape: Math.round(tm.chape),
                 pur: Math.round(tm.pur + tm.eps),
                 sand: Number(tm.sand.toFixed(1)),
@@ -538,6 +613,14 @@ function summarizePeriod(items, teamsMap, unassignedLabel) {
         completedCount,
         invoicedCount,
         totalSqm: Math.round(totalSqm),
+        totalEstimatedSqm: Math.round(totalEstimatedSqm),
+        totalRealSqm: Math.round(totalRealSqm),
+        realSqmCount,
+        totalEstWorkMinutes: Math.round(totalEstWorkMinutes),
+        totalRealDurationMinutes: Math.round(totalRealDurationMinutes),
+        gpsDurationCount,
+        avgRealDurationMinutes: gpsDurationCount > 0 ? Math.round(totalRealDurationMinutes / gpsDurationCount) : 0,
+        realSqmPerHour: totalRealDurationMinutes > 0 ? Number((timedSqmSum / (totalRealDurationMinutes / 60)).toFixed(1)) : 0,
         chapeSqm: Math.round(chapeSqm),
         purSqm: Math.round(purSqm),
         epsSqm: Math.round(epsSqm),
@@ -861,7 +944,7 @@ export default function ScreedsReports() {
     }, [currentStats.byDay, prevStats.byDay])
 
     const handleExportCSV = () => {
-        const headers = ['Deviz', 'Data', 'Oras', 'Client', 'Adresa', 'Echipa', 'Chape m2', 'PUR/EPS m2', 'Total m2', 'Grosime cm', 'Nisip T', 'Ciment T', 'Traseu KM', 'Valoare EUR']
+        const headers = ['Deviz', 'Data', 'Oras', 'Client', 'Adresa', 'Echipa', 'Chape m2', 'PUR/EPS m2', 'Estimat m2', 'Real m2', 'Grosime cm', 'Durata Est. (min)', 'Durata Reala GPS (min)', 'Interval GPS', 'Nisip T', 'Ciment T', 'Traseu KM', 'Valoare EUR']
         const rows = currentItems.map(i => [
             i.quoteNumber,
             i.date,
@@ -871,8 +954,12 @@ export default function ScreedsReports() {
             `"${String(i.teamName || unassignedLabel).replace(/"/g, '""')}"`,
             Math.round(i.chapeSqm),
             Math.round(i.purSqm + i.epsSqm),
-            Math.round(i.totalSqm),
+            Math.round(i.estimatedSqm || i.totalSqm),
+            i.hasRealSqm ? Math.round(i.realSqm) : '',
             i.avgThickness.toFixed(1),
+            i.estimatedWorkMinutes || '',
+            i.gpsDurationMinutes || '',
+            i.gpsArrivedAt ? `"${i.gpsArrivedAt}${i.gpsDepartedAt ? ' - ' + i.gpsDepartedAt : ' - LIVE'}"` : '',
             i.sandTons.toFixed(1),
             i.cementTons.toFixed(1),
             i.km.toFixed(1),
@@ -947,15 +1034,91 @@ export default function ScreedsReports() {
             )
         },
         {
-            key: 'volume',
-            label: t('reports.col_volume', 'Volume Turnat (m²)'),
+            key: 'estimatedSqm',
+            label: t('reports.col_surface_est_real', 'Surface (Est. / Réel)'),
+            sortable: true,
+            render: r => {
+                const diffSqm = (r.realSqmCount === r.count && r.realSqm > 0) ? (r.realSqm - r.estimatedSqm) : null
+                return (
+                    <div className="tabular-nums whitespace-nowrap">
+                        <div className="flex items-baseline gap-1.5">
+                            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400">
+                                {t('reports.est_short', 'Est.')}
+                            </span>
+                            <span className="font-extrabold text-slate-700 dark:text-slate-200 text-[15px]">
+                                {(r.estimatedSqm ?? r.volume).toLocaleString('fr-FR')} m²
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="text-[10.5px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                                {t('reports.real_short', 'Réel')}
+                            </span>
+                            {r.realSqm > 0 ? (
+                                <>
+                                    <span className="font-black text-emerald-700 dark:text-emerald-400 text-[16px]">
+                                        {r.realSqm.toLocaleString('fr-FR')} m²
+                                    </span>
+                                    {diffSqm !== null ? (
+                                        <span className={`text-[11px] font-extrabold px-1.5 py-0.5 rounded-full ${diffSqm >= 0 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'}`}>
+                                            {diffSqm >= 0 ? `+${diffSqm}` : diffSqm}
+                                        </span>
+                                    ) : (
+                                        <span className="text-[11px] font-semibold text-slate-400">
+                                            ({r.realSqmCount}/{r.count})
+                                        </span>
+                                    )}
+                                </>
+                            ) : (
+                                <span className="text-[13px] font-semibold text-slate-400">—</span>
+                            )}
+                        </div>
+                    </div>
+                )
+            }
+        },
+        {
+            key: 'realDurationMinutes',
+            label: t('reports.col_duration_est_real', 'Durée chantier (Est. / Réel)'),
             sortable: true,
             render: r => (
-                <div className="tabular-nums">
-                    <span className="font-black text-[color:var(--tenant-bg)] dark:text-sky-400 text-[17.5px]">{r.volume.toLocaleString('fr-FR')} m²</span>
-                    <span className="block text-[12.5px] font-semibold text-slate-500">
-                        Chape: {r.chape.toLocaleString('fr-FR')} m² {r.pur > 0 ? `• PUR: ${r.pur.toLocaleString('fr-FR')} m²` : ''}
-                    </span>
+                <div className="tabular-nums whitespace-nowrap">
+                    <div className="flex items-baseline gap-1.5">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400">
+                            {t('reports.est_short', 'Est.')}
+                        </span>
+                        <span className="font-bold text-slate-700 dark:text-slate-200 text-[14px]">
+                            {r.estDurationMinutes > 0 ? formatMinutesHM(r.estDurationMinutes) : '—'}
+                        </span>
+                        {r.avgEstDurationMinutes > 0 && (
+                            <span className="text-[11px] font-semibold text-slate-400">
+                                (Ø {formatMinutesHM(r.avgEstDurationMinutes)})
+                            </span>
+                        )}
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                            {t('reports.real_short', 'Réel')}
+                        </span>
+                        {r.realDurationMinutes > 0 ? (
+                            <>
+                                <span className="font-black text-slate-900 dark:text-white text-[15px]">
+                                    {formatMinutesHM(r.realDurationMinutes)}
+                                </span>
+                                {r.realSqmPerHour > 0 && (
+                                    <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
+                                        {r.realSqmPerHour} m²/h
+                                    </span>
+                                )}
+                                {r.gpsDurationCount < r.count && (
+                                    <span className="text-[11px] font-semibold text-slate-400">
+                                        ({r.gpsDurationCount}/{r.count})
+                                    </span>
+                                )}
+                            </>
+                        ) : (
+                            <span className="text-[13px] font-semibold text-slate-400">—</span>
+                        )}
+                    </div>
                 </div>
             )
         },
@@ -1079,23 +1242,101 @@ export default function ScreedsReports() {
             }
         },
         {
-            key: 'totalSqm',
-            label: 'Suprafață & Grosime',
+            key: 'estimatedSqm',
+            label: t('reports.col_surface_est_real', 'Surface (Est. / Réel)'),
             sortable: true,
-            render: r => (
-                <div className="tabular-nums">
-                    <span className="font-black text-slate-900 dark:text-white text-[16.5px]">
-                        {Math.round(r.totalSqm)} m² <span className="text-slate-400 font-bold">· {r.avgThickness.toFixed(1)} cm</span>
-                    </span>
-                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                        {r.chapeSqm > 0 && <span className="text-[11.5px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">Chape {Math.round(r.chapeSqm)}m²</span>}
-                        {r.purSqm > 0 && <span className="text-[11.5px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">PUR {Math.round(r.purSqm)}m²</span>}
-                        {r.hasFiber && <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">FIBRĂ</span>}
-                        {r.hasFoil && <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">FILM</span>}
-                        {r.hasMesh && <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700">PLASĂ</span>}
+            render: r => {
+                const estVal = Math.round(r.estimatedSqm || r.totalSqm)
+                const realVal = r.hasRealSqm ? Math.round(r.realSqm) : null
+                const diff = realVal !== null ? (realVal - estVal) : null
+                return (
+                    <div className="tabular-nums">
+                        <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400">
+                                {t('reports.est_short', 'Est.')}
+                            </span>
+                            <span className="font-extrabold text-slate-800 dark:text-slate-100 text-[15px]">
+                                {estVal} m² <span className="text-slate-400 font-bold text-[13px]">· {r.avgThickness.toFixed(1)} cm</span>
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 whitespace-nowrap">
+                            <span className="text-[10.5px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                                {t('reports.real_short', 'Réel')}
+                            </span>
+                            {realVal !== null ? (
+                                <>
+                                    <span className="font-black text-emerald-700 dark:text-emerald-400 text-[15.5px]">
+                                        {realVal} m²
+                                    </span>
+                                    {diff !== 0 && (
+                                        <span className={`text-[11px] font-extrabold px-1.5 py-0.5 rounded-full ${diff > 0 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'}`}>
+                                            {diff > 0 ? `+${diff} m²` : `${diff} m²`}
+                                        </span>
+                                    )}
+                                </>
+                            ) : (
+                                <span className="text-[12.5px] font-semibold text-slate-400">—</span>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                            {r.chapeSqm > 0 && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">Chape {Math.round(r.chapeSqm)}m²</span>}
+                            {r.purSqm > 0 && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">PUR {Math.round(r.purSqm)}m²</span>}
+                            {r.hasFiber && <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">FIBRĂ</span>}
+                            {r.hasFoil && <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">FILM</span>}
+                            {r.hasMesh && <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700">PLASĂ</span>}
+                        </div>
                     </div>
-                </div>
-            )
+                )
+            }
+        },
+        {
+            key: 'gpsDurationMinutes',
+            label: t('reports.col_duration_est_real', 'Durée chantier (Est. / Réel)'),
+            sortable: true,
+            render: r => {
+                const effSqm = r.hasRealSqm ? r.realSqm : (r.estimatedSqm || r.totalSqm)
+                const rate = (r.gpsDurationMinutes > 0 && effSqm > 0) ? (effSqm / (r.gpsDurationMinutes / 60)).toFixed(1) : null
+                return (
+                    <div className="tabular-nums whitespace-nowrap">
+                        <div className="flex items-baseline gap-1.5">
+                            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400">
+                                {t('reports.est_short', 'Est.')}
+                            </span>
+                            <span className="font-bold text-slate-700 dark:text-slate-200 text-[13.5px]">
+                                {r.estimatedWorkMinutes > 0 ? `~${formatMinutesHM(r.estimatedWorkMinutes)}` : '—'}
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="text-[10.5px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                                {t('reports.real_short', 'Réel')}
+                            </span>
+                            {r.gpsDurationMinutes > 0 ? (
+                                <>
+                                    <span className="font-black text-slate-900 dark:text-white text-[14.5px]">
+                                        {formatMinutesHM(r.gpsDurationMinutes)}
+                                    </span>
+                                    {rate && (
+                                        <span className="text-[11px] font-bold text-sky-600 dark:text-sky-400">
+                                            {rate} m²/h
+                                        </span>
+                                    )}
+                                </>
+                            ) : r.gpsArrivedAt ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10.5px] font-black">
+                                    {r.gpsArrivedAt} · LIVE
+                                </span>
+                            ) : (
+                                <span className="text-[12.5px] font-semibold text-slate-400">—</span>
+                            )}
+                        </div>
+                        {r.gpsArrivedAt && r.gpsDepartedAt && (
+                            <span className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                                {r.gpsArrivedAt} → {r.gpsDepartedAt}
+                            </span>
+                        )}
+                    </div>
+                )
+            }
         },
         {
             key: 'sandTons',
@@ -1639,17 +1880,23 @@ export default function ScreedsReports() {
                                     </div>
                                 </div>
                             </div>
-                            <div className="my-2 flex items-baseline gap-2.5 tabular-nums">
-                                <div className="text-[26px] font-black text-slate-950 dark:text-white tracking-tight leading-none whitespace-nowrap">
-                                    {currentStats.totalSqm.toLocaleString('fr-FR')} <span className="text-[15px] font-bold text-slate-400">m²</span>
+                            <div className="my-2 flex items-baseline gap-2.5 tabular-nums flex-wrap">
+                                <div className="text-[24px] font-black text-slate-950 dark:text-white tracking-tight leading-none whitespace-nowrap">
+                                    <span className="text-[11px] font-bold uppercase text-slate-400 mr-1">{t('reports.est_short', 'Est.')}</span>
+                                    {(currentStats.totalEstimatedSqm ?? currentStats.totalSqm).toLocaleString('fr-FR')} <span className="text-[14px] font-bold text-slate-400">m²</span>
                                 </div>
-                                <span className="text-[13.5px] font-extrabold text-[color:var(--tenant-bg)] whitespace-nowrap">
-                                    ({currentStats.totalOrders} lucrări)
+                                <span className="text-[13px] font-extrabold text-[color:var(--tenant-bg)] whitespace-nowrap">
+                                    ({currentStats.totalOrders} {t('reports.orders_short', 'chantiers')})
                                 </span>
                             </div>
-                            <div className="flex items-center justify-between text-[12.5px] font-semibold text-slate-500 tabular-nums">
-                                <span>Medie: <strong className="text-slate-900 dark:text-white">{currentStats.avgSqmPerOrder} m²/lucrare</strong></span>
-                                <span>Nisip: <strong className="text-amber-600">{currentStats.totalSand} T</strong></span>
+                            <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-slate-500 tabular-nums flex-wrap">
+                                <span className="whitespace-nowrap">
+                                    {t('reports.real_short', 'Réel')}: <strong className="text-emerald-700 dark:text-emerald-400">{currentStats.totalRealSqm > 0 ? `${currentStats.totalRealSqm.toLocaleString('fr-FR')} m²` : '—'}</strong>
+                                </span>
+                                <span className="whitespace-nowrap">
+                                    GPS: <strong className="text-slate-900 dark:text-white">{currentStats.totalRealDurationMinutes > 0 ? formatMinutesHM(currentStats.totalRealDurationMinutes) : '—'}</strong>
+                                    {currentStats.realSqmPerHour > 0 ? <strong className="text-sky-600 dark:text-sky-400 ml-1">({currentStats.realSqmPerHour} m²/h)</strong> : null}
+                                </span>
                             </div>
                         </div>
 

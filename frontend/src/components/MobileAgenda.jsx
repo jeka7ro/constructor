@@ -5,6 +5,7 @@ import WeatherWidget from './WeatherWidget';
 import { format, addDays, startOfWeek, isSameDay, isSameWeek, subWeeks, addWeeks, parseISO } from 'date-fns';
 import { ro, fr } from 'date-fns/locale';
 import { useTranslation } from 'react-i18next';
+import { formatEstimatedEndClock, parseHHMMToMinutes } from '../utils/workDurationEstimator';
 
 
 function haversineDistance(lat1, lon1, lat2, lon2) {
@@ -54,10 +55,173 @@ function OsrmDistance({ lat1, lon1, lat2, lon2, label }) {
     return <span>• {distance} km {label}</span>;
 }
 
-export default function MobileAgenda({ orders, onOrderClick, currentDate, setCurrentDate, isHistory = false, showTeamName = true, isPartner = false, getOrderReminderState, onOpenReminderModal, todayPresence = null }) {
+export default function MobileAgenda({ orders, onOrderClick, currentDate, setCurrentDate, isHistory = false, showTeamName = true, isPartner = false, getOrderReminderState, onOpenReminderModal, todayPresence = null, orderDurationEstimates = null }) {
     const { t, i18n } = useTranslation();
     const isFrench = i18n.language === 'fr';
     const locale = isFrench ? fr : ro;
+
+    // Unified 1:1 status + estimated time row (matches Desktop ShortWorksCalendar cards)
+    const renderStatusAndTimeRow = (wo, dateStr, compact = false) => {
+        const isCompleted = wo.status === 'completed';
+        const isCancelled = wo.status === 'cancelled';
+        const woDateStrOnly = (wo.start_date || wo.deadline_date || dateStr || '').split('T')[0];
+        const todayStrOnly = format(new Date(), 'yyyy-MM-dd');
+        const isOrderToday = woDateStrOnly === todayStrOnly;
+        const isFuture = Boolean(woDateStrOnly && woDateStrOnly > todayStrOnly);
+        const isPast = Boolean(woDateStrOnly && woDateStrOnly < todayStrOnly);
+
+        const rawGpsPres = (isOrderToday && todayPresence) ? todayPresence[String(wo.id)] : null;
+        const gpsPres = rawGpsPres && (rawGpsPres.state === 'at_site' || rawGpsPres.state === 'departed' || (!isCompleted && rawGpsPres.state === 'en_route'))
+            ? rawGpsPres
+            : null;
+        const showWaitingTodayPill = isOrderToday && !gpsPres && !isCompleted && wo.status !== 'done' && !isCancelled;
+        const durEst = orderDurationEstimates ? orderDurationEstimates[String(wo.id)] : null;
+
+        // 1. TODAY — GPS LIVE / EN ROUTE / DEPARTED / WAITING (URMEAZĂ)
+        if (gpsPres || showWaitingTodayPill) {
+            if (!gpsPres && showWaitingTodayPill) {
+                return (
+                    <div className={`flex items-center justify-between gap-1.5 min-w-0 ${compact ? 'mt-1' : ''}`}>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none whitespace-nowrap">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white/90" />
+                            <span>{t('planning.gps_waiting_pill', 'À venir')}</span>
+                        </span>
+                        {durEst && durEst.cardTotalMinutes > 0 && (
+                            <span
+                                className={`inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums whitespace-nowrap truncate ${
+                                    durEst.exceedsLegalWindow
+                                        ? 'px-1.5 py-0.5 rounded-full bg-rose-600 text-white leading-none'
+                                        : 'text-slate-700 dark:text-slate-200'
+                                }`}
+                            >
+                                {durEst.exceedsLegalWindow ? (
+                                    <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                ) : (
+                                    <Clock className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                                )}
+                                <span>~{durEst.formattedTotal}</span>
+                            </span>
+                        )}
+                    </div>
+                );
+            }
+
+            if (gpsPres.state === 'en_route') {
+                const kmVal = Math.round(gpsPres.estimated_road_km ?? gpsPres.distance_km ?? 0);
+                return (
+                    <div className={`flex items-center justify-between gap-1.5 min-w-0 ${compact ? 'mt-1' : ''}`}>
+                        <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none tabular-nums whitespace-nowrap">
+                            <span className="relative flex h-2 w-2 shrink-0">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85" />
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
+                            </span>
+                            <span>{t('planning.gps_en_route', 'En route')}{kmVal > 0 ? ` · ~${kmVal} km` : ''}</span>
+                        </span>
+                        {!compact && durEst && durEst.cardTotalMinutes > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap shrink-0">
+                                <Clock className="w-2.5 h-2.5 opacity-75" />
+                                <span>~{durEst.formattedTotal}</span>
+                            </span>
+                        )}
+                    </div>
+                );
+            }
+
+            if (gpsPres.state === 'at_site') {
+                const estFinishClock = (gpsPres.arrived_at && durEst?.workMinutes > 0)
+                    ? formatEstimatedEndClock(durEst.workMinutes, parseHHMMToMinutes(gpsPres.arrived_at))
+                    : null;
+                const liveSpan = gpsPres.arrived_at
+                    ? (estFinishClock ? `${gpsPres.arrived_at} → ~${estFinishClock}` : gpsPres.arrived_at)
+                    : (estFinishClock ? `~${estFinishClock}` : '');
+                return (
+                    <div className={`flex items-center justify-between gap-1.5 min-w-0 ${compact ? 'mt-1' : ''}`}>
+                        <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none whitespace-nowrap">
+                            <span className="relative flex h-2 w-2 shrink-0">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85" />
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
+                            </span>
+                            <span>LIVE</span>
+                        </span>
+                        {liveSpan && (
+                            <span className="text-[10.5px] font-extrabold text-slate-800 dark:text-slate-100 tabular-nums whitespace-nowrap truncate">
+                                {liveSpan}
+                            </span>
+                        )}
+                    </div>
+                );
+            }
+
+            if (gpsPres.state === 'departed') {
+                const timeSpan = (gpsPres.arrived_at && gpsPres.departed_at)
+                    ? `${gpsPres.arrived_at}–${gpsPres.departed_at}`
+                    : (gpsPres.arrived_at || '');
+                return (
+                    <div className={`flex items-center justify-between gap-1.5 min-w-0 ${compact ? 'mt-1' : ''}`}>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9.5px] font-black uppercase tracking-wide shadow-xs shrink-0 leading-none whitespace-nowrap">
+                            <Check className="w-2.5 h-2.5 stroke-[3.2]" />
+                            <span>{t('planning.gps_done_pill', 'Fait')}</span>
+                        </span>
+                        {timeSpan && (
+                            <span className="text-[10.5px] font-bold text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap truncate">
+                                {timeSpan}
+                            </span>
+                        )}
+                    </div>
+                );
+            }
+        }
+
+        // 2. FUTURE — Estimated duration + legal window alert
+        if (isFuture && !isCompleted && wo.status !== 'done' && !isCancelled && durEst && durEst.cardTotalMinutes > 0) {
+            return (
+                <div className={`flex items-center justify-between gap-1.5 min-w-0 ${compact ? 'mt-1' : ''}`}>
+                    <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold tabular-nums leading-none whitespace-nowrap ${
+                            durEst.exceedsLegalWindow
+                                ? 'bg-rose-600 text-white shadow-xs'
+                                : 'bg-white/85 dark:bg-slate-800/85 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700'
+                        }`}
+                    >
+                        {durEst.exceedsLegalWindow ? (
+                            <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                        ) : (
+                            <Clock className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                        )}
+                        <span>~{durEst.formattedTotal}</span>
+                    </span>
+                    {!compact && durEst.estimatedEndClock && (
+                        <span className={`text-[10px] font-bold tabular-nums whitespace-nowrap ${durEst.exceedsLegalWindow ? 'text-rose-600 dark:text-rose-400' : 'text-slate-600 dark:text-slate-300'}`}>
+                            → ~{durEst.estimatedEndClock}
+                        </span>
+                    )}
+                </div>
+            );
+        }
+
+        // 3. PAST — Saved persistent GPS arrival/departure from DB (0 extra calls)
+        if (isPast && wo.prices?.gps_arrived_at) {
+            const arr = wo.prices.gps_arrived_at;
+            const dep = wo.prices.gps_departed_at;
+            const durMin = wo.prices.gps_duration_minutes;
+            const durStr = durMin ? `${Math.floor(durMin / 60)}h ${String(durMin % 60).padStart(2, '0')}m` : null;
+            return (
+                <div className={`flex items-center justify-between gap-1.5 min-w-0 ${compact ? 'mt-1' : ''}`}>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-600/90 text-white text-[9.5px] font-bold tabular-nums leading-none whitespace-nowrap">
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        <span>{dep ? `${arr} → ${dep}` : arr}</span>
+                    </span>
+                    {!compact && durStr && (
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                            {durStr}
+                        </span>
+                    )}
+                </div>
+            );
+        }
+
+        return null;
+    };
 
     const [viewMode, setViewMode] = useState(() => {
         try { return localStorage.getItem('mobile_agenda_view') || 'jour'; } catch { return 'jour'; }
@@ -433,6 +597,9 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                                 </div>
                                                             </div>
 
+                                                            {/* Live GPS Status Pill + Estimated Finish / Duration Row (1:1 with Desktop) */}
+                                                            {renderStatusAndTimeRow(wo, dateStr, false)}
+
                                                             {/* Middle Row: Client Name + Volumes on Left, WhatsApp Rappel Button on Right (directly above Google Maps direction icon) */}
                                                             <div className="flex items-center justify-between gap-2">
                                                                 <div className="min-w-0 flex-1 flex flex-col gap-1">
@@ -651,6 +818,8 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                         <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate leading-tight">
                                                             {clientName}
                                                         </div>
+                                                        {/* Live GPS Status Pill + Time (Semaine Mobile) */}
+                                                        {renderStatusAndTimeRow(wo, dateStr, true)}
                                                         {/* Time */}
                                                         {wo.start_time && (
                                                             <div className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1">
@@ -667,7 +836,7 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                                     
                                                                     let shortLabel = (v.label || `Chape ${idx === 0 ? '' : idx + 1}`).trim();
                                                                     if (shortLabel.toLowerCase().includes('izola')) {
-                                                                        shortLabel = 'Izolație';
+                                                                        shortLabel = t('work_order_detail.insulation', 'Isolation');
                                                                     } else {
                                                                         shortLabel = shortLabel.replace(/surface/i, 'Chape').replace(/volum/i, 'Chape').trim();
                                                                         if (shortLabel.toLowerCase() === 'chape 1') shortLabel = 'Chape';

@@ -1,5 +1,78 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-16 12:12 — Fix Duplicate WhatsApp (Lock Atomic PostgreSQL + Prod-Only) & Tracking Separat Macara (`Grue`) Calibrat din Flespi
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`backend/app/services/gps_site_presence.py`:**
+    - **Eliminare definitivă duplicate WhatsApp (2 straturi):**
+      1. `_is_prod_whatsapp_allowed()`: trimiterea automată WhatsApp GPS este permisă **exclusiv** pe `RAILWAY_ENVIRONMENT=production` (serverul local de pe Mac nu mai poate trimite niciodată mesaje pe grupul live).
+      2. `_claim_gps_whatsapp_slot(db, wo_id, slot_key, today_str)`: lock atomic în PostgreSQL (`UPDATE ... WHERE COALESCE(prices::jsonb->>:skey,'') <> :today RETURNING id`) — zero duplicate chiar la restarturi Railway sau instanțe multiple.
+    - **Separare completă Macara (`Grue Alexei` / `Grue Ionel`) de echipele de șapă:**
+      - `_today_presence` (șapă) ignoră macaralele (`not is_crane`, cu excepția lucrărilor alocate explicit unei macarale) — macaraua nu mai suprascrie statusul/orele echipei de șapă.
+      - `_today_crane_presence` urmărește independent fiecare macara (`<= 0.8 km` sosire, `> 1.5 km` plecare, cursa `#2+` după pauză `>= 15 min`), cu filtru `>= 5 min` contra trecerilor în tranzit.
+      - `_estimate_crane_finish_clock`: calibrat direct pe **45 de vizite reale Flespi** ale macaralelor (ex. `60 m² → ~50 min`, `150 m² → ~1h 15m`, `250 m² → ~1h 30m`, `500 m² → ~2h 10m`, cursă alimentare `#2+ → ~45 min`; niciodată 9 ore).
+  - **`backend/app/services/whatsapp_service.py`:** format dedicat de mesaj WhatsApp pentru macara (`🏗️ Macaraua a ajuns / a plecat de pe șantier`, `+ cursa #2` la alimentare, `Plecare estimată macara`).
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + teste unitare calibrare macara & gardă prod-only **PASS** + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 22:34 — Activare Live WhatsApp GPS Grup (Railway + DB) & Redesign `WorkOrderDetail` Varianta A (4 Tab-uri Apple Tahoe)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Railway (`pontaj-digital-api` / `production`) & DB (`saas_app.organizations`):**
+    - Setat `WHATSAPP_ADMIN_GROUP_ID=120363427568793073@g.us` în Railway prin CLI.
+    - Activat `gps_notify_group_all = TRUE` și `gps_notify_group_id = '120363427568793073@g.us'` (+ fereastra `07:00–20:00`) pe `davidechape` în baza de date (aprobat explicit).
+  - **`frontend/src/pages/admin/WorkOrderDetail.jsx` + `i18n/{ro,fr,nl,en,de}.json`:**
+    - Unificat banda KPI de desktop într-o singură bară Apple continuă cu 6 coloane (**Echipă · Materiale · Suprafață + Real · Grosime + Real · Distanță · Total HT clicabil**).
+    - Păstrată 100% intactă secțiunea blocată **Hartă + Vreme în stânga** și Toolbar-ul actual.
+    - Adăugat **Apple Segmented Control cu 4 tab-uri** sub hartă (înălțimea paginii scăzută de la ~3200px la `1488px`):
+      1. `Execuție & Detalii` (Detalii Generale + Planificare & GPS + Execuție Estimat/Real + Date Bremat)
+      2. `Prețuri & Factură` (badge cu total HT · Calcul Cost + PDF Preview + Billtobox)
+      3. `Poze & Documente` (badge cu nr. fișiere · Fotografii + Documente)
+      4. `Chat Client` (badge cu nr. mesaje · chat aerisit dedicat)
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` (`5.51s`) + Playwright pe toate 4 tab-urile (`1366×900` & `390×844`, 0 erori) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 21:39 — Redesign Apple Inset Grouped: `Detalii Generale` în `WorkOrderDetail.jsx`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/pages/admin/WorkOrderDetail.jsx` + `i18n/{ro,fr,nl,en,de}.json`:**
+    - Rearanjat complet cardul **Detalii Generale** în 4 benzi curate Apple Inset Grouped:
+      1. Header pe un singur rând aliniat cu *Chat cu clientul* (`#NrDeviz`, `● Planificat`, `● Facturat/Nefacturat`, `Billtobox`).
+      2. Card unitar **Client, Contact & Limbă** (nume, tip client/construcție, CUI, telefon clicabil, email, buton WhatsApp Rappel + selector limbă inline tradus corect).
+      3. Strip cronologic 3 carduri egale (**Dată deviz + Sursă**, **Dată aproximativă**, **Confirmat echipă**).
+      4. Suprafețe + carduri echilibrate **Confirmare Beneficiar** (eliminat textul contradictoriu roșu pulsant `DATA INTERVENȚIEI ACCEPTATĂ` când nu era confirmat) și **Street View (Destinație)** încadrat curat.
+    - Eliminat amestecul FR/RO din `ro.json` (`general.yes/no` → `Da/Nu`, `quote_number` → `Nr. Deviz`, `materials.surface_n` → `Suprafață {{n}}`, `client_language` → `Limbă client`).
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` + Playwright (`1366×900` & `390×844`, `0px` overflow, 0 erori JS) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 21:35 — Redesign Apple Inset Grouped: `Planificare & Echipă` + `Execuție & Cantități` în `WorkOrderDetail.jsx`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/pages/admin/WorkOrderDetail.jsx` + `i18n/{ro,fr,nl,en,de}.json`:**
+    - **Card Stânga (`Planificare & Echipă`):** mutat echipa (cu bulină de culoare + plăcuța vehiculului doar când există, eliminând blocul gol `VEHICUL —`) ca pastilă în header; organizat orarul într-un strip curat cu 3 carduri Inset (`Orar planificat`, `Orar real GPS: 06:31 → 09:23`, `Durată pe șantier: 2h 52m` + `Est. ~3h 15m`) și traseu compact pe un rând cu total km aliniat în dreapta.
+    - **Card Dreapta (`Execuție & Cantități`):** eliminat complet spațiul alb gol și blocul redundant `Șef Echipă` (mutat ca pastilă `✓ Confirmat` / `○ În așteptare` în header); layout simetric 2 coloane Inset **Estimat** (stânga) vs **Real** (dreapta, cu diferență `±m²`); corectat titlul din `ro.json` (nu mai era în franceză).
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` (`5.42s`) + captură & verificare vizuală Playwright (`1366×900` & `390×844`, `0px` overflow, 0 erori JS) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 17:58 — Rapoarte (`ScreedsReports.jsx`): Suprafață & Durată pe Șantier **Estimat → Real**
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/pages/admin/ScreedsReports.jsx` + `i18n/{ro,fr,nl,en,de}.json`:**
+    - Separat complet **`estimatedSqm`** (strict din deviz/planificare) de **`realSqm`** (strict confirmat de șeful de echipă în `actual_surface_m2` / `actual_quantity`) și adăugat **`estimatedWorkMinutes`** (din `estimateOnSiteWorkMinutes`) vs **`gpsDurationMinutes`** + **`gpsArrivedAt` → `gpsDepartedAt`** citite direct din `wo.prices` (0 apeluri extra Flespi).
+    - **Tabel Echipe (`teamColumns`):** coloanele **`Suprafață (Est. / Real)`** (cu diferență / nr. lucrări confirmate) și **`Durată șantier (Est. / Real)`** (cu randament real **`m²/h`**).
+    - **Tabel Lucrări (`orderColumns`):** **`Suprafață (Est. / Real)`** (cu badge `±m²`) și **`Durată șantier (Est. / Real)`** (`~Est.` + `Real` + interval GPS `06:31 → 09:23` sau `LIVE` + `m²/h`).
+    - **Card KPI Șantiere & Export CSV:** afișat clar **Est.** deasupra și **Real** + **GPS total (`m²/h`)** dedesubt; adăugate coloanele `Estimat m²`, `Real m²`, `Durată Est.`, `Durată Reală GPS`, `Interval GPS` în CSV.
+- **Fișiere:** `frontend/src/pages/admin/ScreedsReports.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` (`5.21s`) + Playwright live `/admin/reports` (`1280×900` & `390×844`, `0px` overflow) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-15 16:48 — Sincronizare 1:1 Carduri Mobile (`MobileAgenda.jsx`) cu Status Live GPS & Timpi Estimați
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`frontend/src/components/ShortWorksCalendar.jsx`:** Transmis `orderDurationEstimates` către `<MobileAgenda />`.
+  - **`frontend/src/components/MobileAgenda.jsx`:** Adăugat `renderStatusAndTimeRow` în ambele moduri mobile (`Jour` și `Semaine`), identic 1:1 cu desktop-ul: pastile animate **`LIVE`** + `06:05 → ~21:05`, **`În drum · ~X km`**, **`Urmează / À venir`** + `~3h 21m` (cu alertă roșie depășire program), **`Fait`** (`06:31–09:23`), durată estimată pe viitor și ore GPS salvate din DB pe trecut. Eliminat string-ul hardcodat `'Izolație'`.
+- **Fișiere:** `frontend/src/components/MobileAgenda.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `npm run build` (`5.81s`) + Playwright mobil `390×844` (`Jour` + `Semaine`, `0px` overflow, verificare vizuală screenshot) + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-15 14:35 — Sidebar Flotant la Hover (PC) & Bară Dreaptă Slim `56px` ↔ Extinsă (Planning)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
