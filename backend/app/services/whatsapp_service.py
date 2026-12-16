@@ -1308,12 +1308,11 @@ def send_gps_site_presence_whatsapp(
                 eh = int(estimated_work_minutes) // 60
                 em = int(estimated_work_minutes) % 60
                 est_dur_str = f" (~{eh}h {em:02d}m)" if eh > 0 else f" (~{em} min)"
-            est_label = "Plecare estimată macara" if is_crane else "Finalizare estimată"
+            est_label = "Plecare estimată" if is_crane else "Finalizare estimată"
             est_line = f"\n⏱️ {est_label} : *~{estimated_finish_at}*{est_dur_str}"
         if is_crane:
             body = (
-                f"🏗️ *Macaraua a ajuns pe șantier*\n"
-                f"🏗️ Macara : *{team_or_vehicle_name}*{visit_suffix}\n"
+                f"🏗️ *{team_or_vehicle_name}{visit_suffix} a ajuns pe șantier*\n"
                 f"🏢 Client : *{client_name}*"
                 f"{addr_line}"
                 f"{time_line}"
@@ -1346,8 +1345,7 @@ def send_gps_site_presence_whatsapp(
         time_line = f"\n🕐 {' · '.join(times)}{dur_str}" if times else ""
         if is_crane:
             body = (
-                f"🏗️ *Macaraua a plecat de pe șantier*\n"
-                f"🏗️ Macara : *{team_or_vehicle_name}*{visit_suffix}\n"
+                f"🏗️ *{team_or_vehicle_name}{visit_suffix} a plecat de pe șantier*\n"
                 f"🏢 Client : *{client_name}*"
                 f"{addr_line}"
                 f"{time_line}"

@@ -1,5 +1,17 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-16 14:24 — Format Final Mesaj WhatsApp Grue (Direct pe Primul Rând)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Actualizat formatul mesajelor Grue în `backend/app/services/whatsapp_service.py` conform aprobării utilizatorului: direct `🏗️ *{team_or_vehicle_name}{visit_suffix} a ajuns / a plecat de pe șantier*` pe primul rând (fără al doilea rând redundant). Trimis 1 mesaj de test pe grup.
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + test live WhatsApp pe grup (`Sent=True`) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-16 12:36 — Mesaj WhatsApp Macara Simplificat la „Grue”
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Înlocuit formulările `Macaraua` / `Macara :` cu `Grue` (`🏗️ *Grue a ajuns pe șantier*`, `🏗️ *Grue a plecat de pe șantier*`, `🏗️ *Grue Alexei*`, `Plecare estimată`) în `backend/app/services/whatsapp_service.py`.
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Build / Teste:** `py_compile` + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-16 12:12 — Fix Duplicate WhatsApp (Lock Atomic PostgreSQL + Prod-Only) & Tracking Separat Macara (`Grue`) Calibrat din Flespi
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
