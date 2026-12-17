@@ -1,7 +1,7 @@
 import MobileAgenda from "./MobileAgenda";
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, MapPin, Hand, Sun, CloudSun, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudSnow, CloudLightning, Loader2, AlertTriangle, Edit2, Trash2, Plus, CheckCircle2, Maximize2, Minimize2, Scan, Shrink, Truck, Building2, Star, Search, X, Move, Layers, MessageCircle, Send, Check, CheckCheck, Copy } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, MapPin, Hand, Sun, CloudSun, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudSnow, CloudLightning, Loader2, AlertTriangle, Edit2, Trash2, Plus, CheckCircle2, Maximize2, Minimize2, Scan, Shrink, Truck, Building2, Star, Search, X, Move, Layers, MessageCircle, Send, Check, CheckCheck, Copy, Share2 } from 'lucide-react';
 import { format, addDays, startOfWeek, isSameDay, isSameWeek } from 'date-fns';
 import { ro, enUS, nl, fr, de } from 'date-fns/locale';
 import { useNavigate } from 'react-router-dom';
@@ -177,6 +177,7 @@ export default function ShortWorksCalendar({
     const [remindedOrderIds, setRemindedOrderIds] = useState(new Set());
     const [confirmedOrderIds, setConfirmedOrderIds] = useState(new Set());
     const [unconfirmedOrderIds, setUnconfirmedOrderIds] = useState(new Set());
+    const [copiedQuickLiveLink, setCopiedQuickLiveLink] = useState(false);
 
     const getHistorySinceLastDateChange = (dateHistory) => {
         if (!Array.isArray(dateHistory)) return { currentHist: [], lastChangeTs: null };
@@ -314,7 +315,11 @@ export default function ShortWorksCalendar({
     };
 
     const getLiveTrackUrl = (wo, langCode) => {
-        const trackKey = wo?.token || wo?.id;
+        const rawToken = (wo?.token || '').trim();
+        if (rawToken.length >= 10) {
+            return `https://davidechape.pontaj.app/t/${rawToken.slice(0, 10)}?lang=${langCode}`;
+        }
+        const trackKey = rawToken || wo?.id;
         return `https://davidechape.pontaj.app/track/${trackKey}?lang=${langCode}`;
     };
 
@@ -330,6 +335,54 @@ export default function ShortWorksCalendar({
         return `Bonjour ${clientName},\n\nNotre équipe est en route vers votre chantier ! 🚛\n\nSuivez l'arrivée de notre camion en direct sur la carte (lien temporaire, valable uniquement aujourd'hui jusqu'à l'arrivée) :\n${trackUrl}\n\nCordialement,\nL'équipe Davide Chape`;
     };
 
+    const isLiveLinkEligibleToday = (wo) => {
+        if (!wo) return false;
+        if (['completed', 'done', 'cancelled'].includes(wo.status)) return false;
+        const woDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0];
+        const todayStr = format(new Date(), 'yyyy-MM-dd');
+        if (woDateStr !== todayStr) return false;
+        const gpsState = todayPresence?.[String(wo.id)]?.state;
+        if (gpsState === 'at_site' || gpsState === 'departed') return false;
+        if (wo.prices?.gps_arrived_at || wo.prices?.gps_departed_at) return false;
+        return true;
+    };
+
+    const handleQuickCopyLiveLink = async (wo, langCode) => {
+        const url = getLiveTrackUrl(wo, langCode);
+        try {
+            await navigator.clipboard.writeText(url);
+        } catch {
+            const ta = document.createElement('textarea');
+            ta.value = url;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+        }
+        setCopiedQuickLiveLink(true);
+        setTimeout(() => setCopiedQuickLiveLink(false), 2200);
+        showToast(t('planning.live_link_copied', 'Lien live copié !'), 'success');
+    };
+
+    const handleQuickShareLiveLink = async (wo, langCode) => {
+        const msg = buildLiveTrackMessage(wo, langCode);
+        const clientName = (wo.client_name && wo.client_name !== 'None') ? wo.client_name : (wo.title || 'Client');
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+            try {
+                await navigator.share({
+                    title: `Davide Chape — ${clientName}`,
+                    text: msg,
+                });
+                return;
+            } catch (err) {
+                if (err?.name === 'AbortError') return;
+            }
+        }
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+    };
+
     const handleOpenReminderModal = (wo, e) => {
         e.stopPropagation();
         e.preventDefault();
@@ -339,6 +392,7 @@ export default function ShortWorksCalendar({
         const todayStr = format(new Date(), 'yyyy-MM-dd');
         const { isConfirmed } = getOrderReminderState(wo);
         const initMode = (woDateStr === todayStr && isConfirmed) ? 'live_track' : 'reminder';
+        setCopiedQuickLiveLink(false);
         setReminderLang(initLang);
         setReminderMode(initMode);
         setReminderText(initMode === 'live_track' ? buildLiveTrackMessage(wo, initLang) : buildReminderMessage(wo, initLang));
@@ -2540,6 +2594,47 @@ export default function ShortWorksCalendar({
                                     </span>
                                 )}
                             </div>
+
+                            {/* Quick 1-Tap Live Track Bar (today's unarrived orders — works even without client phone) */}
+                            {isLiveLinkEligibleToday(reminderModalOrder) && (
+                                <div className="mt-3 p-2.5 rounded-[14px] bg-sky-500/10 dark:bg-sky-500/15 border border-sky-500/25 flex flex-col gap-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-sky-900 dark:text-sky-200 tracking-tight min-w-0">
+                                            <MapPin className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                            <span className="truncate">{t('planning.quick_live_link_title', 'Lien Live Client (suivi camion)')}</span>
+                                        </span>
+                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/85 dark:bg-slate-800 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-700/60 uppercase shrink-0">
+                                            {reminderLang.toUpperCase()}
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleQuickCopyLiveLink(reminderModalOrder, reminderLang)}
+                                            className={`h-9 px-2.5 rounded-[10px] text-[12px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer border ${
+                                                copiedQuickLiveLink
+                                                    ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
+                                                    : 'bg-white dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-200/90 dark:border-slate-700 shadow-2xs'
+                                            }`}
+                                        >
+                                            {copiedQuickLiveLink ? <Check className="w-3.5 h-3.5 stroke-[2.6] shrink-0" /> : <Copy className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />}
+                                            <span className="truncate">
+                                                {copiedQuickLiveLink
+                                                    ? t('planning.live_link_copied_short', 'Copié !')
+                                                    : t('planning.copy_live_link', 'Copier le lien')}
+                                            </span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleQuickShareLiveLink(reminderModalOrder, reminderLang)}
+                                            className="h-9 px-2.5 rounded-[10px] text-[12px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 shadow-2xs"
+                                        >
+                                            <Share2 className="w-3.5 h-3.5 shrink-0" />
+                                            <span className="truncate">{t('planning.share_live_whatsapp', 'Partager / WhatsApp')}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Live Status Banner + Manual Confirmation Toggle */}
                             {(() => {

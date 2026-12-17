@@ -1260,10 +1260,25 @@ def send_gps_site_presence_whatsapp(
     job_total=None,
     is_crane: bool = False,
     crane_visit_num: int = 1,
+    next_client_name: str = "",
+    next_client_city: str = "",
+    next_public_token: str = "",
+    next_client_language: str = "fr",
+    est_surface_m2=None,
+    est_thickness_cm=None,
+    actual_surface_m2=None,
+    sand_tons=None,
+    real_km=None,
+    est_km=None,
 ) -> bool:
     """
-    Sends a concise Romanian WhatsApp notification to the internal group when a chape team
+    Sends a compact Romanian WhatsApp notification to the internal group when a chape team
     or crane (Grue) arrives at ('at_site') or departs from ('departed') a today's work order by GPS.
+    Uses compact short links (/g/, /w/, /t/) and includes:
+      - Chape arrival: estimated m² + thickness, sand tons, real vs estimated km, arrival + estimated finish
+      - Chape departure: actual m² (or estimated fallback), arrival -> departure + duration, next client short live link
+      - Grue arrival: real km only (no surface/sand), arrival + estimated departure
+      - Grue departure: arrival -> departure + duration
     """
     instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
     api_token = os.getenv("ULTRAMSG_API_TOKEN")
@@ -1278,89 +1293,146 @@ def send_gps_site_presence_whatsapp(
     if not formatted_target:
         return False
 
-    base_url = (os.getenv("FRONTEND_URL") or "https://davidechape.pontaj.app").strip().rstrip("/")
-    job_seq_line = ""
-    if not is_crane and job_index and job_total and int(job_total) >= 1:
-        job_seq_line = f"\n📋 Lucrarea : *{int(job_index)} din {int(job_total)}*"
-    clean_phone = (client_phone or "").strip()
-    phone_line = f"\n📞 Contact : {clean_phone}" if (clean_phone and not is_crane) else ""
-    addr_line = f"\n📍 Adresă : {site_address}" if site_address else ""
+    def _fmt_num(val) -> str:
+        try:
+            f = float(val)
+        except (ValueError, TypeError):
+            return ""
+        return f"{int(round(f))}" if abs(f - round(f)) < 0.05 else f"{f:.1f}"
 
-    gps_link = f"{base_url}/admin/tracking?vehicle={vehicle_id}" if vehicle_id else f"{base_url}/admin/tracking"
-    links_parts = [f"🛰️ GPS Live : {gps_link}"]
-    if work_order_id:
-        links_parts.append(f"📄 Deviz / Lucrare : {base_url}/admin/work-orders/{work_order_id}")
-    clean_token = (public_token or "").strip()
-    if clean_token and not is_crane:
-        raw_lang = (client_language or "fr").strip().lower()
-        track_lang = raw_lang if raw_lang in ("fr", "nl", "en", "de") else "fr"
-        links_parts.append(f"📍 Link Live Client : {base_url}/track/{clean_token}?lang={track_lang}")
+    base_url = (os.getenv("FRONTEND_URL") or "https://davidechape.pontaj.app").strip().rstrip("/")
+    vid_clean = (vehicle_id or "").strip()
+    wo_clean = (work_order_id or "").strip()
+
+    gps_link = f"{base_url}/g/{vid_clean[:8]}" if len(vid_clean) >= 8 else f"{base_url}/admin/tracking"
+    links_parts = [f"🛰️ GPS : {gps_link}"]
+    if len(wo_clean) >= 8:
+        links_parts.append(f"📄 Deviz : {base_url}/w/{wo_clean[:8]}")
+    elif wo_clean:
+        links_parts.append(f"📄 Deviz : {base_url}/admin/work-orders/{wo_clean}")
     links_block = "\n\n" + "\n".join(links_parts)
 
+    # Next client compact live tracking link — ONLY on chape departure when team has another job today
+    next_client_block = ""
+    clean_next_token = (next_public_token or "").strip()
+    if event_type != "at_site" and not is_crane and clean_next_token:
+        next_name_clean = (next_client_name or "Client").strip()
+        next_city_clean = (next_client_city or "").strip()
+        city_part = f" ({next_city_clean})" if next_city_clean else ""
+        short_next_url = f"{base_url}/t/{clean_next_token[:10]}" if len(clean_next_token) >= 10 else f"{base_url}/track/{clean_next_token}"
+        next_client_block = (
+            f"\n\n⏭️ *Următorul client : {next_name_clean}*{city_part}\n"
+            f"📍 Live Client : {short_next_url}"
+        )
+
+    raw_team = (team_or_vehicle_name or "").strip()
+    team_headline = raw_team if raw_team.lower().startswith("echip") else f"Echipa {raw_team}"
     visit_suffix = f" (cursa #{int(crane_visit_num)})" if (is_crane and crane_visit_num and int(crane_visit_num) >= 2) else ""
+    seq_suffix = f" ({int(job_index)}/{int(job_total)})" if (not is_crane and job_index and job_total and int(job_total) >= 1) else ""
+
+    clean_addr = (site_address or "").strip()
+    client_addr_line = f"🏢 *{client_name}* · {clean_addr}" if clean_addr else f"🏢 *{client_name}*"
+    clean_phone = (client_phone or "").strip()
+    phone_line = f"\n📞 {clean_phone}" if (clean_phone and not is_crane) else ""
+
+    est_m2_str = _fmt_num(est_surface_m2) if (est_surface_m2 is not None and float(est_surface_m2 or 0) > 0) else ""
+    est_th_str = _fmt_num(est_thickness_cm) if (est_thickness_cm is not None and float(est_thickness_cm or 0) > 0) else ""
+    act_m2_str = _fmt_num(actual_surface_m2) if (actual_surface_m2 is not None and float(actual_surface_m2 or 0) > 0) else ""
+    sand_str = _fmt_num(sand_tons) if (sand_tons is not None and float(sand_tons or 0) > 0) else ""
+    real_km_val = float(real_km) if (real_km is not None and float(real_km or 0) >= 0.5) else None
+    est_km_val = float(est_km) if (est_km is not None and float(est_km or 0) >= 0.5) else None
 
     if event_type == "at_site":
-        time_line = f"\n🕐 Sosire : *{arrived_at}*" if arrived_at else ""
-        est_line = ""
+        # Compact time line: arrival + estimated finish/departure
+        time_parts = []
+        if arrived_at:
+            time_parts.append(f"Sosire *{arrived_at}*")
         if estimated_finish_at:
             est_dur_str = ""
             if estimated_work_minutes and estimated_work_minutes > 0:
                 eh = int(estimated_work_minutes) // 60
                 em = int(estimated_work_minutes) % 60
                 est_dur_str = f" (~{eh}h {em:02d}m)" if eh > 0 else f" (~{em} min)"
-            est_label = "Plecare estimată" if is_crane else "Finalizare estimată"
-            est_line = f"\n⏱️ {est_label} : *~{estimated_finish_at}*{est_dur_str}"
+            est_label = "Plecare est." if is_crane else "Est. final"
+            time_parts.append(f"{est_label} *~{estimated_finish_at}*{est_dur_str}")
+        time_line = f"\n🕐 {' · '.join(time_parts)}" if time_parts else ""
+
         if is_crane:
+            # Crane: NO surface/sand, ONLY real driven km
+            km_line = f"\n🛣️ *{_fmt_num(real_km_val)} km* real" if real_km_val is not None else ""
             body = (
-                f"🏗️ *{team_or_vehicle_name}{visit_suffix} a ajuns pe șantier*\n"
-                f"🏢 Client : *{client_name}*"
-                f"{addr_line}"
+                f"🏗️ *{raw_team}{visit_suffix} a ajuns pe șantier*\n"
+                f"{client_addr_line}"
+                f"{km_line}"
                 f"{time_line}"
-                f"{est_line}"
                 f"{links_block}"
             )
         else:
+            # Chape: estimated surface + sand on 1 compact line, real vs estimated km on 1 line
+            spec_parts = []
+            if est_m2_str:
+                th_part = f" ({est_th_str} cm)" if est_th_str else ""
+                spec_parts.append(f"📐 *{est_m2_str} m²* est.{th_part}")
+            if sand_str:
+                spec_parts.append(f"⏳ *{sand_str} t* nisip")
+            spec_line = f"\n{' · '.join(spec_parts)}" if spec_parts else ""
+
+            km_line = ""
+            if real_km_val is not None and est_km_val is not None:
+                km_line = f"\n🛣️ *{_fmt_num(real_km_val)} km* real (est. {_fmt_num(est_km_val)} km)"
+            elif real_km_val is not None:
+                km_line = f"\n🛣️ *{_fmt_num(real_km_val)} km* real"
+            elif est_km_val is not None:
+                km_line = f"\n🛣️ *{_fmt_num(est_km_val)} km* est."
+
             body = (
-                f"🟢 *Echipa a ajuns pe șantier*\n"
-                f"👷 Echipă : *{team_or_vehicle_name}*"
-                f"{job_seq_line}\n"
-                f"🏢 Client : *{client_name}*"
-                f"{phone_line}"
-                f"{addr_line}"
+                f"🟢 *{team_headline} a ajuns pe șantier*{seq_suffix}\n"
+                f"{client_addr_line}"
+                f"{spec_line}"
+                f"{km_line}"
                 f"{time_line}"
-                f"{est_line}"
+                f"{phone_line}"
                 f"{links_block}"
             )
     else:
-        times = []
-        if arrived_at:
-            times.append(f"Sosire {arrived_at}")
-        if departed_at:
-            times.append(f"Plecare {departed_at}")
         dur_str = ""
         if duration_minutes and duration_minutes > 0:
             hrs = int(duration_minutes) // 60
             mins = int(duration_minutes) % 60
             dur_str = f" ({hrs}h {mins:02d}m)" if hrs > 0 else f" ({mins} min)"
-        time_line = f"\n🕐 {' · '.join(times)}{dur_str}" if times else ""
+        if arrived_at and departed_at:
+            time_line = f"\n🕐 *{arrived_at} → {departed_at}*{dur_str}"
+        elif departed_at:
+            time_line = f"\n🕐 Plecare *{departed_at}*{dur_str}"
+        elif arrived_at:
+            time_line = f"\n🕐 Sosire *{arrived_at}*{dur_str}"
+        else:
+            time_line = ""
+
         if is_crane:
             body = (
-                f"🏗️ *{team_or_vehicle_name}{visit_suffix} a plecat de pe șantier*\n"
-                f"🏢 Client : *{client_name}*"
-                f"{addr_line}"
+                f"🏗️ *{raw_team}{visit_suffix} a plecat de pe șantier*\n"
+                f"{client_addr_line}"
                 f"{time_line}"
                 f"{links_block}"
             )
         else:
+            # Chape departure: actual surface if entered by team lead, else estimated surface
+            surf_line = ""
+            if act_m2_str:
+                est_ref = f" (est. {est_m2_str} m²)" if est_m2_str else ""
+                surf_line = f"\n📐 *{act_m2_str} m² real*{est_ref}"
+            elif est_m2_str:
+                surf_line = f"\n📐 *{est_m2_str} m² est.*"
+
             body = (
-                f"✅ *Echipa a plecat de pe șantier*\n"
-                f"👷 Echipă : *{team_or_vehicle_name}*"
-                f"{job_seq_line}\n"
-                f"🏢 Client : *{client_name}*"
-                f"{phone_line}"
-                f"{addr_line}"
+                f"✅ *{team_headline} a plecat de pe șantier*{seq_suffix}\n"
+                f"{client_addr_line}"
+                f"{surf_line}"
                 f"{time_line}"
+                f"{phone_line}"
                 f"{links_block}"
+                f"{next_client_block}"
             )
 
     url = f"https://api.ultramsg.com/{instance_id}/messages/chat"

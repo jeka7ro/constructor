@@ -1,5 +1,36 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-17 09:46 — Mesaj WhatsApp Compact (m² Est/Real, Nisip, KM Reali vs Estimați, Grue doar KM) + Linkuri Scurte (`/g/`, `/w/`, `/t/`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Linkuri scurte proprii (`0 €`, fără servicii externe):**
+    - Backend (`backend/app/api/public_work_orders.py`): adăugat `GET /api/short/{kind}/{code}` (`g` -> `/admin/tracking?vehicle=<uuid>`, `w` -> `/admin/work-orders/<uuid>`, `t` -> `/track/<token>?lang=<lang>`, doar rută relativă fără date personale/prețuri).
+    - Frontend (`frontend/src/pages/public/ShortRedirect.jsx`, `frontend/src/App.jsx`): adăugate rutele `/g/:code`, `/w/:code`, `/t/:code` cu redirect instant; actualizat `getLiveTrackUrl` în `ShortWorksCalendar.jsx` și `WorkOrderDetail.jsx` să genereze linkul scurt `/t/<10chars>?lang=...`.
+  - **Metrici & KM reali GPS (`backend/app/services/gps_site_presence.py`):**
+    - Calculat km reali parcurși pe segmentul curent din fluxul GPS existent (`_accumulate_vehicle_km`, 0 apeluri Flespi suplimentare; resetat la plecarea de pe fiecare șantier).
+    - Extrase `est_surface_m2`, `est_thickness_cm`, `actual_surface_m2`, `sand_tons`, `est_km` și `real_km` pentru fiecare alertă.
+  - **Format WhatsApp compact (`backend/app/services/whatsapp_service.py`):**
+    - **Sosire șapă:** titlu compact cu `(1/2)`, client + adresă pe 1 rând, `📐 m² est. (cm) · ⏳ t nisip`, `🛣️ km real (est. km)`, `🕐 Sosire · Est. final`, linkuri scurte `/g/` și `/w/`.
+    - **Plecare șapă:** `📐 m² real (est. ...)` dacă șeful a introdus suprafața reală (altfel `m² est.`), `🕐 HH:MM → HH:MM (durată)`, linkuri scurte + `⏭️ Următorul client` cu link scurt `/t/`.
+    - **Grue:** fără suprafață/nisip — la sosire doar `🛣️ km real` + ore + linkuri scurte.
+- **Fișiere:** `backend/app/api/public_work_orders.py`, `backend/app/services/gps_site_presence.py`, `backend/app/services/whatsapp_service.py`, `frontend/src/pages/public/ShortRedirect.jsx`, `frontend/src/App.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + 5/5 formate WhatsApp + 4/4 teste API `/api/short` + Playwright E2E `/t/` redirect (0 erori JS) + `npm run build` (5.20s) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-16 16:25 — Mesaj WhatsApp Compact + Link Următorul Client la Plecare + Copy/Share 1-Tap Live Link (Local)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Backend (`whatsapp_service.py`, `gps_site_presence.py`):**
+    - Titlu echipă șapă pe un singur rând (`🟢 *Echipa Badea a ajuns pe șantier*` / `✅ *Echipa Badea a plecat de pe șantier*`, fără rândul duplicat `👷 Echipă : ...`).
+    - Eliminat `📍 Link Live Client` din mesajele de sosire și plecare ale lucrării curente.
+    - La plecarea unei echipe de șapă (`departed`), sistemul caută automat următoarea lucrare nevizitată de azi a aceleiași echipe și atașează la final: `⏭️ *Următorul client : <Nume>* (<Oraș>)` + `📍 Link Live Client următor : https://davidechape.pontaj.app/track/<token>?lang=<lang>`.
+  - **Frontend (`ShortWorksCalendar.jsx`, `WorkOrderDetail.jsx`, `i18n/{fr,ro,nl,en,de}.json`):**
+    - În modalul WhatsApp (atât din Planning desktop/mobil, cât și din pagina de Detalii), pentru lucrările de azi la care echipa nu a ajuns încă, adăugată bara rapidă **`Lien Live Client (suivi camion)`** cu 2 butoane 1-tap: **`Copiază link`** (URL curat + bifă `✓`) și **`Share / WhatsApp`** (Share Sheet nativ pe mobil / chooser WhatsApp pe desktop — funcționează și fără telefon salvat pe comandă).
+    - În toolbar-ul din `WorkOrderDetail.jsx`, adăugat buton circular doar cu iconiță (`Share2` / `Check`) pentru copiere/partajare 1-tap a link-ului live (vizibil doar pe lucrările deschise de azi înainte de sosire).
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `backend/app/services/gps_site_presence.py`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + 4/4 aserțiuni format mesaje PASS + `npm run build` (5.14s) + Audit Gatekeeper 🟢 VERDE 6/6 + Playwright desktop/mobile (`overflow=0px`, `js_errors=0`)
+
 ### 2026-12-16 14:24 — Format Final Mesaj WhatsApp Grue (Direct pe Primul Rând)
 - **Autor:** Antigravity
 - **Ce s-a făcut:** Actualizat formatul mesajelor Grue în `backend/app/services/whatsapp_service.py` conform aprobării utilizatorului: direct `🏗️ *{team_or_vehicle_name}{visit_suffix} a ajuns / a plecat de pe șantier*` pe primul rând (fără al doilea rând redundant). Trimis 1 mesaj de test pe grup.

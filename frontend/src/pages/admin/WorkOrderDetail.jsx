@@ -386,6 +386,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
         setTimeout(() => setToast({ message: null, type: 'success' }), 3000)
     }
     const [copiedLink, setCopiedLink] = useState(false)
+    const [copiedLiveTrack, setCopiedLiveTrack] = useState(false)
     const [showReminderModal, setShowReminderModal] = useState(false)
     const [reminderLang, setReminderLang] = useState('fr')
     const [reminderMode, setReminderMode] = useState('reminder') // 'reminder' | 'live_track'
@@ -475,7 +476,11 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
     }
 
     const getLiveTrackUrl = (orderObj, langCode) => {
-        const trackKey = orderObj?.token || orderObj?.id
+        const rawToken = (orderObj?.token || '').trim()
+        if (rawToken.length >= 10) {
+            return `https://davidechape.pontaj.app/t/${rawToken.slice(0, 10)}?lang=${langCode}`
+        }
+        const trackKey = rawToken || orderObj?.id
         return `https://davidechape.pontaj.app/track/${trackKey}?lang=${langCode}`
     }
 
@@ -489,6 +494,76 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
             return `Hello ${clientName},\n\nOur team is on the way to your site! 🚛\n\nTrack our truck's arrival live on the map (temporary link, valid today only until arrival):\n${trackUrl}\n\nBest regards,\nThe Davide Chape Team`
         }
         return `Bonjour ${clientName},\n\nNotre équipe est en route vers votre chantier ! 🚛\n\nSuivez l'arrivée de notre camion en direct sur la carte (lien temporaire, valable uniquement aujourd'hui jusqu'à l'arrivée) :\n${trackUrl}\n\nCordialement,\nL'équipe Davide Chape`
+    }
+
+    const isLiveTrackEligibleToday = (() => {
+        if (!wo || wo.is_quote) return false
+        if (['completed', 'done', 'cancelled'].includes(wo.status)) return false
+        const woDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0]
+        if (!woDateStr) return false
+        const now = new Date()
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+        if (woDateStr !== todayStr) return false
+        if (gpsArrival?.arrived || wo.prices?.gps_arrived_at || wo.prices?.gps_departed_at) return false
+        return true
+    })()
+
+    const copyTextFallback = async (text) => {
+        try {
+            await navigator.clipboard.writeText(text)
+        } catch {
+            const ta = document.createElement('textarea')
+            ta.value = text
+            ta.style.position = 'fixed'
+            ta.style.opacity = '0'
+            document.body.appendChild(ta)
+            ta.select()
+            document.execCommand('copy')
+            document.body.removeChild(ta)
+        }
+    }
+
+    const handleQuickLiveTrackAction = async () => {
+        if (!wo) return
+        const rawLang = (wo.client_language || 'fr').toLowerCase().split('-')[0].trim()
+        const langCode = ['fr', 'nl', 'en'].includes(rawLang) ? rawLang : 'fr'
+        const url = getLiveTrackUrl(wo, langCode)
+        const msg = buildLiveTrackMessage(wo, langCode)
+        const clientName = (wo.client_name && wo.client_name !== 'None') ? wo.client_name : (wo.title || 'Client')
+        const isMobileDevice = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)')?.matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''))
+        if (isMobileDevice && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+            try {
+                await navigator.share({
+                    title: `Davide Chape — ${clientName}`,
+                    text: msg,
+                })
+                return
+            } catch (err) {
+                if (err?.name === 'AbortError') return
+            }
+        }
+        await copyTextFallback(url)
+        setCopiedLiveTrack(true)
+        setTimeout(() => setCopiedLiveTrack(false), 2500)
+        showToast(t('planning.live_link_copied', 'Lien live copié !'), 'success')
+    }
+
+    const handleShareLiveTrackFromModal = async (langCode) => {
+        if (!wo) return
+        const msg = buildLiveTrackMessage(wo, langCode)
+        const clientName = (wo.client_name && wo.client_name !== 'None') ? wo.client_name : (wo.title || 'Client')
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+            try {
+                await navigator.share({
+                    title: `Davide Chape — ${clientName}`,
+                    text: msg,
+                })
+                return
+            } catch (err) {
+                if (err?.name === 'AbortError') return
+            }
+        }
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer')
     }
 
     const handleOpenReminderModal = () => {
@@ -2063,6 +2138,20 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                 title={t('planning.send_email_btn', 'Envoyer Notification')}
                             >
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+                            </button>
+                        )}
+                        {isLiveTrackEligibleToday && (
+                            <button
+                                type="button"
+                                onClick={handleQuickLiveTrackAction}
+                                className={`flex items-center justify-center w-9.5 h-9.5 rounded-full transition-colors shrink-0 shadow-2xs cursor-pointer border ${
+                                    copiedLiveTrack
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 border-sky-400/80 dark:border-sky-700 hover:bg-sky-50 dark:hover:bg-sky-950/60'
+                                }`}
+                                title={t('planning.quick_live_link_tooltip', 'Copier / partager le lien live client (suivi camion)')}
+                            >
+                                {copiedLiveTrack ? <Check className="w-4 h-4 stroke-[2.6]" /> : <Share2 className="w-4 h-4" />}
                             </button>
                         )}
                         {!isPastOrCompletedWorkOrder && (wo.client_phone || wo.client_email) && (
@@ -5402,6 +5491,52 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                     </span>
                                 )}
                             </div>
+
+                            {/* Quick 1-Tap Live Track Bar (today's unarrived orders — works even without client phone) */}
+                            {isLiveTrackEligibleToday && (
+                                <div className="mt-3 p-2.5 rounded-[14px] bg-sky-500/10 dark:bg-sky-500/15 border border-sky-500/25 flex flex-col gap-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-sky-900 dark:text-sky-200 tracking-tight min-w-0">
+                                            <MapPin className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                            <span className="truncate">{t('planning.quick_live_link_title', 'Lien Live Client (suivi camion)')}</span>
+                                        </span>
+                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/85 dark:bg-slate-800 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-700/60 uppercase shrink-0">
+                                            {reminderLang.toUpperCase()}
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                await copyTextFallback(getLiveTrackUrl(wo, reminderLang))
+                                                setCopiedLiveTrack(true)
+                                                setTimeout(() => setCopiedLiveTrack(false), 2200)
+                                                showToast(t('planning.live_link_copied', 'Lien live copié !'), 'success')
+                                            }}
+                                            className={`h-9 px-2.5 rounded-[10px] text-[12px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer border ${
+                                                copiedLiveTrack
+                                                    ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
+                                                    : 'bg-white dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-200/90 dark:border-slate-700 shadow-2xs'
+                                            }`}
+                                        >
+                                            {copiedLiveTrack ? <Check className="w-3.5 h-3.5 stroke-[2.6] shrink-0" /> : <Copy className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />}
+                                            <span className="truncate">
+                                                {copiedLiveTrack
+                                                    ? t('planning.live_link_copied_short', 'Copié !')
+                                                    : t('planning.copy_live_link', 'Copier le lien')}
+                                            </span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleShareLiveTrackFromModal(reminderLang)}
+                                            className="h-9 px-2.5 rounded-[10px] text-[12px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 shadow-2xs"
+                                        >
+                                            <Share2 className="w-3.5 h-3.5 shrink-0" />
+                                            <span className="truncate">{t('planning.share_live_whatsapp', 'Partager / WhatsApp')}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Live Status Banner + Manual Confirmation Toggle */}
                             <div className={`mt-3.5 p-2.5 rounded-[12px] border flex items-center justify-between gap-2 ${

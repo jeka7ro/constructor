@@ -51,6 +51,9 @@ _today_en_route: dict[str, dict] = {}
 _notified_today: set[tuple[str, str]] = set()
 # Dedicated crane (Grue) presence per (work_order_id, vehicle_id) — completely separate from chape trucks
 _today_crane_presence: dict[tuple[str, str], dict] = {}
+# Real GPS driven km per vehicle for the current leg today (0 extra Flespi calls)
+_today_vehicle_last_pos: dict[str, tuple[float, float]] = {}
+_today_vehicle_leg_km: dict[str, float] = {}
 # Dedup DB persistence of GPS arrival/departure into work_orders.prices: wo_id -> (date, arr, dep, dur, veh)
 _persisted_gps_sig: dict[str, tuple] = {}
 _hydrated_date: str = ""
@@ -117,15 +120,39 @@ def _haversine_km(lat1, lng1, lat2, lng2) -> float:
 
 
 def _reset_if_new_day(today_str: str):
-    global _state_date, _today_presence, _today_en_route, _today_crane_presence, _notified_today, _persisted_gps_sig, _hydrated_date
+    global _state_date, _today_presence, _today_en_route, _today_crane_presence, _today_vehicle_last_pos, _today_vehicle_leg_km, _notified_today, _persisted_gps_sig, _hydrated_date
     if _state_date != today_str:
         _state_date = today_str
         _today_presence = {}
         _today_en_route = {}
         _today_crane_presence = {}
+        _today_vehicle_last_pos = {}
+        _today_vehicle_leg_km = {}
         _notified_today = set()
         _persisted_gps_sig = {}
         _hydrated_date = ""
+
+
+def _accumulate_vehicle_km(v_id: str, lat: float, lng: float):
+    """Accumulate real GPS driven km for a vehicle on its current leg (filters GPS jitter & teleports)."""
+    if not v_id or lat is None or lng is None:
+        return
+    try:
+        la, lo = float(lat), float(lng)
+    except (ValueError, TypeError):
+        return
+    prev = _today_vehicle_last_pos.get(v_id)
+    if prev is None:
+        _today_vehicle_last_pos[v_id] = (la, lo)
+        _today_vehicle_leg_km.setdefault(v_id, 0.0)
+        return
+    step = _haversine_km(prev[0], prev[1], la, lo)
+    if 0.03 <= step <= 25.0:
+        _today_vehicle_leg_km[v_id] = _today_vehicle_leg_km.get(v_id, 0.0) + step
+        _today_vehicle_last_pos[v_id] = (la, lo)
+    elif step > 25.0:
+        # Ignore GPS jump without inflating distance, resync anchor
+        _today_vehicle_last_pos[v_id] = (la, lo)
 
 
 def _is_prod_whatsapp_allowed() -> bool:
@@ -305,6 +332,16 @@ def _dispatch_group_whatsapp_async(
     job_total: Optional[int] = None,
     is_crane: bool = False,
     crane_visit_num: int = 1,
+    next_client_name: str = "",
+    next_client_city: str = "",
+    next_public_token: str = "",
+    next_client_language: str = "fr",
+    est_surface_m2: Optional[float] = None,
+    est_thickness_cm: Optional[float] = None,
+    actual_surface_m2: Optional[float] = None,
+    sand_tons: Optional[float] = None,
+    real_km: Optional[float] = None,
+    est_km: Optional[float] = None,
 ):
     if not _is_prod_whatsapp_allowed():
         logger.info(f"[GPS WA] Skipped non-production auto-alert ({event_type}, crane={is_crane}) for {client_name}")
@@ -333,6 +370,16 @@ def _dispatch_group_whatsapp_async(
                 job_total=job_total,
                 is_crane=is_crane,
                 crane_visit_num=crane_visit_num,
+                next_client_name=next_client_name,
+                next_client_city=next_client_city,
+                next_public_token=next_public_token,
+                next_client_language=next_client_language,
+                est_surface_m2=est_surface_m2,
+                est_thickness_cm=est_thickness_cm,
+                actual_surface_m2=actual_surface_m2,
+                sand_tons=sand_tons,
+                real_km=real_km,
+                est_km=est_km,
             )
         except Exception as exc:
             logger.warning(f"Async GPS WhatsApp dispatch error: {exc}")
@@ -412,7 +459,8 @@ def _fetch_today_context(db, today_str: str):
             SELECT wo.id, wo.organization_id, wo.client_id, wo.client_name, wo.title, wo.site_address,
                    COALESCE(NULLIF(TRIM(wo.client_phone), ''), c.phone, '') AS client_phone,
                    wo.token, wo.client_language, wo.start_time,
-                   wo.volumes, wo.actual_surface_m2,
+                   wo.volumes, wo.actual_surface_m2, wo.actual_thickness_cm,
+                   wo.route_distance_km, wo.distance_km, wo.route_sand_kg,
                    wo.site_latitude, wo.site_longitude, wo.status,
                    wo.assigned_team_id, wo.assigned_vehicle_id
             FROM saas_app.work_orders wo
@@ -535,6 +583,7 @@ def _hydrate_today_from_flespi(db, today_str: str, wos, vehicles):
                 v_team = str(v.team_id) if v.team_id else None
                 v_name = _clean_driver_name(v.driver_name, v.name or "")
                 v_is_crane = _is_crane(v)
+                _accumulate_vehicle_km(v_id, lat, lng)
 
                 for wo in wos:
                     wo_id = str(wo.id)
@@ -577,6 +626,7 @@ def _hydrate_today_from_flespi(db, today_str: str, wos, vehicles):
                             c_curr["departed_ts"] = ts_f
                             vnum = int(c_curr.get("visit_num") or 1)
                             _notified_today.add((wo_id, f"crane_out_{v_id}_{vnum}"))
+                            _today_vehicle_leg_km[v_id] = 0.0
                         continue
 
                     curr = _today_presence.get(wo_id)
@@ -620,6 +670,7 @@ def _hydrate_today_from_flespi(db, today_str: str, wos, vehicles):
                             curr["distance_km"] = round(d_km, 2)
                             curr["updated_ts"] = time.time()
                             _notified_today.add((wo_id, "departed"))
+                            _today_vehicle_leg_km[v_id] = 0.0
     except Exception as exc:
         logger.warning(f"Flespi hydration for today presence skipped: {exc}")
 
@@ -681,6 +732,10 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
     with _lock:
         _reset_if_new_day(today_str)
 
+        # Accumulate live driven km per vehicle (zero extra Flespi calls)
+        for lv in live_vehicles:
+            _accumulate_vehicle_km(lv["id"], lv["lat"], lv["lng"])
+
         for wo in wos:
             wo_id = str(wo.id)
             curr = _today_presence.get(wo_id)
@@ -708,6 +763,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 best_d, best_v = stopped_here[0]
                 best_same_team = _vehicle_matches_wo_team(best_v["id"], best_v["team_id"], wo)
                 if curr is None:
+                    arrived_real_km = round(_today_vehicle_leg_km.get(best_v["id"], 0.0), 1)
                     _today_presence[wo_id] = {
                         "state": "at_site",
                         "arrived_at": now_hm,
@@ -719,6 +775,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                         "same_team": best_same_team,
                         "is_crane": best_v["is_crane"],
                         "distance_km": round(best_d, 2),
+                        "real_km": arrived_real_km,
                         "updated_ts": now_ts,
                     }
                     if allow_notifications and (wo_id, "at_site") not in _notified_today:
@@ -727,7 +784,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                             est_fin_hm, est_w_min = _estimate_crane_finish_clock(wo, now_ts, 1)
                         else:
                             est_fin_hm, est_w_min = _estimate_wo_finish_clock(wo, now_ts, best_v.get("team_id"))
-                        pending_alerts.append((wo, "at_site", best_v["name"], best_v["id"], now_hm, "", None, est_fin_hm, est_w_min, best_v["is_crane"], 1, "gps_wa_at_site"))
+                        pending_alerts.append((wo, "at_site", best_v["name"], best_v["id"], now_hm, "", None, est_fin_hm, est_w_min, best_v["is_crane"], 1, "gps_wa_at_site", arrived_real_km))
                 else:
                     if curr["state"] == "departed":
                         curr["state"] = "at_site"
@@ -751,11 +808,13 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 curr["departed_ts"] = now_ts
                 curr["distance_km"] = round(primary_dist, 2)
                 curr["updated_ts"] = now_ts
+                if curr.get("vehicle_id"):
+                    _today_vehicle_leg_km[curr["vehicle_id"]] = 0.0
                 if allow_notifications and (wo_id, "departed") not in _notified_today:
                     _notified_today.add((wo_id, "departed"))
                     arr_ts_val = curr.get("arrived_ts")
                     dur_min = max(1, int(round((now_ts - float(arr_ts_val)) / 60.0))) if arr_ts_val else None
-                    pending_alerts.append((wo, "departed", curr.get("vehicle_name") or "", curr.get("vehicle_id") or "", curr.get("arrived_at") or "", now_hm, dur_min, "", None, bool(curr.get("is_crane")), 1, "gps_wa_departed"))
+                    pending_alerts.append((wo, "departed", curr.get("vehicle_name") or "", curr.get("vehicle_id") or "", curr.get("arrived_at") or "", now_hm, dur_min, "", None, bool(curr.get("is_crane")), 1, "gps_wa_departed", None))
 
             # 2. INDEPENDENT CRANE (GRUE) PRESENCE — dedicated arrival/departure with Flespi-calibrated crane duration
             for lv in live_vehicles:
@@ -768,6 +827,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 d_km = _haversine_km(lv["lat"], lv["lng"], wo.site_latitude, wo.site_longitude)
                 if d_km <= CRANE_ARRIVAL_RADIUS_KM and lv["speed"] < ARRIVAL_MAX_SPEED_KMH:
                     if c_curr is None:
+                        crane_real_km = round(_today_vehicle_leg_km.get(lv["id"], 0.0), 1)
                         _today_crane_presence[ckey] = {
                             "state": "at_site",
                             "arrived_at": now_hm,
@@ -777,16 +837,18 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                             "vehicle_id": lv["id"],
                             "vehicle_name": lv["name"],
                             "visit_num": 1,
+                            "real_km": crane_real_km,
                             "updated_ts": now_ts,
                         }
                         slot = f"gps_wa_crane_in_{lv['id'][:8]}_1"
                         if allow_notifications and (wo_id, slot) not in _notified_today:
                             _notified_today.add((wo_id, slot))
                             est_fin_hm, est_w_min = _estimate_crane_finish_clock(wo, now_ts, 1)
-                            pending_alerts.append((wo, "at_site", lv["name"], lv["id"], now_hm, "", None, est_fin_hm, est_w_min, True, 1, slot))
+                            pending_alerts.append((wo, "at_site", lv["name"], lv["id"], now_hm, "", None, est_fin_hm, est_w_min, True, 1, slot, crane_real_km))
                     elif c_curr["state"] == "departed":
                         dep_ts_prev = float(c_curr.get("departed_ts") or 0)
                         if dep_ts_prev > 0 and (now_ts - dep_ts_prev) >= CRANE_REFILL_GAP_SECONDS:
+                            crane_real_km = round(_today_vehicle_leg_km.get(lv["id"], 0.0), 1)
                             vnum = int(c_curr.get("visit_num") or 1) + 1
                             c_curr["visit_num"] = vnum
                             c_curr["arrived_at"] = now_hm
@@ -794,12 +856,13 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                             c_curr["state"] = "at_site"
                             c_curr["departed_at"] = None
                             c_curr["departed_ts"] = None
+                            c_curr["real_km"] = crane_real_km
                             c_curr["updated_ts"] = now_ts
                             slot = f"gps_wa_crane_in_{lv['id'][:8]}_{vnum}"
                             if allow_notifications and (wo_id, slot) not in _notified_today:
                                 _notified_today.add((wo_id, slot))
                                 est_fin_hm, est_w_min = _estimate_crane_finish_clock(wo, now_ts, vnum)
-                                pending_alerts.append((wo, "at_site", lv["name"], lv["id"], now_hm, "", None, est_fin_hm, est_w_min, True, vnum, slot))
+                                pending_alerts.append((wo, "at_site", lv["name"], lv["id"], now_hm, "", None, est_fin_hm, est_w_min, True, vnum, slot, crane_real_km))
                         else:
                             c_curr["state"] = "at_site"
                             c_curr["departed_at"] = None
@@ -812,6 +875,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                     c_curr["departed_at"] = now_hm
                     c_curr["departed_ts"] = now_ts
                     c_curr["updated_ts"] = now_ts
+                    _today_vehicle_leg_km[lv["id"]] = 0.0
                     vnum = int(c_curr.get("visit_num") or 1)
                     arr_ts_val = c_curr.get("arrived_ts")
                     dur_min = max(1, int(round((now_ts - float(arr_ts_val)) / 60.0))) if arr_ts_val else None
@@ -819,7 +883,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                     # Only notify crane departure if the crane actually stayed >= 5 min (filters highway drive-bys)
                     if allow_notifications and (dur_min is None or dur_min >= 5) and (wo_id, slot) not in _notified_today:
                         _notified_today.add((wo_id, slot))
-                        pending_alerts.append((wo, "departed", lv["name"], lv["id"], c_curr.get("arrived_at") or "", now_hm, dur_min, "", None, True, vnum, slot))
+                        pending_alerts.append((wo, "departed", lv["name"], lv["id"], c_curr.get("arrived_at") or "", now_hm, dur_min, "", None, True, vnum, slot, None))
 
         # Compute live 'en_route' for moving trucks heading to an unvisited, non-completed today job
         next_en_route: dict[str, dict] = {}
@@ -871,24 +935,95 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
 
     # Optional WhatsApp group alerts — global org toggle OR per-client notify_group_on_gps (never alters wo.status)
     if pending_alerts:
-        # Compute daily sequence per team (e.g. Lucrarea 1 din 2, 2 din 3)
+        # Compute daily sequence per team (e.g. Lucrarea 1 din 2) AND next unvisited job for same team
         team_job_seq: dict[str, tuple[int, int]] = {}
+        next_wo_by_id: dict[str, object] = {}
         by_team_wos: dict[str, list] = {}
         for w_item in wos:
             tid_key = str(w_item.assigned_team_id) if getattr(w_item, "assigned_team_id", None) else f"unassigned:{w_item.id}"
             by_team_wos.setdefault(tid_key, []).append(w_item)
+        with _lock:
+            visited_ids_now = set(_today_presence.keys())
         for tid_key, t_list in by_team_wos.items():
             t_list.sort(key=lambda x: (str(getattr(x, "start_time", None) or "07:00"), str(x.id)))
             tot = len(t_list)
             for idx_i, w_item in enumerate(t_list, start=1):
-                team_job_seq[str(w_item.id)] = (idx_i, tot)
+                wid_s = str(w_item.id)
+                team_job_seq[wid_s] = (idx_i, tot)
+                # Find the next unvisited open job for this team today
+                for cand in t_list[idx_i:]:
+                    if str(cand.id) not in visited_ids_now and getattr(cand, "status", "") != "completed":
+                        next_wo_by_id[wid_s] = cand
+                        break
+                if wid_s not in next_wo_by_id:
+                    # Also check if an earlier-scheduled job wasn't visited yet (reordered route)
+                    for cand in t_list:
+                        if str(cand.id) != wid_s and str(cand.id) not in visited_ids_now and getattr(cand, "status", "") != "completed":
+                            next_wo_by_id[wid_s] = cand
+                            break
+
+        def _short_city(addr: str) -> str:
+            import re as _re
+            parts = [p.strip() for p in (addr or "").split(",") if p.strip()]
+            for p in reversed(parts):
+                if p.lower() in ("belgique", "belgia", "belgium", "belgië"):
+                    continue
+                cleaned = _re.sub(r"\b\d{4}\b", "", p).strip(" -·")
+                if len(cleaned) >= 2:
+                    return cleaned
+            return ""
+
+        def _extract_alert_metrics(wo_obj):
+            est_surf = 0.0
+            thick_weighted = 0.0
+            sand_kg_calc = 0.0
+            vols = getattr(wo_obj, "volumes", None)
+            if isinstance(vols, list):
+                for v_it in vols:
+                    if not isinstance(v_it, dict):
+                        continue
+                    try:
+                        q = float(v_it.get("quantity") or 0)
+                    except (ValueError, TypeError):
+                        q = 0.0
+                    try:
+                        th = float(v_it.get("thickness") or 0)
+                    except (ValueError, TypeError):
+                        th = 0.0
+                    if q > 0:
+                        est_surf += q
+                        if th > 0:
+                            thick_weighted += q * th
+                            sand_kg_calc += q * th * 16.0
+            est_thick = round(thick_weighted / est_surf, 1) if (est_surf > 0 and thick_weighted > 0) else None
+            try:
+                act_surf_val = float(getattr(wo_obj, "actual_surface_m2", None) or 0)
+            except (ValueError, TypeError):
+                act_surf_val = 0.0
+            act_surf = act_surf_val if act_surf_val > 0 else None
+            try:
+                r_sand = float(getattr(wo_obj, "route_sand_kg", None) or 0)
+            except (ValueError, TypeError):
+                r_sand = 0.0
+            sand_kg_final = r_sand if r_sand > 0 else sand_kg_calc
+            sand_t = round(sand_kg_final / 1000.0, 1) if sand_kg_final > 0 else None
+            try:
+                r_dist = float(getattr(wo_obj, "route_distance_km", None) or 0)
+            except (ValueError, TypeError):
+                r_dist = 0.0
+            try:
+                d_dist = float(getattr(wo_obj, "distance_km", None) or 0)
+            except (ValueError, TypeError):
+                d_dist = 0.0
+            est_dist = round(r_dist, 1) if r_dist > 0 else (round(d_dist, 1) if d_dist > 0 else None)
+            return (round(est_surf, 1) if est_surf > 0 else None), est_thick, act_surf, sand_t, est_dist
 
         client_ids = {str(wo.client_id) for wo, *_ in pending_alerts if wo.client_id}
         org_ids = {str(wo.organization_id) for wo, *_ in pending_alerts if getattr(wo, "organization_id", None)}
         client_prefs = _load_client_notify_settings(db, client_ids)
         org_prefs = _load_org_gps_notify_settings(db, org_ids)
         default_group_id = os.getenv("WHATSAPP_ADMIN_GROUP_ID", "120363427568793073@g.us")
-        for wo, event_type, v_name, v_id, arr_hm, dep_hm, dur_min, est_fin_hm, est_w_min, is_crane_evt, crane_vnum, db_slot_key in pending_alerts:
+        for wo, event_type, v_name, v_id, arr_hm, dep_hm, dur_min, est_fin_hm, est_w_min, is_crane_evt, crane_vnum, db_slot_key, real_km_val in pending_alerts:
             if not _is_prod_whatsapp_allowed():
                 continue
             cid = str(wo.client_id) if wo.client_id else ""
@@ -906,6 +1041,17 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
             c_name = wo.client_name if (wo.client_name and wo.client_name != "None") else (wo.title or "Client")
             c_phone = (getattr(wo, "client_phone", None) or "").strip()
             j_idx, j_tot = team_job_seq.get(str(wo.id), (1, 1))
+            est_surf, est_thick, act_surf, sand_t, est_dist = _extract_alert_metrics(wo)
+            next_wo = next_wo_by_id.get(str(wo.id)) if (event_type == "departed" and not is_crane_evt) else None
+            next_c_name = ""
+            next_c_city = ""
+            next_c_token = ""
+            next_c_lang = "fr"
+            if next_wo is not None:
+                next_c_name = next_wo.client_name if (next_wo.client_name and next_wo.client_name != "None") else (next_wo.title or "Client")
+                next_c_city = _short_city(next_wo.site_address or "")
+                next_c_token = str(getattr(next_wo, "token", None) or getattr(next_wo, "id", "") or "")
+                next_c_lang = str(getattr(next_wo, "client_language", None) or "fr")
             _dispatch_group_whatsapp_async(
                 target_id=target_group,
                 event_type=event_type,
@@ -926,6 +1072,16 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 job_total=j_tot,
                 is_crane=is_crane_evt,
                 crane_visit_num=crane_vnum,
+                next_client_name=next_c_name,
+                next_client_city=next_c_city,
+                next_public_token=next_c_token,
+                next_client_language=next_c_lang,
+                est_surface_m2=est_surf,
+                est_thickness_cm=est_thick,
+                actual_surface_m2=act_surf,
+                sand_tons=sand_t,
+                real_km=real_km_val,
+                est_km=est_dist,
             )
 
     return get_today_presence_snapshot()

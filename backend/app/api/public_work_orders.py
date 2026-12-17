@@ -1279,3 +1279,63 @@ def get_public_work_order_live_truck(token: str, db: Session = Depends(get_db)):
         "estimated_road_km": est_road_km,
         "eta_minutes": eta_minutes,
     }
+
+
+@router.get("/short/{kind}/{code}")
+def resolve_short_link(
+    kind: str,
+    code: str,
+    lang: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Resolve compact short links directly on the tenant domain (0 external services):
+      - g: /g/<code8>  -> /admin/tracking?vehicle=<uuid>
+      - w: /w/<code8>  -> /admin/work-orders/<uuid>
+      - t: /t/<code10> -> /track/<token>?lang=<lang>
+    Returns ONLY the relative target route (no PII or pricing).
+    """
+    import re
+    from sqlalchemy import text as sqlt
+
+    k = (kind or "").strip().lower()
+    c = (code or "").strip()
+    if k not in ("g", "w", "t") or not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", c):
+        raise HTTPException(status_code=404, detail="Short link not found")
+
+    if k == "g":
+        row = db.execute(
+            sqlt("SELECT id FROM saas_app.vehicles WHERE CAST(id AS TEXT) LIKE :pref LIMIT 1"),
+            {"pref": f"{c}%"},
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+        return {"target": f"/admin/tracking?vehicle={row.id}"}
+
+    if k == "w":
+        row = db.execute(
+            sqlt("SELECT id FROM saas_app.work_orders WHERE CAST(id AS TEXT) LIKE :pref LIMIT 1"),
+            {"pref": f"{c}%"},
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Work order not found")
+        return {"target": f"/admin/work-orders/{row.id}"}
+
+    if len(c) < 8:
+        raise HTTPException(status_code=404, detail="Track link not found")
+    row = db.execute(
+        sqlt(
+            "SELECT id, token, client_language FROM saas_app.work_orders "
+            "WHERE token LIKE :pref OR (token IS NULL AND CAST(id AS TEXT) LIKE :pref) "
+            "LIMIT 1"
+        ),
+        {"pref": f"{c}%"},
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Track link not found")
+    full_tok = row.token or str(row.id)
+    chosen_lang = (lang or row.client_language or "fr").strip().lower()[:2]
+    if chosen_lang not in ("fr", "nl", "en", "de"):
+        chosen_lang = "fr"
+    return {"target": f"/track/{full_tok}?lang={chosen_lang}"}
+
