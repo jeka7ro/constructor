@@ -1,5 +1,15 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-17 14:30 — Fix SQL `_fetch_today_context` + Separare KM Dus vs `+ XX km retur la bază`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminată coloana inexistentă `wo.distance_km` din `SELECT`-ul `_fetch_today_context` (`backend/app/services/gps_site_presence.py`) și adăugate `wo.route_segments` + `(wo.prices->>'distance_km') AS prices_distance_km`.
+  - Extras separat segmentul **dus** (`est_km`) și segmentul **retur la bază** (`return_km`) din `wo.route_segments`.
+  - În `backend/app/services/whatsapp_service.py`: pe lucrările intermediare afișează doar `🛣️ *51.4 km* real (est. 49.8 km)`, iar pe ultima lucrare adaugă `· + 44 km retur la bază`.
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + verificare live read-only pe cele 5 lucrări reale din `2026-12-17` (4 stări GPS live detectate fără erori) + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-17 09:46 — Mesaj WhatsApp Compact (m² Est/Real, Nisip, KM Reali vs Estimați, Grue doar KM) + Linkuri Scurte (`/g/`, `/w/`, `/t/`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

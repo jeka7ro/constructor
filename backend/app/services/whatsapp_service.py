@@ -1270,6 +1270,7 @@ def send_gps_site_presence_whatsapp(
     sand_tons=None,
     real_km=None,
     est_km=None,
+    return_km=None,
 ) -> bool:
     """
     Sends a compact Romanian WhatsApp notification to the internal group when a chape team
@@ -1341,6 +1342,7 @@ def send_gps_site_presence_whatsapp(
     sand_str = _fmt_num(sand_tons) if (sand_tons is not None and float(sand_tons or 0) > 0) else ""
     real_km_val = float(real_km) if (real_km is not None and float(real_km or 0) >= 0.5) else None
     est_km_val = float(est_km) if (est_km is not None and float(est_km or 0) >= 0.5) else None
+    ret_km_val = float(return_km) if (return_km is not None and float(return_km or 0) >= 0.5) else None
 
     if event_type == "at_site":
         # Compact time line: arrival + estimated finish/departure
@@ -1378,12 +1380,13 @@ def send_gps_site_presence_whatsapp(
             spec_line = f"\n{' · '.join(spec_parts)}" if spec_parts else ""
 
             km_line = ""
+            ret_suffix = f" · + {_fmt_num(ret_km_val)} km retur la bază" if ret_km_val is not None else ""
             if real_km_val is not None and est_km_val is not None:
-                km_line = f"\n🛣️ *{_fmt_num(real_km_val)} km* real (est. {_fmt_num(est_km_val)} km)"
+                km_line = f"\n🛣️ *{_fmt_num(real_km_val)} km* real (est. {_fmt_num(est_km_val)} km){ret_suffix}"
             elif real_km_val is not None:
-                km_line = f"\n🛣️ *{_fmt_num(real_km_val)} km* real"
+                km_line = f"\n🛣️ *{_fmt_num(real_km_val)} km* real{ret_suffix}"
             elif est_km_val is not None:
-                km_line = f"\n🛣️ *{_fmt_num(est_km_val)} km* est."
+                km_line = f"\n🛣️ *{_fmt_num(est_km_val)} km* est.{ret_suffix}"
 
             body = (
                 f"🟢 *{team_headline} a ajuns pe șantier*{seq_suffix}\n"

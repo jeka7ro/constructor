@@ -342,6 +342,7 @@ def _dispatch_group_whatsapp_async(
     sand_tons: Optional[float] = None,
     real_km: Optional[float] = None,
     est_km: Optional[float] = None,
+    return_km: Optional[float] = None,
 ):
     if not _is_prod_whatsapp_allowed():
         logger.info(f"[GPS WA] Skipped non-production auto-alert ({event_type}, crane={is_crane}) for {client_name}")
@@ -380,6 +381,7 @@ def _dispatch_group_whatsapp_async(
                 sand_tons=sand_tons,
                 real_km=real_km,
                 est_km=est_km,
+                return_km=return_km,
             )
         except Exception as exc:
             logger.warning(f"Async GPS WhatsApp dispatch error: {exc}")
@@ -460,7 +462,7 @@ def _fetch_today_context(db, today_str: str):
                    COALESCE(NULLIF(TRIM(wo.client_phone), ''), c.phone, '') AS client_phone,
                    wo.token, wo.client_language, wo.start_time,
                    wo.volumes, wo.actual_surface_m2, wo.actual_thickness_cm,
-                   wo.route_distance_km, wo.distance_km, wo.route_sand_kg,
+                   wo.route_distance_km, wo.route_segments, (wo.prices->>'distance_km') AS prices_distance_km, wo.route_sand_kg,
                    wo.site_latitude, wo.site_longitude, wo.status,
                    wo.assigned_team_id, wo.assigned_vehicle_id
             FROM saas_app.work_orders wo
@@ -1007,16 +1009,35 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 r_sand = 0.0
             sand_kg_final = r_sand if r_sand > 0 else sand_kg_calc
             sand_t = round(sand_kg_final / 1000.0, 1) if sand_kg_final > 0 else None
+            inbound_km = 0.0
+            ret_km = 0.0
+            segs = getattr(wo_obj, "route_segments", None)
+            if isinstance(segs, list):
+                for s_it in segs:
+                    if not isinstance(s_it, dict):
+                        continue
+                    try:
+                        skm = float(s_it.get("km") or 0)
+                    except (ValueError, TypeError):
+                        skm = 0.0
+                    if skm <= 0:
+                        continue
+                    to_lbl = str(s_it.get("to") or "").strip().lower()
+                    if to_lbl in ("baza", "base", "depot", "dépôt"):
+                        ret_km = skm
+                    elif inbound_km <= 0:
+                        inbound_km = skm
+            try:
+                p_dist = float(getattr(wo_obj, "prices_distance_km", None) or 0)
+            except (ValueError, TypeError):
+                p_dist = 0.0
             try:
                 r_dist = float(getattr(wo_obj, "route_distance_km", None) or 0)
             except (ValueError, TypeError):
                 r_dist = 0.0
-            try:
-                d_dist = float(getattr(wo_obj, "distance_km", None) or 0)
-            except (ValueError, TypeError):
-                d_dist = 0.0
-            est_dist = round(r_dist, 1) if r_dist > 0 else (round(d_dist, 1) if d_dist > 0 else None)
-            return (round(est_surf, 1) if est_surf > 0 else None), est_thick, act_surf, sand_t, est_dist
+            est_dist = round(inbound_km, 1) if inbound_km > 0 else (round(p_dist, 1) if p_dist > 0 else (round(r_dist, 1) if r_dist > 0 else None))
+            return_dist = round(ret_km, 1) if ret_km > 0 else None
+            return (round(est_surf, 1) if est_surf > 0 else None), est_thick, act_surf, sand_t, est_dist, return_dist
 
         client_ids = {str(wo.client_id) for wo, *_ in pending_alerts if wo.client_id}
         org_ids = {str(wo.organization_id) for wo, *_ in pending_alerts if getattr(wo, "organization_id", None)}
@@ -1041,7 +1062,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
             c_name = wo.client_name if (wo.client_name and wo.client_name != "None") else (wo.title or "Client")
             c_phone = (getattr(wo, "client_phone", None) or "").strip()
             j_idx, j_tot = team_job_seq.get(str(wo.id), (1, 1))
-            est_surf, est_thick, act_surf, sand_t, est_dist = _extract_alert_metrics(wo)
+            est_surf, est_thick, act_surf, sand_t, est_dist, ret_dist = _extract_alert_metrics(wo)
             next_wo = next_wo_by_id.get(str(wo.id)) if (event_type == "departed" and not is_crane_evt) else None
             next_c_name = ""
             next_c_city = ""
@@ -1082,6 +1103,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 sand_tons=sand_t,
                 real_km=real_km_val,
                 est_km=est_dist,
+                return_km=ret_dist,
             )
 
     return get_today_presence_snapshot()
