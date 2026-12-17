@@ -343,6 +343,7 @@ def _dispatch_group_whatsapp_async(
     real_km: Optional[float] = None,
     est_km: Optional[float] = None,
     return_km: Optional[float] = None,
+    team_color: str = "",
 ):
     if not _is_prod_whatsapp_allowed():
         logger.info(f"[GPS WA] Skipped non-production auto-alert ({event_type}, crane={is_crane}) for {client_name}")
@@ -382,6 +383,7 @@ def _dispatch_group_whatsapp_async(
                 real_km=real_km,
                 est_km=est_km,
                 return_km=return_km,
+                team_color=team_color,
             )
         except Exception as exc:
             logger.warning(f"Async GPS WhatsApp dispatch error: {exc}")
@@ -464,9 +466,10 @@ def _fetch_today_context(db, today_str: str):
                    wo.volumes, wo.actual_surface_m2, wo.actual_thickness_cm,
                    wo.route_distance_km, wo.route_segments, (wo.prices->>'distance_km') AS prices_distance_km, wo.route_sand_kg,
                    wo.site_latitude, wo.site_longitude, wo.status,
-                   wo.assigned_team_id, wo.assigned_vehicle_id
+                   wo.assigned_team_id, wo.assigned_vehicle_id, t_wo.color AS team_color
             FROM saas_app.work_orders wo
             LEFT JOIN saas_app.clients c ON c.id = wo.client_id
+            LEFT JOIN saas_app.teams t_wo ON t_wo.id = wo.assigned_team_id
             WHERE (CAST(wo.start_date AS TEXT) LIKE :td_prefix OR CAST(wo.deadline_date AS TEXT) LIKE :td_prefix)
               AND wo.status NOT IN ('cancelled', 'pending', 'deleted')
               AND wo.site_latitude IS NOT NULL
@@ -479,7 +482,8 @@ def _fetch_today_context(db, today_str: str):
         sqlt("""
             SELECT v.id, v.imei, v.name, v.type, v.plate_number, v.last_lat, v.last_lng, v.last_speed, v.last_seen_at,
                    COALESCE(t_direct.id, t_leader.id, recent_team.team_id) AS team_id,
-                   COALESCE(t_direct.name, t_leader.name, recent_team.team_name, u_direct.full_name, v.name) AS driver_name
+                   COALESCE(t_direct.name, t_leader.name, recent_team.team_name, u_direct.full_name, v.name) AS driver_name,
+                   COALESCE(t_direct.color, t_leader.color, recent_team.team_color, t_by_name.color) AS team_color
             FROM saas_app.vehicles v
             LEFT JOIN saas_app.vehicle_user_assignments vua ON vua.vehicle_id = v.id AND vua.is_active = true
             LEFT JOIN saas_app.users u_direct ON u_direct.id = vua.user_id
@@ -488,13 +492,14 @@ def _fetch_today_context(db, today_str: str):
             LEFT JOIN saas_app.teams t_leader ON t_leader.team_leader_id = vua.user_id
             LEFT JOIN (
                 SELECT DISTINCT ON (wo.assigned_vehicle_id)
-                       wo.assigned_vehicle_id, t.id AS team_id, t.name AS team_name
+                       wo.assigned_vehicle_id, t.id AS team_id, t.name AS team_name, t.color AS team_color
                 FROM saas_app.work_orders wo
                 JOIN saas_app.teams t ON t.id = wo.assigned_team_id
                 WHERE wo.created_at >= CURRENT_DATE - INTERVAL '7 days'
                   AND wo.assigned_vehicle_id IS NOT NULL
                 ORDER BY wo.assigned_vehicle_id, wo.created_at DESC
             ) recent_team ON recent_team.assigned_vehicle_id = v.id
+            LEFT JOIN saas_app.teams t_by_name ON LOWER(TRIM(t_by_name.name)) = LOWER(TRIM(v.name))
             WHERE v.last_lat IS NOT NULL AND v.last_lng IS NOT NULL
         """)
     ).fetchall()
@@ -1039,6 +1044,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
             return_dist = round(ret_km, 1) if ret_km > 0 else None
             return (round(est_surf, 1) if est_surf > 0 else None), est_thick, act_surf, sand_t, est_dist, return_dist
 
+        vehicle_color_by_id = {str(v.id): (getattr(v, "team_color", None) or "") for v in vehicles}
         client_ids = {str(wo.client_id) for wo, *_ in pending_alerts if wo.client_id}
         org_ids = {str(wo.organization_id) for wo, *_ in pending_alerts if getattr(wo, "organization_id", None)}
         client_prefs = _load_client_notify_settings(db, client_ids)
@@ -1063,6 +1069,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
             c_phone = (getattr(wo, "client_phone", None) or "").strip()
             j_idx, j_tot = team_job_seq.get(str(wo.id), (1, 1))
             est_surf, est_thick, act_surf, sand_t, est_dist, ret_dist = _extract_alert_metrics(wo)
+            resolved_team_color = vehicle_color_by_id.get(str(v_id or ""), "") or ("" if is_crane_evt else (getattr(wo, "team_color", None) or ""))
             next_wo = next_wo_by_id.get(str(wo.id)) if (event_type == "departed" and not is_crane_evt) else None
             next_c_name = ""
             next_c_city = ""
@@ -1104,6 +1111,7 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 real_km=real_km_val,
                 est_km=est_dist,
                 return_km=ret_dist,
+                team_color=resolved_team_color,
             )
 
     return get_today_presence_snapshot()

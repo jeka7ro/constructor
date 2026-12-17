@@ -1,5 +1,14 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-17 15:10 — Buline Dinamice WhatsApp în Culoarea Reală a Fiecărei Echipe / Grue (din DB)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/gps_site_presence.py`: citit `team_color` dinamic din `saas_app.teams` (atât pe `work_orders` cât și pe `vehicles` în `_fetch_today_context`) și transmis la alerta WhatsApp.
+  - `backend/app/services/whatsapp_service.py`: adăugat `_hex_to_circle_emoji(team_color)` care mapează automat culoarea hex din DB la bulina WhatsApp corespunzătoare (`🔵` Vitiok, `🟢` Badea, `🟡` Vasea, `🟤` Petrea, `🔴` Echipa 5, `🟣🏗️` Grue Alexei, `⚫🏗️` Grue Ionel) atât la sosire, cât și la plecare (`🔵✅`, `🟣🏗️✅`).
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + test live read-only pe DB real (`5 wos`, `6 vehs`, `5 GPS states`) + 7/7 aserțiuni culori echipe PASS + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-17 14:30 — Fix SQL `_fetch_today_context` + Separare KM Dus vs `+ XX km retur la bază`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

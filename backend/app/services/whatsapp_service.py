@@ -1271,6 +1271,7 @@ def send_gps_site_presence_whatsapp(
     real_km=None,
     est_km=None,
     return_km=None,
+    team_color: str = "",
 ) -> bool:
     """
     Sends a compact Romanian WhatsApp notification to the internal group when a chape team
@@ -1293,6 +1294,35 @@ def send_gps_site_presence_whatsapp(
         formatted_target = normalize_phone_number(target_clean)
     if not formatted_target:
         return False
+
+    def _hex_to_circle_emoji(hex_str: str) -> str:
+        s = (hex_str or "").strip().lstrip("#")
+        if len(s) == 3:
+            s = "".join(ch * 2 for ch in s)
+        if len(s) != 6:
+            return "🟢"
+        try:
+            r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+        except ValueError:
+            return "🟢"
+        palette = (
+            ("🔴", (235, 45, 45)),
+            ("🟠", (245, 130, 32)),
+            ("🟡", (235, 210, 20)),
+            ("🟢", (35, 200, 75)),
+            ("🔵", (45, 125, 230)),
+            ("🟣", (150, 50, 235)),
+            ("🟤", (130, 88, 30)),
+            ("⚫", (20, 20, 20)),
+            ("⚪", (240, 240, 240)),
+        )
+        best_emoji, _ = min(
+            palette,
+            key=lambda item: (r - item[1][0]) ** 2 + (g - item[1][1]) ** 2 + (b - item[1][2]) ** 2,
+        )
+        return best_emoji
+
+    team_dot = _hex_to_circle_emoji(team_color)
 
     def _fmt_num(val) -> str:
         try:
@@ -1362,8 +1392,9 @@ def send_gps_site_presence_whatsapp(
         if is_crane:
             # Crane: NO surface/sand, ONLY real driven km
             km_line = f"\n🛣️ *{_fmt_num(real_km_val)} km* real" if real_km_val is not None else ""
+            crane_prefix = f"{team_dot}🏗️" if team_color else "🏗️"
             body = (
-                f"🏗️ *{raw_team}{visit_suffix} a ajuns pe șantier*\n"
+                f"{crane_prefix} *{raw_team}{visit_suffix} a ajuns pe șantier*\n"
                 f"{client_addr_line}"
                 f"{km_line}"
                 f"{time_line}"
@@ -1389,7 +1420,7 @@ def send_gps_site_presence_whatsapp(
                 km_line = f"\n🛣️ *{_fmt_num(est_km_val)} km* est.{ret_suffix}"
 
             body = (
-                f"🟢 *{team_headline} a ajuns pe șantier*{seq_suffix}\n"
+                f"{team_dot} *{team_headline} a ajuns pe șantier*{seq_suffix}\n"
                 f"{client_addr_line}"
                 f"{spec_line}"
                 f"{km_line}"
@@ -1413,8 +1444,9 @@ def send_gps_site_presence_whatsapp(
             time_line = ""
 
         if is_crane:
+            crane_dep_prefix = f"{team_dot}🏗️✅" if team_color else "🏗️✅"
             body = (
-                f"🏗️ *{raw_team}{visit_suffix} a plecat de pe șantier*\n"
+                f"{crane_dep_prefix} *{raw_team}{visit_suffix} a plecat de pe șantier*\n"
                 f"{client_addr_line}"
                 f"{time_line}"
                 f"{links_block}"
@@ -1428,8 +1460,9 @@ def send_gps_site_presence_whatsapp(
             elif est_m2_str:
                 surf_line = f"\n📐 *{est_m2_str} m² est.*"
 
+            dep_prefix = f"{team_dot}✅" if team_color else "✅"
             body = (
-                f"✅ *{team_headline} a plecat de pe șantier*{seq_suffix}\n"
+                f"{dep_prefix} *{team_headline} a plecat de pe șantier*{seq_suffix}\n"
                 f"{client_addr_line}"
                 f"{surf_line}"
                 f"{time_line}"
