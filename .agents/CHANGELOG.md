@@ -1,5 +1,42 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-18 15:46 — Rezumat Zilnic WhatsApp pentru Planificarea de Mâine (Configurabil din Setări, Default 16:00 Belgia)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Backend (`backend/app/services/daily_planning_summary.py`, `backend/main.py`, `backend/app/api/clockin.py`):**
+    - Serviciu dedicat de rezumat zilnic pe grupul WhatsApp cu șantierele, suprafețele (m² + grosime) și tonele de nisip repartizate pe echipe (cu bulinele colorate dinamice ale fiecărei echipe + total echipă + total firmă + bloc `⚠️ Nealocate` dacă există).
+    - Smart lookahead vineri: dacă sâmbătă sunt 0 lucrări, caută automat lucrările de **Luni**; dacă nu sunt lucrări, nu trimite nimic.
+    - Lock atomic PostgreSQL (`organizations.daily_tomorrow_summary_last_sent`) + gardă strictă prod-only (`_is_prod_whatsapp_allowed`) — 0 duplicate, 0 apeluri API externe, 0 € costuri suplimentare.
+    - Extins `GET/PUT /api/admin/gps-presence-settings` cu `daily_tomorrow_summary_enabled` și `daily_tomorrow_summary_time` (default `16:00`, validare `HH:MM`).
+  - **Frontend (`frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`):**
+    - Adăugat în tab-ul **Notifications** din Setări toggle ON/OFF + selector oră (Belgia) + buton Salvare pentru rezumatul zilnic al planificării de mâine.
+- **Fișiere:** `backend/app/services/daily_planning_summary.py`, `backend/app/api/clockin.py`, `backend/main.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + verificare live read-only pe datele reale din DB (`5 șantiere · 861 m² · 92.4 t nisip`, `SETTINGS READ OK`) + `npm run build` (5.50s) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-18 15:39 — Distanță + Timp de Drum + Ora Estimată de Sosire pentru Următorul Client la Plecare
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/gps_site_presence.py`: la plecarea unei echipe de șapă spre următorul client din aceeași zi, calculează 100% local (0 apeluri API externe) `next_est_km` (din `next_wo.route_segments`, fallback Haversine×1.25), `next_drive_minutes` (profil rutier camion 32T ajustat cu viteza medie a echipei) și `next_eta_hhmm`.
+  - `backend/app/services/whatsapp_service.py`: afișează rândul compact `🛣️ *~14 km* · ~21 min (sosire *~13:25*)` direct sub `⏭️ *Următorul client*` și deasupra linkului scurt `📍 Live Client`.
+- **Fișiere:** `backend/app/services/gps_site_presence.py`, `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + test live read-only pe DB real + aserțiuni format 14 km & 75 km PASS + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-17 18:03 — Eliminare Sufix `, Belgique / Belgia / België / Belgium` din Adresa Mesajelor WhatsApp GPS
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Eliminat automat sufixul de țară (`Belgique`, `Belgia`, `België`, `Belgium`) de la finalul adresei în mesajele WhatsApp GPS (`backend/app/services/whatsapp_service.py`), păstrând adresa neatinsă în DB.
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + 5/5 teste strip sufix țară PASS + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-17 15:52 — Logo `GetApp` și în Sidebar-ul Restrâns (`AdminDashboard.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Înlocuită iconița portocalie de ceas (`/getapp_smart_timesheet_icon.png`) din footer-ul sidebar-ului restrâns (`80px`) cu logo-ul `GetApp` (`https://getapp.ro/logo_getapp_original.png`), încadrat curat pe lățimea barei.
+- **Fișiere:** `frontend/src/pages/admin/AdminDashboard.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` PASS + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-17 15:10 — Buline Dinamice WhatsApp în Culoarea Reală a Fiecărei Echipe / Grue (din DB)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

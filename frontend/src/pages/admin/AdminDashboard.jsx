@@ -1173,18 +1173,18 @@ export default function AdminDashboard() {
                 </nav>
 
                 {/* Footer Brand */}
-                <div className={`py-5 px-4 border-t shrink-0 flex flex-col items-center justify-center gap-2 w-full overflow-hidden ${darkMode ? 'border-white/10' : 'border-current/15'}`}>
+                <div className={`py-4 ${sidebarExpanded ? 'px-4' : 'px-2'} border-t shrink-0 flex flex-col items-center justify-center gap-2 w-full overflow-hidden ${darkMode ? 'border-white/10' : 'border-current/15'}`}>
                     <div 
                         className="flex items-center justify-center w-full"
-                        title="Smart Timesheet"
+                        title="GetApp"
                     >
                         {sidebarExpanded ? (
                              <div className="bg-slate-900/40 px-4 py-2 rounded-xl shadow-inner flex items-center justify-center">
-                                 <img src="https://getapp.ro/logo_getapp_original.png" alt="GetApp Smart Timesheet" className="h-6 w-auto object-contain" />
+                                 <img src="https://getapp.ro/logo_getapp_original.png" alt="GetApp" className="h-6 w-auto object-contain" />
                              </div>
                         ) : (
-                             <div className="bg-slate-900/40 p-1.5 rounded-xl shadow-inner flex items-center justify-center">
-                                 <img src="/getapp_smart_timesheet_icon.png" alt="Smart Timesheet Icon" className="w-8 h-8 object-contain" />
+                             <div className="bg-slate-900/40 px-1.5 py-2 rounded-xl shadow-inner flex items-center justify-center w-full">
+                                 <img src="https://getapp.ro/logo_getapp_original.png" alt="GetApp" className="w-full max-w-[56px] h-auto object-contain" />
                              </div>
                         )}
                     </div>

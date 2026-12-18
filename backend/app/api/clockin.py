@@ -1582,6 +1582,8 @@ class GpsPresenceNotifySettingsUpdate(BaseModel):
     whatsapp_group_id: Optional[str] = None
     truck_work_start_time: Optional[str] = None  # "HH:MM", default "07:00"
     truck_work_end_time: Optional[str] = None    # "HH:MM", default "20:00"
+    daily_tomorrow_summary_enabled: Optional[bool] = None
+    daily_tomorrow_summary_time: Optional[str] = None  # "HH:MM", default "16:00"
 
 
 def _normalize_hhmm_or_raise(val: str, field_name: str) -> str:
@@ -1609,6 +1611,8 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
     custom_group_id = ""
     truck_start = "07:00"
     truck_end = "20:00"
+    summary_enabled = True
+    summary_time = "16:00"
     if org_id:
         try:
             row = db.execute(
@@ -1616,7 +1620,9 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
                     "SELECT COALESCE(gps_notify_group_all, FALSE) AS na, "
                     "COALESCE(gps_notify_group_id, '') AS gid, "
                     "COALESCE(truck_work_start_time, '07:00') AS tstart, "
-                    "COALESCE(truck_work_end_time, '20:00') AS tend "
+                    "COALESCE(truck_work_end_time, '20:00') AS tend, "
+                    "COALESCE(daily_tomorrow_summary_enabled, TRUE) AS sum_en, "
+                    "COALESCE(daily_tomorrow_summary_time, '16:00') AS sum_tm "
                     "FROM saas_app.organizations WHERE id = :oid"
                 ),
                 {"oid": str(org_id)},
@@ -1626,17 +1632,21 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
                 custom_group_id = str(row.gid or "")
                 truck_start = str(row.tstart or "07:00")
                 truck_end = str(row.tend or "20:00")
+                summary_enabled = bool(row.sum_en)
+                summary_time = str(row.sum_tm or "16:00")
         except Exception:
             try:
                 db.rollback()
             except Exception:
                 pass
-            # Fallback if only gps_notify columns exist (before truck_work columns added)
+            # Fallback if daily_tomorrow_summary columns don't exist yet
             try:
                 row2 = db.execute(
                     sqlt(
                         "SELECT COALESCE(gps_notify_group_all, FALSE) AS na, "
-                        "COALESCE(gps_notify_group_id, '') AS gid "
+                        "COALESCE(gps_notify_group_id, '') AS gid, "
+                        "COALESCE(truck_work_start_time, '07:00') AS tstart, "
+                        "COALESCE(truck_work_end_time, '20:00') AS tend "
                         "FROM saas_app.organizations WHERE id = :oid"
                     ),
                     {"oid": str(org_id)},
@@ -1644,6 +1654,8 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
                 if row2:
                     notify_all = bool(row2.na)
                     custom_group_id = str(row2.gid or "")
+                    truck_start = str(row2.tstart or "07:00")
+                    truck_end = str(row2.tend or "20:00")
             except Exception:
                 try:
                     db.rollback()
@@ -1655,6 +1667,8 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
         "default_group_id": default_group_id,
         "truck_work_start_time": truck_start,
         "truck_work_end_time": truck_end,
+        "daily_tomorrow_summary_enabled": summary_enabled,
+        "daily_tomorrow_summary_time": summary_time,
         "avg_truck_speed_kmh": prod.get("avg_truck_speed_kmh", 52.0),
         "speed_samples": prod.get("speed_samples", 0),
         "speed_by_team_id": prod.get("speed_by_team_id") or {},
@@ -1707,17 +1721,31 @@ def update_gps_presence_settings(
     )
     if next_end <= next_start:
         raise HTTPException(status_code=422, detail="End time must be after start time")
+    next_sum_enabled = (
+        bool(payload.daily_tomorrow_summary_enabled)
+        if payload.daily_tomorrow_summary_enabled is not None
+        else current["daily_tomorrow_summary_enabled"]
+    )
+    next_sum_time = (
+        _normalize_hhmm_or_raise(payload.daily_tomorrow_summary_time, "daily_tomorrow_summary_time")
+        if payload.daily_tomorrow_summary_time is not None
+        else current["daily_tomorrow_summary_time"]
+    )
 
     try:
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS gps_notify_group_all BOOLEAN DEFAULT FALSE"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS gps_notify_group_id VARCHAR(120)"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS truck_work_start_time VARCHAR(5) DEFAULT '07:00'"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS truck_work_end_time VARCHAR(5) DEFAULT '20:00'"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS daily_tomorrow_summary_enabled BOOLEAN DEFAULT TRUE"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS daily_tomorrow_summary_time VARCHAR(5) DEFAULT '16:00'"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS daily_tomorrow_summary_last_sent VARCHAR(20)"))
         db.execute(
             sqlt(
                 "UPDATE saas_app.organizations "
                 "SET gps_notify_group_all = :na, gps_notify_group_id = :gid, "
-                "    truck_work_start_time = :tstart, truck_work_end_time = :tend "
+                "    truck_work_start_time = :tstart, truck_work_end_time = :tend, "
+                "    daily_tomorrow_summary_enabled = :sum_en, daily_tomorrow_summary_time = :sum_tm "
                 "WHERE id = :oid"
             ),
             {
@@ -1725,6 +1753,8 @@ def update_gps_presence_settings(
                 "gid": next_group_id,
                 "tstart": next_start,
                 "tend": next_end,
+                "sum_en": next_sum_enabled,
+                "sum_tm": next_sum_time,
                 "oid": str(org_id),
             },
         )

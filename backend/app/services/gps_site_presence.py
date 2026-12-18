@@ -344,6 +344,9 @@ def _dispatch_group_whatsapp_async(
     est_km: Optional[float] = None,
     return_km: Optional[float] = None,
     team_color: str = "",
+    next_est_km: Optional[float] = None,
+    next_drive_minutes: Optional[int] = None,
+    next_eta_hhmm: str = "",
 ):
     if not _is_prod_whatsapp_allowed():
         logger.info(f"[GPS WA] Skipped non-production auto-alert ({event_type}, crane={is_crane}) for {client_name}")
@@ -384,6 +387,9 @@ def _dispatch_group_whatsapp_async(
                 est_km=est_km,
                 return_km=return_km,
                 team_color=team_color,
+                next_est_km=next_est_km,
+                next_drive_minutes=next_drive_minutes,
+                next_eta_hhmm=next_eta_hhmm,
             )
         except Exception as exc:
             logger.warning(f"Async GPS WhatsApp dispatch error: {exc}")
@@ -1075,11 +1081,37 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
             next_c_city = ""
             next_c_token = ""
             next_c_lang = "fr"
+            next_km = None
+            next_drv_min = None
+            next_eta = ""
             if next_wo is not None:
                 next_c_name = next_wo.client_name if (next_wo.client_name and next_wo.client_name != "None") else (next_wo.title or "Client")
                 next_c_city = _short_city(next_wo.site_address or "")
                 next_c_token = str(getattr(next_wo, "token", None) or getattr(next_wo, "id", "") or "")
                 next_c_lang = str(getattr(next_wo, "client_language", None) or "fr")
+                # Estimate distance & drive time to next site (100% local, 0 external API calls)
+                _, _, _, _, next_inb_km, _ = _extract_alert_metrics(next_wo)
+                direct_hav = _haversine_km(wo.site_latitude, wo.site_longitude, next_wo.site_latitude, next_wo.site_longitude)
+                if next_inb_km and 0.5 <= next_inb_km <= 400.0:
+                    next_km = round(next_inb_km, 1)
+                elif direct_hav < 400.0 and direct_hav >= 0.3:
+                    next_km = round(direct_hav * 1.25, 1)
+                if next_km is not None and next_km >= 0.5:
+                    if next_km <= 15.0:
+                        raw_drv = (next_km / 42.0) * 60.0 + 4.0
+                    elif next_km <= 35.0:
+                        raw_drv = (next_km / 54.0) * 60.0 + 5.0
+                    else:
+                        raw_drv = (12.0 / 45.0 + (next_km - 12.0) / 72.0) * 60.0 + 5.0
+                    tid_s = str(getattr(wo, "assigned_team_id", None) or "")
+                    with _productivity_lock:
+                        fleet_spd = float(_productivity_cache.get("avg_truck_speed_kmh") or DEFAULT_TRUCK_SPEED_KMH)
+                        t_spd = float((_productivity_cache.get("speed_by_team_id") or {}).get(tid_s) or 0) if tid_s else 0.0
+                    if 25.0 <= t_spd <= 95.0 and fleet_spd > 0:
+                        ratio = max(0.88, min(1.12, t_spd / fleet_spd))
+                        raw_drv = raw_drv / ratio
+                    next_drv_min = max(5, int(round(raw_drv)))
+                    next_eta = _hm_from_ts(now_ts + next_drv_min * 60.0)
             _dispatch_group_whatsapp_async(
                 target_id=target_group,
                 event_type=event_type,
@@ -1112,6 +1144,9 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 est_km=est_dist,
                 return_km=ret_dist,
                 team_color=resolved_team_color,
+                next_est_km=next_km,
+                next_drive_minutes=next_drv_min,
+                next_eta_hhmm=next_eta,
             )
 
     return get_today_presence_snapshot()

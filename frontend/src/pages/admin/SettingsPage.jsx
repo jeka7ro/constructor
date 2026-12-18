@@ -69,6 +69,9 @@ export default function SettingsPage() {
     const [gpsDefaultGroupId, setGpsDefaultGroupId] = useState('')
     const [truckStartTime, setTruckStartTime] = useState('07:00')
     const [truckEndTime, setTruckEndTime] = useState('20:00')
+    const [dailySummaryEnabled, setDailySummaryEnabled] = useState(true)
+    const [dailySummaryTime, setDailySummaryTime] = useState('16:00')
+    const [dailySummarySaving, setDailySummarySaving] = useState(false)
     const [avgTruckSpeedKmh, setAvgTruckSpeedKmh] = useState(52)
     const [speedSamples, setSpeedSamples] = useState(0)
     const [teamProfiles, setTeamProfiles] = useState([])
@@ -87,6 +90,8 @@ export default function SettingsPage() {
                     setGpsDefaultGroupId(res.data.default_group_id || '')
                     if (res.data.truck_work_start_time) setTruckStartTime(res.data.truck_work_start_time)
                     if (res.data.truck_work_end_time) setTruckEndTime(res.data.truck_work_end_time)
+                    if (typeof res.data.daily_tomorrow_summary_enabled === 'boolean') setDailySummaryEnabled(res.data.daily_tomorrow_summary_enabled)
+                    if (res.data.daily_tomorrow_summary_time) setDailySummaryTime(res.data.daily_tomorrow_summary_time)
                     if (res.data.avg_truck_speed_kmh) setAvgTruckSpeedKmh(res.data.avg_truck_speed_kmh)
                     if (res.data.speed_samples) setSpeedSamples(res.data.speed_samples)
                     if (Array.isArray(res.data.team_profiles)) setTeamProfiles(res.data.team_profiles)
@@ -138,6 +143,25 @@ export default function SettingsPage() {
             showToast(err.response?.data?.detail || t('common.error', 'Erreur lors de la sauvegarde'), 'error')
         } finally {
             setTruckScheduleSaving(false)
+        }
+    }
+
+    const saveDailySummarySettings = async (nextEnabled = dailySummaryEnabled, nextTime = dailySummaryTime) => {
+        try {
+            setDailySummarySaving(true)
+            const res = await api.put('/admin/gps-presence-settings', {
+                daily_tomorrow_summary_enabled: Boolean(nextEnabled),
+                daily_tomorrow_summary_time: nextTime,
+            })
+            if (res?.data) {
+                if (typeof res.data.daily_tomorrow_summary_enabled === 'boolean') setDailySummaryEnabled(res.data.daily_tomorrow_summary_enabled)
+                if (res.data.daily_tomorrow_summary_time) setDailySummaryTime(res.data.daily_tomorrow_summary_time)
+            }
+            showToast(t('settings.daily_summary_saved', 'Résumé quotidien du planning enregistré'), 'success')
+        } catch (err) {
+            showToast(err.response?.data?.detail || t('common.error', 'Erreur lors de la sauvegarde'), 'error')
+        } finally {
+            setDailySummarySaving(false)
         }
     }
 
@@ -547,6 +571,69 @@ export default function SettingsPage() {
                                 <p className="text-[12px] text-slate-500 dark:text-slate-400">
                                     {t('settings.gps_notify_safe_note', 'Laissez vide pour utiliser le groupe principal. Ne modifie pas le statut de clôture du chef de chantier (m² réels et photos inchangés).')}
                                 </p>
+                            </div>
+
+                            {/* Daily Tomorrow Planning Summary (Sites + Sand Tonnage by Team) */}
+                            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-700/70 space-y-3">
+                                <div className="flex items-start justify-between gap-4">
+                                    <div className="flex items-start gap-3 min-w-0">
+                                        <div className="w-9 h-9 rounded-2xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                                            <ClipboardCheck className="w-4.5 h-4.5" />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <h4 className="text-[14.5px] font-bold text-slate-900 dark:text-white leading-snug">
+                                                {t('settings.daily_summary_title', 'Résumé quotidien du planning de demain')}
+                                            </h4>
+                                            <p className="text-[12.5px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                                {t('settings.daily_summary_desc', 'Envoie chaque jour sur le groupe WhatsApp les chantiers et tonnes de sable répartis par équipe pour le lendemain (ou lundi le vendredi).')}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={dailySummaryEnabled}
+                                        disabled={gpsNotifyLoading || dailySummarySaving}
+                                        onClick={() => {
+                                            const nextVal = !dailySummaryEnabled
+                                            setDailySummaryEnabled(nextVal)
+                                            saveDailySummarySettings(nextVal, dailySummaryTime)
+                                        }}
+                                        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer touch-manipulation ${
+                                            dailySummaryEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                                        } ${gpsNotifyLoading || dailySummarySaving ? 'opacity-60' : ''}`}
+                                    >
+                                        <span
+                                            className="inline-block rounded-full bg-white shadow-sm transition-transform"
+                                            style={{
+                                                width: '22px',
+                                                height: '22px',
+                                                transform: dailySummaryEnabled ? 'translateX(23px)' : 'translateX(3px)',
+                                            }}
+                                        />
+                                    </button>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2.5 pl-0 sm:pl-12">
+                                    <label className="text-[12.5px] font-bold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+                                        <Clock className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                                        <span>{t('settings.daily_summary_time_label', 'Heure d’envoi (Belgique)')}</span>
+                                    </label>
+                                    <input
+                                        type="time"
+                                        value={dailySummaryTime}
+                                        onChange={(e) => setDailySummaryTime(e.target.value)}
+                                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[14px] font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={dailySummarySaving}
+                                        onClick={() => saveDailySummarySettings(dailySummaryEnabled, dailySummaryTime)}
+                                        className="px-4 py-2 rounded-xl bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] text-[13px] font-bold shadow-xs hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                    >
+                                        {dailySummarySaving ? t('common.saving', 'Enregistrement...') : t('common.save', 'Enregistrer')}
+                                    </button>
+                                </div>
                             </div>
                         </div>
 

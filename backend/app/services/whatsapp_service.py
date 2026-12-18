@@ -1272,6 +1272,9 @@ def send_gps_site_presence_whatsapp(
     est_km=None,
     return_km=None,
     team_color: str = "",
+    next_est_km=None,
+    next_drive_minutes=None,
+    next_eta_hhmm: str = "",
 ) -> bool:
     """
     Sends a compact Romanian WhatsApp notification to the internal group when a chape team
@@ -1351,8 +1354,19 @@ def send_gps_site_presence_whatsapp(
         next_city_clean = (next_client_city or "").strip()
         city_part = f" ({next_city_clean})" if next_city_clean else ""
         short_next_url = f"{base_url}/t/{clean_next_token[:10]}" if len(clean_next_token) >= 10 else f"{base_url}/track/{clean_next_token}"
+        next_trip_parts = []
+        if next_est_km is not None and float(next_est_km or 0) >= 0.5:
+            next_trip_parts.append(f"*~{_fmt_num(next_est_km)} km*")
+        if next_drive_minutes is not None and int(next_drive_minutes or 0) > 0:
+            nm = int(next_drive_minutes)
+            nh, nrem = nm // 60, nm % 60
+            dur_txt = f"~{nh}h {nrem:02d}m" if nh > 0 else f"~{nrem} min"
+            eta_part = f" (sosire *~{next_eta_hhmm}*)" if next_eta_hhmm else ""
+            next_trip_parts.append(f"{dur_txt}{eta_part}")
+        next_trip_line = f"\n🛣️ {' · '.join(next_trip_parts)}" if next_trip_parts else ""
         next_client_block = (
-            f"\n\n⏭️ *Următorul client : {next_name_clean}*{city_part}\n"
+            f"\n\n⏭️ *Următorul client : {next_name_clean}*{city_part}"
+            f"{next_trip_line}\n"
             f"📍 Live Client : {short_next_url}"
         )
 
@@ -1361,7 +1375,12 @@ def send_gps_site_presence_whatsapp(
     visit_suffix = f" (cursa #{int(crane_visit_num)})" if (is_crane and crane_visit_num and int(crane_visit_num) >= 2) else ""
     seq_suffix = f" ({int(job_index)}/{int(job_total)})" if (not is_crane and job_index and job_total and int(job_total) >= 1) else ""
 
-    clean_addr = (site_address or "").strip()
+    clean_addr = re.sub(
+        r"(?:,\s*|\s+)(?:belgique|belgia|belgi[eë]|belgium)\.?\s*$",
+        "",
+        (site_address or "").strip(),
+        flags=re.IGNORECASE,
+    ).strip(" ,·-")
     client_addr_line = f"🏢 *{client_name}* · {clean_addr}" if clean_addr else f"🏢 *{client_name}*"
     clean_phone = (client_phone or "").strip()
     phone_line = f"\n📞 {clean_phone}" if (clean_phone and not is_crane) else ""

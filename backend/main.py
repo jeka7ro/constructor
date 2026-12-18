@@ -200,7 +200,11 @@ async def lifespan(app: FastAPI):
     
     # Flespi GPS sync la fiecare 1 minut
     scheduler.add_job(poll_flespi_devices, 'interval', minutes=1, next_run_time=datetime.now() + timedelta(seconds=10))
-    
+
+    # Rezumat zilnic planificare de mâine pe WhatsApp (verifică ora configurată în Setări, prod-only, 1 mesaj/zi)
+    from app.services.daily_planning_summary import check_and_send_daily_tomorrow_summaries
+    scheduler.add_job(check_and_send_daily_tomorrow_summaries, 'interval', minutes=1, next_run_time=datetime.now() + timedelta(seconds=35))
+
     scheduler.start()
     print("💾 Backup Scheduler started (runs every 4 hours, first run in 60s)")
     print("📡 Flespi GPS Scheduler started (runs every 1 minute)")
