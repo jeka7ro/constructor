@@ -10,6 +10,7 @@ import {
 import api from '../../lib/api'
 import DataTable from '../../components/DataTable'
 import ProformaView from './ProformaView'
+import PeppolPreflightModal from '../../components/PeppolPreflightModal'
 import SearchableSelect from '../../components/SearchableSelect'
 import AddressAutocomplete from '../../components/AddressAutocomplete'
 import { buildQuoteItems } from '../../utils/priceCalculator'
@@ -121,7 +122,7 @@ function computeOrderFinancials(wo, pricingSettings) {
     return finResult
 }
 
-const ActionMenu = ({ wo, onEdit, onMarkInvoiced, onStorno, onCopyLink, copiedToken, onSendToBilltobox, onDownloadPeppolXml, onPreviewPdf }) => {
+const ActionMenu = ({ wo, onEdit, onMarkInvoiced, onStorno, onCopyLink, copiedToken, onSendToBilltobox, onDownloadPeppolXml, onCheckPeppol, onPreviewPdf }) => {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const [isOpen, setIsOpen] = useState(false);
@@ -211,6 +212,14 @@ const ActionMenu = ({ wo, onEdit, onMarkInvoiced, onStorno, onCopyLink, copiedTo
                     <div className="border-t border-slate-100 dark:border-slate-800 my-1" />
 
                     <button
+                        onClick={() => { onCheckPeppol(wo); setIsOpen(false); }}
+                        className="w-full text-left px-4 py-2 text-[14px] font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50/70 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                    >
+                        <ShieldCheck className="w-4 h-4" />
+                        {t('peppol.preflight_btn', 'Contrôle Peppol (EN 16931)')}
+                    </button>
+
+                    <button
                         onClick={() => { onSendToBilltobox(wo.id); setIsOpen(false); }}
                         className="w-full text-left px-4 py-2 text-[14px] font-bold text-[color:var(--tenant-bg)] hover:bg-blue-50/70 dark:hover:bg-slate-800 flex items-center gap-2.5"
                     >
@@ -289,6 +298,7 @@ export default function InvoicingManagement() {
     const [selectedTeams, setSelectedTeams] = useState([])   // array de team names
     const [statusFilter, setStatusFilter] = useState(null)    // null | 'unfactured' | 'proforma' | 'invoiced' | 'quote'
     const [peppolFilter, setPeppolFilter] = useState('all')   // 'all' | 'sent' | 'unsent' | 'error' | 'b2b'
+    const [peppolCheckWo, setPeppolCheckWo] = useState(null)
     const [activePreset, setActivePreset] = useState('all')
     const [dateFrom, setDateFrom] = useState('')
     const [dateTo, setDateTo] = useState('')
@@ -1075,6 +1085,7 @@ export default function InvoicingManagement() {
                         copiedToken={copiedToken}
                         onSendToBilltobox={handleSendToBilltobox}
                         onDownloadPeppolXml={handleDownloadPeppolXml}
+                        onCheckPeppol={(item) => setPeppolCheckWo(item)}
                         onPreviewPdf={setPdfPreviewUrl}
                     />
                 </div>
@@ -1322,15 +1333,15 @@ export default function InvoicingManagement() {
                     }`}
                 >
                     <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">Trimise Peppol</p>
-                        <span className="text-[12.5px] font-extrabold text-emerald-600 tabular-nums">{kpiStats.peppolSentNet.toLocaleString('fr-FR')} €</span>
+                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">{t('invoicing.peppol_sent_title', 'Envoyées Peppol')}</p>
+                        <span className="text-[12.5px] font-extrabold text-emerald-600 tabular-nums whitespace-nowrap">{kpiStats.peppolSentNet.toLocaleString('fr-FR')} €</span>
                     </div>
                     <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2">
-                        {kpiStats.peppolSentCount} <span className="text-[14px] font-semibold text-slate-400">transmise</span>
+                        {kpiStats.peppolSentCount} <span className="text-[14px] font-semibold text-slate-400">{t('invoicing.peppol_sent_unit', 'transmises')}</span>
                     </p>
                     <div>
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
-                            <ShieldCheck className="w-3.5 h-3.5" /> Billtobox / e-FFF OK
+                            <ShieldCheck className="w-3.5 h-3.5" /> Peppol BIS 3.0 OK
                         </span>
                     </div>
                 </div>
@@ -1345,15 +1356,15 @@ export default function InvoicingManagement() {
                     }`}
                 >
                     <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">Netrimise Peppol</p>
-                        <span className="text-[12.5px] font-extrabold text-sky-600 tabular-nums">{kpiStats.peppolUnsentNet.toLocaleString('fr-FR')} €</span>
+                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">{t('invoicing.peppol_unsent_title', 'À envoyer Peppol')}</p>
+                        <span className="text-[12.5px] font-extrabold text-sky-600 tabular-nums whitespace-nowrap">{kpiStats.peppolUnsentNet.toLocaleString('fr-FR')} €</span>
                     </div>
                     <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2">
-                        {kpiStats.peppolUnsentCount} <span className="text-[14px] font-semibold text-slate-400">netrimise</span>
+                        {kpiStats.peppolUnsentCount} <span className="text-[14px] font-semibold text-slate-400">{t('invoicing.peppol_unsent_unit', 'en attente')}</span>
                     </p>
                     <div>
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold bg-sky-500/12 text-sky-700 border border-sky-500/25">
-                            Pregătite UBL BIS 3.0
+                            {t('invoicing.peppol_ready_ubl', 'Prêtes UBL BIS 3.0')}
                         </span>
                     </div>
                 </div>
@@ -1368,15 +1379,17 @@ export default function InvoicingManagement() {
                     }`}
                 >
                     <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">Erori / Verificare TVA</p>
+                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">{t('invoicing.peppol_errors_title', 'Erreurs / Contrôle TVA')}</p>
                         <span className={`w-2.5 h-2.5 rounded-full ${kpiStats.peppolErrorCount > 0 ? 'bg-rose-500' : 'bg-indigo-500'}`} />
                     </div>
                     <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2">
-                        {kpiStats.peppolErrorCount} <span className="text-[14px] font-semibold text-slate-400">erori</span>
+                        {kpiStats.peppolErrorCount} <span className="text-[14px] font-semibold text-slate-400">{t('invoicing.peppol_errors_unit', 'erreurs')}</span>
                     </p>
                     <div>
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold bg-indigo-500/12 text-indigo-700 border border-indigo-500/25">
-                            {kpiStats.b2bMissingVatCount > 0 ? `${kpiStats.b2bMissingVatCount} B2B fără CUI/TVA` : 'Toți clienții validați'}
+                            {kpiStats.b2bMissingVatCount > 0
+                                ? `${kpiStats.b2bMissingVatCount} ${t('invoicing.b2b_missing_vat', 'B2B sans TVA')}`
+                                : t('invoicing.all_clients_validated', 'Tous les clients validés')}
                         </span>
                     </div>
                 </div>
@@ -1846,6 +1859,14 @@ export default function InvoicingManagement() {
                     />
                 </div>,
                 document.body
+            )}
+            {peppolCheckWo && (
+                <PeppolPreflightModal
+                    wo={peppolCheckWo}
+                    onClose={() => setPeppolCheckWo(null)}
+                    onDownloadXml={handleDownloadPeppolXml}
+                    onSendPeppol={handleSendToBilltobox}
+                />
             )}
         </div>
     )

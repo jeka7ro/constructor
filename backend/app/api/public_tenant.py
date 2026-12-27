@@ -8,8 +8,16 @@ from app.models import Organization, Admin
 from app.api.admin_auth import hash_password
 from datetime import datetime, timedelta
 import re
+import threading
+import time
 
 router = APIRouter(prefix="/api/public", tags=["public"])
+
+# Lightweight in-memory TTL cache (prevents DB load from bots/crawlers hitting /tenant-config)
+_TENANT_CACHE_LOCK = threading.Lock()
+_TENANT_CACHE: dict[tuple[str, str], tuple[float, Optional[dict]]] = {}
+_TENANT_CACHE_TTL_SEC = 300.0
+_TENANT_CACHE_MAX_KEYS = 200
 
 class TenantConfigResponse(BaseModel):
     id: str
@@ -31,24 +39,40 @@ def get_tenant_config(domain: Optional[str] = None, slug: Optional[str] = None, 
     """
     Fetch public configuration for a tenant based on their domain or slug.
     Used by the frontend before login to brand the login page.
+    Cached in memory for 5 minutes (both hits and 404 misses) to shield DB from crawlers.
     """
-    if not domain and not slug:
+    clean_domain = (domain or "").strip().lower()
+    clean_slug = (slug or "").strip().lower()
+    if not clean_domain and not clean_slug:
         raise HTTPException(status_code=400, detail="Must provide domain or slug")
 
+    cache_key = (clean_domain, clean_slug)
+    now = time.time()
+    with _TENANT_CACHE_LOCK:
+        cached = _TENANT_CACHE.get(cache_key)
+        if cached and cached[0] > now:
+            if cached[1] is None:
+                raise HTTPException(status_code=404, detail="Tenant not found or inactive")
+            return cached[1]
+
     org = None
-    if domain:
-        org = db.query(Organization).filter(Organization.custom_domain == domain).first()
-        if not org and '.' in domain:
-            extracted_slug = domain.split('.')[0]
+    if clean_domain:
+        org = db.query(Organization).filter(Organization.custom_domain == clean_domain).first()
+        if not org and '.' in clean_domain:
+            extracted_slug = clean_domain.split('.')[0]
             org = db.query(Organization).filter(Organization.slug == extracted_slug).first()
-            
-    if not org and slug:
-        org = db.query(Organization).filter(Organization.slug == slug).first()
+
+    if not org and clean_slug:
+        org = db.query(Organization).filter(Organization.slug == clean_slug).first()
 
     if not org or not org.is_active:
+        with _TENANT_CACHE_LOCK:
+            if len(_TENANT_CACHE) >= _TENANT_CACHE_MAX_KEYS:
+                _TENANT_CACHE.clear()
+            _TENANT_CACHE[cache_key] = (now + _TENANT_CACHE_TTL_SEC, None)
         raise HTTPException(status_code=404, detail="Tenant not found or inactive")
 
-    return {
+    payload = {
         "id": org.id,
         "name": org.name,
         "slug": org.slug,
@@ -63,6 +87,11 @@ def get_tenant_config(domain: Optional[str] = None, slug: Optional[str] = None, 
         "country": getattr(org, 'country', None),
         "default_language": getattr(org, 'default_language', None),
     }
+    with _TENANT_CACHE_LOCK:
+        if len(_TENANT_CACHE) >= _TENANT_CACHE_MAX_KEYS:
+            _TENANT_CACHE.clear()
+        _TENANT_CACHE[cache_key] = (now + _TENANT_CACHE_TTL_SEC, payload)
+    return payload
 
 class DemoSignupRequest(BaseModel):
     company_name: str

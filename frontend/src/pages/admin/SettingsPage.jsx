@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
-import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck } from 'lucide-react'
+import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck, ShieldCheck } from 'lucide-react'
+import PeppolSettingsPanel from '../../components/PeppolSettingsPanel'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
 import { useTranslation } from 'react-i18next'
@@ -255,6 +256,12 @@ export default function SettingsPage() {
                         onClick={() => setActiveTab('dashboard')}
                         icon={LayoutDashboard}
                         label="Dashboard"
+                    />
+                    <TabButton
+                        active={activeTab === 'peppol'}
+                        onClick={() => setActiveTab('peppol')}
+                        icon={ShieldCheck}
+                        label={t('peppol.tab_label', 'Peppol / e-Facture')}
                     />
                     <TabButton
                         active={activeTab === 'terms'}
@@ -785,6 +792,7 @@ export default function SettingsPage() {
                     </div>
                 )}
 
+                {activeTab === 'peppol' && <PeppolSettingsPanel />}
                 {activeTab === 'terms' && <TermsAcceptancePanel />}
 
                 {/* Save Button */}

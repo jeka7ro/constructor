@@ -3377,7 +3377,7 @@ def download_peppol_ubl_xml_endpoint(
     if wo.client_id:
         client = db.query(Client).filter(Client.id == wo.client_id).first()
 
-    xml_str = generate_efff_xml(wo, client)
+    xml_str = generate_efff_xml(wo, client, db=db)
     doc_num = wo.invoice_number or wo.quote_number or wo.id[:8].upper()
     filename = f"Peppol_UBL_{doc_num}.xml"
     return Response(
@@ -3408,7 +3408,7 @@ def send_to_billtobox_endpoint(
     if wo.client_id:
         client = db.query(Client).filter(Client.id == wo.client_id).first()
         
-    success, message = send_invoice_to_billtobox(wo, client)
+    success, message = send_invoice_to_billtobox(wo, client, db=db)
     
     if success:
         wo.billtobox_status = "sent"

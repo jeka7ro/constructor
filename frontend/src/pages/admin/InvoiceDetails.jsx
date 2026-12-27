@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { ChevronLeft, FileText, Download, Printer, User, Receipt, MapPin, Loader2, CreditCard, Save, Send, Trash2, Link, Building2, Phone, Mail, CalendarDays, CheckCircle2, Calendar } from 'lucide-react'
+import { ChevronLeft, FileText, Download, Printer, User, Receipt, MapPin, Loader2, CreditCard, Save, Send, Trash2, Link, Building2, Phone, Mail, CalendarDays, CheckCircle2, Calendar, ShieldCheck } from 'lucide-react'
 import api from '../../lib/api'
 import { buildQuoteItems } from '../../utils/pricingEngine'
+import PeppolPreflightModal from '../../components/PeppolPreflightModal'
 
 const API_BASE = import.meta.env.VITE_API_URL?.replace('/api', '') || ''
 
@@ -17,6 +18,7 @@ export default function InvoiceDetails() {
     const [activeTab, setActiveTab] = useState('proforma')
     const [toastMessage, setToastMessage] = useState(null)
     const [isSendingToBilltobox, setIsSendingToBilltobox] = useState(false)
+    const [showPeppolModal, setShowPeppolModal] = useState(false)
 
     const showToast = (msg) => {
         setToastMessage(msg)
@@ -75,6 +77,23 @@ export default function InvoiceDetails() {
         } catch (error) {
             console.error('Failed to update invoice status:', error)
             showToast('Une erreur est survenue lors de l’émission de la facture.')
+        }
+    }
+
+    const handleDownloadPeppolXml = async (targetWo = wo) => {
+        if (!targetWo?.id) return
+        try {
+            const res = await api.get(`/admin/work-orders/${targetWo.id}/peppol-xml`, { responseType: 'blob' })
+            const blobUrl = window.URL.createObjectURL(new Blob([res.data], { type: 'application/xml' }))
+            const a = document.createElement('a')
+            a.href = blobUrl
+            a.download = `Peppol_UBL_${targetWo.invoice_number || targetWo.quote_number || targetWo.id.slice(0, 8)}.xml`
+            document.body.appendChild(a)
+            a.click()
+            a.remove()
+            window.URL.revokeObjectURL(blobUrl)
+        } catch (err) {
+            showToast(t('peppol.download_error', 'Erreur lors du téléchargement XML Peppol.'))
         }
     }
 
@@ -412,17 +431,29 @@ export default function InvoiceDetails() {
                                         </button>
                                     )}
                                     {wo.is_invoiced && (
-                                        <button
-                                            type="button"
-                                            onClick={handleSendToBilltobox}
-                                            disabled={isSendingToBilltobox || wo.billtobox_status === 'sent'}
-                                            aria-label={wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}
-                                            title={wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}
-                                            className={`flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-5 sm:py-2 rounded-full text-sm font-bold shadow-sm shrink-0 transition-transform hover:scale-105 whitespace-nowrap ${wo.billtobox_status === 'sent' ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50'}`}
-                                        >
-                                            {isSendingToBilltobox ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : (wo.billtobox_status === 'sent' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <Send className="w-4 h-4 shrink-0" />)}
-                                            <span className="hidden sm:inline">{wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}</span>
-                                        </button>
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowPeppolModal(true)}
+                                                aria-label={t('peppol.preflight_btn', 'Contrôle Peppol')}
+                                                title={t('peppol.preflight_btn', 'Contrôle Peppol (EN 16931)')}
+                                                className="flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-4 sm:py-2 rounded-full text-sm font-bold shadow-sm shrink-0 transition-transform hover:scale-105 whitespace-nowrap bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/80 hover:bg-indigo-50 cursor-pointer"
+                                            >
+                                                <ShieldCheck className="w-4 h-4 shrink-0" />
+                                                <span className="hidden sm:inline">{t('peppol.preflight_short', 'Peppol')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleSendToBilltobox}
+                                                disabled={isSendingToBilltobox || wo.billtobox_status === 'sent'}
+                                                aria-label={wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}
+                                                title={wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}
+                                                className={`flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-5 sm:py-2 rounded-full text-sm font-bold shadow-sm shrink-0 transition-transform hover:scale-105 whitespace-nowrap ${wo.billtobox_status === 'sent' ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50'}`}
+                                            >
+                                                {isSendingToBilltobox ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : (wo.billtobox_status === 'sent' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <Send className="w-4 h-4 shrink-0" />)}
+                                                <span className="hidden sm:inline">{wo.billtobox_status === 'sent' ? t('invoicing.sent_to_billtobox', 'Envoyé à Billtobox') : t('invoicing.send_to_billtobox', 'Envoyer à Billtobox')}</span>
+                                            </button>
+                                        </>
                                     )}
                                 </div>
                             </div>
@@ -452,6 +483,14 @@ export default function InvoiceDetails() {
                     )}
                 </div>
             </div>
+            {showPeppolModal && (
+                <PeppolPreflightModal
+                    wo={wo}
+                    onClose={() => setShowPeppolModal(false)}
+                    onDownloadXml={handleDownloadPeppolXml}
+                    onSendPeppol={handleSendToBilltobox}
+                />
+            )}
 
             {toastMessage && (
                 <div className="fixed top-20 right-4 z-[9999] bg-emerald-50 text-emerald-700 border border-emerald-200 px-4 py-3 rounded-2xl shadow-lg flex items-center gap-3 animate-in slide-in-from-top-4">

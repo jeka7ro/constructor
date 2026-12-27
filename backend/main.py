@@ -482,6 +482,8 @@ app.include_router(public_tenant.router)
 app.include_router(admin_work_orders.router, prefix="/api/admin", tags=["admin-work-orders"])
 app.include_router(admin_pricing.router, prefix="/api/admin", tags=["admin-pricing"])
 app.include_router(admin_invoices.router, prefix="/api")
+from app.api import admin_peppol
+app.include_router(admin_peppol.router, prefix="/api")
 app.include_router(admin_organizations.router, prefix="/api")
 app.include_router(admin_transport.router, prefix="/api")
 app.include_router(admin_leaves.router, prefix="/api")

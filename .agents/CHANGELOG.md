@@ -1,5 +1,37 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-27 11:01 — Blindare Definitivă `og-injector.js` (0 Apeluri Railway de la Boți / Browsere)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Restricționat `frontend/netlify/edge-functions/og-injector.js` să apeleze `/api/public/tenant-config` **exclusiv** pentru crawlerii reali de preview social/mesagerie (`WhatsApp`, `Facebook`, `Telegram`, `LinkedIn`, `Slack`, `iMessage`, `Twitter`, `Discord`) + filtru căi scanner (`/wp-`, `/.env`, `/xmlrpc`) + cache 10 min. Scanările de boți pe `pontaj.app`, `qpack`, `jkcrm`, `trade-invest` generează acum **0 apeluri/min** spre Railway.
+- **Fișiere:** `frontend/netlify/edge-functions/og-injector.js`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `node --check` + 4/4 teste unitare (boți/browsere/apex = 0 apeluri, 5× WhatsApp = 1 apel cached) PASS + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-23 16:18 — Modul Facturare Peppol BIS 3.0 (UBL 2.1 / EN 16931 Belgia) — 100% Plug-and-Play Multi-Tenant
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Backend (`backend/app/services/peppol_service.py`, `backend/app/services/billtobox.py`, `backend/app/api/admin_peppol.py`, `backend/app/api/admin_work_orders.py`, `backend/main.py`):**
+    - Generator strict **Peppol BIS Billing 3.0 (UBL 2.1 / EN 16931)**: XML escaping sigur + validare `ET.fromstring`, toate liniile reale ale facturii (traduse în franceză), discount global `AllowanceCharge`, coduri TVA oficiale belgiene (`S` 21%/6%, **`AE` autolichidare + `VATEX-EU-AE`**, `K` intracomunitar), `BuyerReference`, `PaymentMeans` SEPA `30` + IBAN, adresă client structurată (`StreetName`, `PostalZone`, `CityName`), PDF atașat Base64 în UBL, date emitent multi-tenant (fără hardcodare).
+    - Validator pre-trimitere `validate_peppol_invoice` (erori blocante + recomandări + sumar aritmetic).
+    - Verificare gratuită live în registrul oficial **`directory.peppol.eu`** (`lookup_peppol_participant`, cache 24h, 0 costuri, 0 bucle) — confirmat live că `BE0785292895` (`DAVIDE CHAPE`) și `BE0755686913` (`Isoflex`) sunt deja înregistrați pe Peppol (`0208:...`).
+    - Arhitectură multi-provider plug-and-play: `billtobox_email`, `scrada`, `peppobox`, `billit`, `storecove`, `unifiedpost_api` + webhook universal `POST /api/webhooks/peppol/{org_id}` (cu secret per organizație).
+  - **Frontend (`PeppolSettingsPanel.jsx`, `PeppolPreflightModal.jsx`, `SettingsPage.jsx`, `InvoicingManagement.jsx`, `InvoiceDetails.jsx`, `i18n/{fr,ro,nl,en,de}.json`):**
+    - Tab dedicat **`Peppol / e-Facture`** în Setări: date fiscale emitent + IBAN, selector Access Point + Mediu (`Sandbox`/`Production`), URL Webhook de copiat + tester live gratuit `directory.peppol.eu`.
+    - Modal **`Contrôle Peppol (EN 16931)`** (`createPortal`, `z-[99999]`) în `InvoicingManagement.jsx` și `InvoiceDetails.jsx`: status live client pe Peppol, checklist erori/avertismente, download XML UBL 2.1 și trimitere directă.
+    - Curățat etichetele românești hardcodate de pe cardurile KPI Peppol din `InvoicingManagement.jsx` în franceză prin i18next.
+- **Fișiere:** `backend/app/services/peppol_service.py`, `backend/app/services/billtobox.py`, `backend/app/api/admin_peppol.py`, `backend/app/api/admin_work_orders.py`, `backend/main.py`, `frontend/src/components/PeppolSettingsPanel.jsx`, `frontend/src/components/PeppolPreflightModal.jsx`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/pages/admin/InvoiceDetails.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + test live `directory.peppol.eu` (`DAVIDE CHAPE` & `Isoflex` = `registered=True`) + validare XML UBL 2.1 pe facturi reale din DB + `npm run build` (7.75s) + Playwright smoke test (`overflow=0px`, `js_errors=0`) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-22 17:06 — Fix Watchdog `slug=pontaj`: Filtrare Apex + Cache în `og-injector.js` & `public_tenant.py`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/netlify/edge-functions/og-injector.js`: ignoră complet domeniile fără subdomeniu (`pontaj.app`, `.netlify.app`, `.railway.app`) și subdomeniile rezervate (`www`, `app`, `admin`, `master`, `pontaj`, `api`) -> **0 apeluri spre Railway** la scanări de boți; eliminat al 2-lea `fetch` redundant și adăugat cache în memorie (10 min OK / 5 min 404).
+  - `backend/app/api/public_tenant.py`: adăugat cache în memorie thread-safe (TTL 5 min, max 200 chei, inclusiv pentru `404`) pe `GET /api/public/tenant-config` pentru 0 interogări PostgreSQL la cereri repetate de la boți.
+- **Fișiere:** `frontend/netlify/edge-functions/og-injector.js`, `backend/app/api/public_tenant.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `node --check` + test unitar `og-injector.js` (apex=0 apeluri, 5× davidechape=1 apel) + `py_compile` + test live `/api/public/tenant-config` + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-18 15:46 — Rezumat Zilnic WhatsApp pentru Planificarea de Mâine (Configurabil din Setări, Default 16:00 Belgia)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
