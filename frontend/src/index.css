@@ -1066,6 +1066,15 @@ html[data-theme="dark"] .apple-craft-card {
   [class*="text-[9.5px]"] {
     font-size: 10.5px !important;
   }
+
+  /* Prevent accidental native image/card drag jitter while scrolling on ALL touch screens (iPhone, iPhone Duo, iPad) */
+  img,
+  a,
+  button {
+    -webkit-user-drag: none !important;
+    user-drag: none !important;
+    -webkit-touch-callout: none;
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1182,6 +1191,11 @@ a:focus-visible,
    Eliminates iOS translucent status-bar frost/blur band on top edge in PWA mode
    ═══════════════════════════════════════════════════════════════════════════ */
 @media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
   @media (max-width: 767px) {
     .pwa-safe-header {
       padding-top: env(safe-area-inset-top, 0px);

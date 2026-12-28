@@ -1075,58 +1075,64 @@ export default function ShortWorksCalendar({
     const [swipeDir, setSwipeDir] = useState(0);
     const [swipePhase, setSwipePhase] = useState('idle');
     const [showPreloader, setShowPreloader] = useState(false);
-    const [touchStart, setTouchStart] = useState({ x: null, y: null });
-    const [touchEnd, setTouchEnd] = useState({ x: null, y: null });
-    const [dragOffset, setDragOffset] = useState(0);
-    const [isSwiping, setIsSwiping] = useState(false);
+    const touchMetaRef = useRef(null);
     const preloaderTimerRef = useRef(null);
 
     const onTouchStart = (e) => {
-        setTouchEnd({ x: null, y: null });
-        setTouchStart({ x: e.targetTouches[0].clientX, y: e.targetTouches[0].clientY });
+        if (!e.targetTouches || e.targetTouches.length !== 1) {
+            touchMetaRef.current = null;
+            return;
+        }
+        const t = e.targetTouches[0];
+        const gridEl = containerRef.current;
+        const onHeader = Boolean(e.target?.closest?.('[data-calendar-header="true"]'));
+        const scrollLeft = gridEl ? gridEl.scrollLeft : 0;
+        const maxScrollLeft = gridEl ? Math.max(0, gridEl.scrollWidth - gridEl.clientWidth) : 0;
+        touchMetaRef.current = {
+            startX: t.clientX,
+            startY: t.clientY,
+            lastX: t.clientX,
+            lastY: t.clientY,
+            startTime: Date.now(),
+            onHeader,
+            edgeLeft: scrollLeft <= 2,
+            edgeRight: maxScrollLeft <= 2 || scrollLeft >= maxScrollLeft - 2,
+        };
     };
 
     const onTouchMove = (e) => {
-        if (!touchStart.x) return;
-        const currentX = e.targetTouches[0].clientX;
-        const currentY = e.targetTouches[0].clientY;
-        const diffX = currentX - touchStart.x;
-        const diffY = currentY - touchStart.y;
-        
-        if (Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > 10) {
-            // Block vertical page scroll during horizontal swipe
-            e.preventDefault();
-            setIsSwiping(true);
-            setDragOffset(diffX);
-        }
-        setTouchEnd({ x: currentX, y: currentY });
+        if (!touchMetaRef.current || !e.targetTouches || e.targetTouches.length !== 1) return;
+        const t = e.targetTouches[0];
+        touchMetaRef.current.lastX = t.clientX;
+        touchMetaRef.current.lastY = t.clientY;
     };
 
     const onTouchEndEvent = () => {
-        if (!touchStart.x || !touchEnd.x) {
-            setIsSwiping(false);
-            setDragOffset(0);
-            return;
-        }
-        
-        const distanceX = touchStart.x - touchEnd.x;
-        const distanceY = touchStart.y - touchEnd.y;
-        
+        const meta = touchMetaRef.current;
+        touchMetaRef.current = null;
+        if (!meta) return;
+
+        const distanceX = meta.startX - meta.lastX;
+        const distanceY = meta.startY - meta.lastY;
+        const durationMs = Date.now() - meta.startTime;
+
         if (Math.abs(distanceX) > 10 || Math.abs(distanceY) > 10) {
             lastSwipeTime.current = Date.now();
         }
 
-        const minSwipeDistance = 60;
-        
-        if (Math.abs(distanceX) > Math.abs(distanceY) && Math.abs(distanceX) > minSwipeDistance) {
-            const direction = distanceX > 0 ? 1 : -1;
-            setIsSwiping(false);
-            setDragOffset(0);
-            // Show preloader for 3 seconds
+        // Intentional long horizontal swipe only (>= 120px, >= 180ms, strictly horizontal 1.8x)
+        // AND either started on the calendar header bar OR already at the horizontal scroll edge
+        const direction = distanceX > 0 ? 1 : -1;
+        const atMatchingEdge = meta.onHeader || (direction === 1 ? meta.edgeRight : meta.edgeLeft);
+        if (
+            atMatchingEdge &&
+            durationMs >= 180 &&
+            Math.abs(distanceX) >= 120 &&
+            Math.abs(distanceX) > Math.abs(distanceY) * 1.8
+        ) {
             if (preloaderTimerRef.current) clearTimeout(preloaderTimerRef.current);
             setShowPreloader(true);
             preloaderTimerRef.current = setTimeout(() => setShowPreloader(false), 1500);
-            // Phase 1: calendar slides out
             setSwipeDir(direction);
             setSwipePhase('exit');
             setTimeout(() => {
@@ -1139,22 +1145,10 @@ export default function ShortWorksCalendar({
                     });
                 });
             }, 220);
-        } else {
-            setIsSwiping(false);
-            setDragOffset(0);
         }
     };
 
     const calendarSwipeRef = useRef(null);
-
-    // Attach non-passive touchmove so preventDefault() blocks page scroll
-    useEffect(() => {
-        const el = calendarSwipeRef.current;
-        if (!el) return;
-        const handler = (e) => onTouchMove(e);
-        el.addEventListener('touchmove', handler, { passive: false });
-        return () => el.removeEventListener('touchmove', handler);
-    });
 
     return (
         <>
@@ -1199,10 +1193,12 @@ export default function ShortWorksCalendar({
                 ref={calendarSwipeRef}
                 className={`hidden md:flex bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden flex-col relative ${isCalendarFull ? 'h-full' : 'h-[calc(100dvh-104px)] min-h-[540px]'}`}
                 onTouchStart={onTouchStart}
+                onTouchMove={onTouchMove}
                 onTouchEnd={onTouchEndEvent}
             >
                 {/* Header — Fixed 56px height matching DEVIS EN ATTENTE header with Apple Specular Glass finish */}
             <div
+                data-calendar-header="true"
                 className="apple-header-glass px-4 h-[56px] shrink-0 flex flex-col justify-center border-b border-white/20"
                 style={{ backgroundColor: tenant?.primary_color || '#2563eb' }}
             >
@@ -1412,25 +1408,21 @@ export default function ShortWorksCalendar({
                 <div 
                     className="flex-1 min-h-0 flex flex-col w-full relative z-10 overflow-hidden" 
                     style={{ 
-                        transform: isSwiping 
-                            ? `translateX(${dragOffset * 0.4}px)` 
-                            : swipePhase === 'exit' 
-                                ? `translateX(${swipeDir * -60}px)` 
-                                : swipePhase === 'enter' 
-                                    ? `translateX(${swipeDir * 60}px)` 
-                                    : 'none',
+                        transform: swipePhase === 'exit' 
+                            ? `translateX(${swipeDir * -60}px)` 
+                            : swipePhase === 'enter' 
+                                ? `translateX(${swipeDir * 60}px)` 
+                                : 'none',
                         opacity: swipePhase === 'exit' || swipePhase === 'enter' ? 0 : 1,
                         filter: swipePhase === 'exit' || swipePhase === 'enter' ? 'blur(2px)' : 'none',
-                        transition: isSwiping 
-                            ? 'none' 
-                            : 'transform 0.22s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s ease, filter 0.22s ease',
+                        transition: 'transform 0.22s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s ease, filter 0.22s ease',
                     }}
                 >
 
             {/* Calendar Grid Container (Desktop) */}
             <div 
                 ref={containerRef}
-                className="flex-1 min-h-0 hidden md:flex relative overflow-auto custom-scrollbar"
+                className="flex-1 min-h-0 hidden md:flex relative overflow-auto overscroll-x-contain custom-scrollbar"
             >
                 {/* Time Gutter */}
                 <div className="w-11 flex-shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 sticky left-0 z-20">

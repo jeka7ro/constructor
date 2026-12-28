@@ -38,13 +38,11 @@ if (typeof window !== 'undefined' && L && L.Map) {
     }
 }
 
-// Activeaza polyfill pentru Drag & Drop pe ecrane touch (ex: iPad)
+// Activeaza polyfill pentru Drag & Drop pe ecrane touch (iPhone Duo / iPad) doar la apasare lunga (450ms)
+// astfel incat scroll-ul normal pe Planning sa nu prinda accidental cardurile
 polyfill({
-    // holdToDrag: 300, // milisecunde pana incepe drag-ul pe touch (optional)
+    holdToDrag: 450,
 });
-
-// Hack recomandat de mobile-drag-drop pt a preveni conflictul de scroll pe unele browsere vechi (iOS)
-window.addEventListener('touchmove', function() {}, {passive: false});
 
 // Brutal Fix pt Radix/Shadcn: Fortam deblocarea scroll-ului
 setInterval(() => {

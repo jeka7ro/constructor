@@ -1,5 +1,15 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-28 15:10 — Stabilizare Scroll & Touch pe Planning (iPhone Duo / iPad / PWA)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/main.jsx`: activat `holdToDrag: 450` (450 ms apăsare lungă) pe `mobile-drag-drop` ca scroll-ul normal pe touch să nu prindă accidental cardurile de șantier; eliminat listener-ul global non-passive `window.addEventListener('touchmove', ..., { passive: false })` care frâna scroll-ul nativ iOS.
+  - `frontend/src/components/ShortWorksCalendar.jsx`: eliminat interceptorul agresiv `touchmove` (`10px` / `preventDefault` / `dragOffset` re-render la fiecare pixel și `useEffect` fără dependențe). Swipe-ul de schimbare săptămână folosește acum refs (0 re-render-uri) și se declanșează **doar** la swipe lung intenționat (`>= 120px`, `>= 180ms`, raport orizontal `1.8×`), exclusiv pe bara albastră de titlu a calendarului sau când grila este deja la marginea stângă/dreaptă; adăugat `overscroll-x-contain` pe grilă.
+  - `frontend/src/index.css`: adăugat `overscroll-behavior: none` pe `html, body` în modul `@media (display-mode: standalone)` și protecție anti-drag pe imagini/butoane pe toate ecranele touch (`@media (pointer: coarse)`).
+- **Fișiere:** `frontend/src/main.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/index.css`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` (5.51s, 0 erori) + Playwright touch `820×1024` (`pageOverflow=0`, `js_errors=0`) + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-28 14:48 — Fix Header iPhone Duo / PWA iOS (Logo mic DC, Zero Overflow `Iulian Carabet`, Safe-Area Top)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
