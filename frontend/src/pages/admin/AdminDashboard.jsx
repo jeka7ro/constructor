@@ -708,7 +708,11 @@ export default function AdminDashboard() {
             document.documentElement.setAttribute('data-theme', 'light')
             localStorage.setItem('theme', 'light')
         }
-    }, [darkMode])
+        const metaTheme = document.querySelector("meta[name='theme-color']")
+        if (metaTheme) {
+            metaTheme.setAttribute('content', darkMode ? '#1C1C1E' : (tenant?.primary_color || '#068bb7'))
+        }
+    }, [darkMode, tenant?.primary_color])
 
     const pageTitle = (() => {
         const p = location.pathname;
@@ -752,7 +756,7 @@ export default function AdminDashboard() {
 
     return (
         <div
-            className={`h-[100dvh] w-full ${darkMode ? 'bg-[#0C0C0E] text-[#F5F5F7]' : 'bg-[color:var(--ui-canvas)] text-[#1D1D1F]'} flex flex-col font-sans transition-colors duration-300 overflow-hidden`}
+            className={`pwa-safe-root h-[100dvh] w-full ${darkMode ? 'bg-[#0C0C0E] text-[#F5F5F7]' : 'bg-[color:var(--ui-canvas)] text-[#1D1D1F]'} flex flex-col font-sans transition-colors duration-300 overflow-hidden`}
         >
             
                 {/* Floating Exit Fullscreen Button when in iOS Chrome/Safari Simulated Fullscreen Mode */}
@@ -770,7 +774,7 @@ export default function AdminDashboard() {
 
                 {/* Header Bar */}
                 <header 
-                    className={`apple-header-glass relative h-12 md:h-16 px-2.5 md:px-6 ${isSimulatedFullscreen ? 'hidden' : 'flex'} items-center justify-between z-40 shadow-md transition-colors md:mx-4 md:mt-3 md:mb-3 md:rounded-[24px] shrink-0 ${
+                    className={`pwa-safe-header apple-header-glass relative h-12 md:h-16 px-2.5 md:px-4 lg:px-6 gap-2 ${isSimulatedFullscreen ? 'hidden' : 'flex'} items-center justify-between z-40 shadow-md transition-colors md:mx-4 md:mt-3 md:mb-3 md:rounded-[24px] shrink-0 ${
                         darkMode
                             ? 'bg-[#1C1C1E] text-[#F5F5F7] border border-white/10'
                             : 'bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)]'
@@ -809,7 +813,7 @@ export default function AdminDashboard() {
                              </button>
                          )}
 
-                     {/* Desktop Logo — Animated SVG for Davide Chape (Click from any page goes Home to Planning Today) */}
+                     {/* Desktop Logo (>= 1024px) — Animated SVG for Davide Chape (Click from any page goes Home to Planning Today) */}
                      <button
                          type="button"
                          onClick={() => {
@@ -820,7 +824,7 @@ export default function AdminDashboard() {
                              if (mainEl) mainEl.scrollTo({ top: 0, behavior: 'smooth' })
                              navigate('/admin/planning')
                          }}
-                         className="hidden md:flex items-center justify-center mr-2 cursor-pointer group bg-transparent border-0 p-0 outline-none"
+                         className="hidden lg:flex items-center justify-center mr-2 cursor-pointer group bg-transparent border-0 p-0 outline-none"
                          title="Davide Chape — Planning (Acasă)"
                          aria-label="Davide Chape — Planning"
                      >
@@ -851,7 +855,7 @@ export default function AdminDashboard() {
                          )}
                      </button>
 
-                     {/* Mobile Logo — Tap from ANY page goes Home to Planning Today */}
+                     {/* Compact Mobile & iPhone Duo Logo (< 1024px) — Square DC Favicon Icon */}
                      <button
                          type="button"
                          onClick={() => {
@@ -862,21 +866,27 @@ export default function AdminDashboard() {
                              if (mainEl) mainEl.scrollTo({ top: 0, behavior: 'smooth' })
                              navigate('/admin/planning')
                          }}
-                         aria-label="Davide Chape — Planning"
-                         className="md:hidden flex items-center justify-center mr-1 py-1 px-1 cursor-pointer shrink-0 bg-transparent border-0 outline-none active:scale-95 transition-transform"
+                         aria-label={tenant?.name || 'Davide Chape — Planning'}
+                         className="lg:hidden flex items-center justify-center mr-1 p-0.5 cursor-pointer shrink-0 bg-transparent border-0 outline-none active:scale-95 transition-transform"
                      >
                          {tenant ? (
-                             (tenant.slug?.toLowerCase().includes('davide') || tenant.name?.toLowerCase().includes('davide') || (tenant.logo_url && tenant.logo_url.includes('davide_logo'))) ? (
+                             tenant.favicon_url ? (
                                  <img
-                                     src="/davide_logo.svg?v=anim30s"
-                                     alt={tenant.name || 'Davide Chape'}
-                                     className="h-6 max-h-7 w-auto object-contain bg-transparent pointer-events-none select-none"
+                                     src={getImageUrl(tenant.favicon_url)}
+                                     alt={tenant.name || 'DC'}
+                                     className="h-8 w-8 md:h-9 md:w-9 rounded-lg object-contain pointer-events-none select-none shadow-xs"
+                                     onError={(e) => {
+                                         if (!e.currentTarget.dataset.failedOnce) {
+                                             e.currentTarget.dataset.failedOnce = 'true';
+                                             e.currentTarget.src = '/davide_logo.svg?v=anim30s';
+                                         }
+                                     }}
                                  />
                              ) : tenant.logo_url ? (
                                  <img 
                                      src={getImageUrl(tenant.logo_url)} 
                                      alt={tenant.name || 'Logo'} 
-                                     className="h-6 max-h-7 w-auto object-contain bg-transparent pointer-events-none select-none"
+                                     className="h-7 max-h-8 w-auto object-contain bg-transparent pointer-events-none select-none"
                                      onError={(e) => {
                                          if (!e.currentTarget.dataset.failedOnce) {
                                              e.currentTarget.dataset.failedOnce = 'true';
@@ -888,7 +898,7 @@ export default function AdminDashboard() {
                                  <div className="font-extrabold text-[13px] leading-tight tracking-tighter text-white truncate max-w-[90px]">{tenant.name || 'Tenant'}</div>
                              )
                          ) : (
-                             <img src="/getapp_smart_timesheet_icon.png" alt="Smart Timesheet" className="h-6 object-contain opacity-70 pointer-events-none select-none" />
+                             <img src="/getapp_smart_timesheet_icon.png" alt="Smart Timesheet" className="h-7 w-7 object-contain opacity-70 pointer-events-none select-none" />
                          )}
                      </button>
 
@@ -901,9 +911,9 @@ export default function AdminDashboard() {
                         </div>
                     )}
 
-                    <div className="flex items-center gap-1.5 sm:gap-5 shrink-0">
-                        {/* Stacked Clock (Time top, Date bottom, no capsule) + User Location Weather next to it */}
-                        <div className="hidden md:flex items-center gap-4 text-white select-none">
+                    <div className="flex items-center gap-1.5 sm:gap-2.5 lg:gap-4 shrink-0 min-w-0">
+                        {/* Stacked Clock (Time top, Date bottom, no capsule) + User Location Weather next to it (Desktop xl+ only so iPhone Duo / iPad header never overflows) */}
+                        <div className="hidden xl:flex items-center gap-4 text-white select-none">
                             {(() => {
                                 const langMap = {
                                     'fr': 'fr-FR',
@@ -990,7 +1000,7 @@ export default function AdminDashboard() {
                                onClick={() => { void handleToggleFullscreen() }}
                                title={isAppFullscreen ? t('admin.exit_fullscreen', 'Quitter le mode Plein écran (Esc)') : t('admin.enter_fullscreen', 'Activer le mode Plein écran (5K / Ultra-Wide)')}
                                aria-label={isAppFullscreen ? t('admin.exit_fullscreen', 'Quitter le mode Plein écran') : t('admin.enter_fullscreen', 'Plein écran')}
-                               className={`hidden md:flex w-9 h-9 rounded-full items-center justify-center border transition-all duration-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer shrink-0 ${
+                               className={`hidden xl:flex w-9 h-9 rounded-full items-center justify-center border transition-all duration-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer shrink-0 ${
                                    isAppFullscreen
                                        ? 'bg-white text-[#111113] border-white shadow-md'
                                        : 'border-current/25 bg-black/10 hover:bg-black/20'
@@ -1036,25 +1046,25 @@ export default function AdminDashboard() {
                            )}
                         </div>
                         
-                        <div className="w-[1px] h-8 bg-current/20 hidden sm:block"></div>
+                        <div className="w-[1px] h-7 md:h-8 bg-current/20 hidden sm:block shrink-0"></div>
 
                         {/* User Profile */}
-                        <div className="hidden sm:flex items-center gap-3">
-                            <div className="text-right hidden sm:block">
-                                <p className="text-sm font-bold leading-none">{admin?.full_name}</p>
-                                <button type="button" onClick={handleLogout} className="text-xs opacity-85 hover:opacity-100 font-semibold flex items-center justify-end w-full gap-1 mt-1 cursor-pointer hover:underline group">
-                                    <LogOut className="w-3 h-3 group-hover:-translate-x-0.5 transition-transform"/> {t('admin.logout', 'Déconnexion')}
+                        <div className="hidden sm:flex items-center gap-2 md:gap-2.5 shrink-0 min-w-0">
+                            <div className="text-right hidden sm:block min-w-0">
+                                <p className="text-[13px] md:text-sm font-bold leading-none whitespace-nowrap max-w-[130px] lg:max-w-[180px] truncate">{admin?.full_name}</p>
+                                <button type="button" onClick={handleLogout} className="text-[11px] md:text-xs opacity-85 hover:opacity-100 font-semibold flex items-center justify-end w-full gap-1 mt-1 cursor-pointer hover:underline group whitespace-nowrap">
+                                    <LogOut className="w-3 h-3 shrink-0 group-hover:-translate-x-0.5 transition-transform"/> {t('admin.logout', 'Déconnexion')}
                                 </button>
                             </div>
                             {admin?.avatar_path ? (
                                 <img 
                                     src={admin.avatar_path.startsWith('http') ? admin.avatar_path : `${API_BASE}${admin.avatar_path}`}
                                     alt={admin.full_name}
-                                    className="hidden sm:block w-9 h-11 rounded-lg object-cover object-[center_20%] ring-2 ring-white/20 shadow-md transition-all cursor-pointer hover:scale-105"
+                                    className="hidden sm:block w-8 h-8 md:w-9 md:h-9 rounded-full object-cover object-[center_20%] ring-2 ring-white/20 shadow-md transition-all cursor-pointer hover:scale-105 shrink-0"
                                     onError={(e) => { e.target.style.display = 'none'; e.target.nextElementSibling.style.display = 'flex' }}
                                 />
                             ) : null}
-                            <div className={`w-9 h-9 bg-black/15 rounded-full items-center justify-center font-bold shadow-sm cursor-pointer hover:bg-black/25 transition-all border border-current/25 ${admin?.avatar_path ? 'hidden' : 'hidden sm:flex'}`}>
+                            <div className={`w-8 h-8 md:w-9 md:h-9 bg-black/15 rounded-full items-center justify-center font-bold shadow-sm cursor-pointer hover:bg-black/25 transition-all border border-current/25 shrink-0 ${admin?.avatar_path ? 'hidden' : 'hidden sm:flex'}`}>
                                 {admin?.full_name?.charAt(0)}
                             </div>
                         </div>

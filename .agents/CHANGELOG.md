@@ -1,5 +1,15 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-28 14:48 — Fix Header iPhone Duo / PWA iOS (Logo mic DC, Zero Overflow `Iulian Carabet`, Safe-Area Top)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/index.html` & `frontend/src/index.css`: adăugat `viewport-fit=cover`, `apple-mobile-web-app-capable="yes"`, `apple-mobile-web-app-status-bar-style="black-translucent"`, `theme-color` sincronizat cu culoarea tenantului (`#068bb7` / `#1C1C1E` în Dark Mode) și padding curat `env(safe-area-inset-top)` în `@media (display-mode: standalone)` pentru eliminarea benzii blurate iOS din partea de sus în modul PWA.
+  - `frontend/src/pages/admin/AdminDashboard.jsx`: pe `< 1024px` (iPhone + iPhone Duo) se afișează iconița compactă **DC** (`tenant.favicon_url`); Ceasul + Data, Meteo și butonul Fullscreen apar doar de la `xl` (`>= 1280px`); blocul de profil (`Iulian Carabet / Déconnexion` + avatar) este încadrat curat cu `truncate` și dimensiuni uniforme (`0px` overflow pe `390px`, `640px`, `768px`, `820px`, `880px`, `1366px`).
+  - `frontend/src/components/HeaderDynamicIsland.jsx`: auto-extinderea la refresh rulează doar pe desktop `>= 1280px`; sub `1280px` rămâne clopoțel compact și se deschide la tap fără să acopere logo-ul sau elementele din header.
+- **Fișiere:** `frontend/index.html`, `frontend/src/index.css`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/components/HeaderDynamicIsland.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` (5.42s, 0 erori) + Playwright 6 viewport-uri (`390×844`, `640×844`, `768×1024`, `820×1024`, `880×960`, `1366×900`: `hdrOverflowX=0`, `pageOverflow=0`, `profileInsideHeader=true`, `js_errors=0`) + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-27 11:01 — Blindare Definitivă `og-injector.js` (0 Apeluri Railway de la Boți / Browsere)
 - **Autor:** Antigravity
 - **Ce s-a făcut:** Restricționat `frontend/netlify/edge-functions/og-injector.js` să apeleze `/api/public/tenant-config` **exclusiv** pentru crawlerii reali de preview social/mesagerie (`WhatsApp`, `Facebook`, `Telegram`, `LinkedIn`, `Slack`, `iMessage`, `Twitter`, `Discord`) + filtru căi scanner (`/wp-`, `/.env`, `/xmlrpc`) + cache 10 min. Scanările de boți pe `pontaj.app`, `qpack`, `jkcrm`, `trade-invest` generează acum **0 apeluri/min** spre Railway.

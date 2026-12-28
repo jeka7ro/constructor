@@ -90,10 +90,10 @@ export default function HeaderDynamicIsland() {
     const navigate = useNavigate()
     const [isOpen, setIsOpen] = useState(false)
     const [activeSectionTab, setActiveSectionTab] = useState('today') // 'today' | 'quotes'
-    // On mobile (< 768px): stay strictly as a small circular icon, opening ONLY on click/tap
+    // On mobile & iPhone Duo / tablet (< 1280px): stay strictly as a compact circular icon, opening ONLY on click/tap
     const [isMobileViewport, setIsMobileViewport] = useState(() => {
         if (typeof window === 'undefined') return false
-        return window.innerWidth < 768
+        return window.innerWidth < 1280
     })
     const [isPeeking, setIsPeeking] = useState(false)
     // Keep displayedAlert data in state while isAlertVisible controls the emergence / return-to-island animation
@@ -393,8 +393,8 @@ export default function HeaderDynamicIsland() {
                 lastQuoteId: newestQuoteId,
                 movingTrucks,
             }
-            if (isInitialFetchRef.current && typeof window !== 'undefined' && window.innerWidth >= 768) {
-                // Show summary capsule ONCE on refresh, then retract to calm static icon
+            if (isInitialFetchRef.current && typeof window !== 'undefined' && window.innerWidth >= 1280) {
+                // Show summary capsule ONCE on refresh (desktop xl+), then retract to calm static icon
                 triggerPeek(4500)
             }
             isInitialFetchRef.current = false
@@ -460,7 +460,7 @@ export default function HeaderDynamicIsland() {
 
     useEffect(() => {
         if (typeof window === 'undefined') return
-        const onResize = () => setIsMobileViewport(window.innerWidth < 768)
+        const onResize = () => setIsMobileViewport(window.innerWidth < 1280)
         window.addEventListener('resize', onResize)
         return () => window.removeEventListener('resize', onResize)
     }, [])
