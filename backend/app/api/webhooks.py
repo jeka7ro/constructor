@@ -204,6 +204,7 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                     logger.info(f"WhatsApp message from {sender} attached to WorkOrder {recent_wo.id}")
 
                     # Auto-detect client reminder response (OK / REPORT + date / ANNULER) from WhatsApp reply
+                    handled_reminder_action = False
                     if body and body.strip():
                         try:
                             from app.services.translation_service import (
@@ -218,9 +219,9 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                             if has_pending_or_active_date:
                                 parsed = parse_client_reminder_reply(body, ref_date=recent_wo.start_date)
                                 if parsed["intent"] == "confirm":
-                                    mark_work_order_reminder_confirmed(recent_wo, db, source="whatsapp", detail=body)
+                                    handled_reminder_action = mark_work_order_reminder_confirmed(recent_wo, db, source="whatsapp", detail=body)
                                 elif parsed["intent"] in ("reschedule", "cancel"):
-                                    mark_work_order_reminder_issue(
+                                    handled_reminder_action = mark_work_order_reminder_issue(
                                         recent_wo,
                                         db,
                                         issue_type=parsed["intent"],
@@ -231,6 +232,25 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                                     )
                         except Exception as e:
                             logger.warning(f"Failed auto-confirm/issue detection on Meta WhatsApp message: {e}")
+
+                        if not handled_reminder_action:
+                            try:
+                                chat_group_id = os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us")
+                                if chat_group_id:
+                                    from app.services.whatsapp_service import send_admin_client_message_whatsapp
+                                    send_admin_client_message_whatsapp(
+                                        target_id=chat_group_id,
+                                        client_name=recent_wo.client_name or "Client",
+                                        client_phone=sender or getattr(recent_wo, 'client_phone', '') or '',
+                                        message_text=body.strip(),
+                                        quote_number=getattr(recent_wo, 'quote_number', None),
+                                        wo_id=recent_wo.id,
+                                        token=recent_wo.token,
+                                        client_language=getattr(recent_wo, 'client_language', 'fr') or 'fr',
+                                        translated_ro=msg_translations.get('ro')
+                                    )
+                            except Exception as e:
+                                logger.warning(f"Failed to forward Meta WhatsApp message to Chat group: {e}")
 
     return {"status": "success"}
 
@@ -327,6 +347,7 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
     logger.info(f"WhatsApp message from {clean_phone} attached to WorkOrder {recent_wo.id}")
 
     # Auto-detect client reminder response (OK / REPORT + date / ANNULER) from UltraMsg WhatsApp reply
+    handled_reminder_action = False
     if body and body.strip():
         try:
             from app.services.translation_service import (
@@ -341,9 +362,9 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
             if has_pending_or_active_date:
                 parsed = parse_client_reminder_reply(body, ref_date=recent_wo.start_date)
                 if parsed["intent"] == "confirm":
-                    mark_work_order_reminder_confirmed(recent_wo, db, source="whatsapp", detail=body)
+                    handled_reminder_action = mark_work_order_reminder_confirmed(recent_wo, db, source="whatsapp", detail=body)
                 elif parsed["intent"] in ("reschedule", "cancel"):
-                    mark_work_order_reminder_issue(
+                    handled_reminder_action = mark_work_order_reminder_issue(
                         recent_wo,
                         db,
                         issue_type=parsed["intent"],
@@ -354,5 +375,24 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
                     )
         except Exception as e:
             logger.warning(f"Failed auto-confirm/issue detection on UltraMsg WhatsApp message: {e}")
+
+        if not handled_reminder_action:
+            try:
+                chat_group_id = os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us")
+                if chat_group_id:
+                    from app.services.whatsapp_service import send_admin_client_message_whatsapp
+                    send_admin_client_message_whatsapp(
+                        target_id=chat_group_id,
+                        client_name=recent_wo.client_name or "Client",
+                        client_phone=clean_phone or getattr(recent_wo, 'client_phone', '') or '',
+                        message_text=body.strip(),
+                        quote_number=getattr(recent_wo, 'quote_number', None),
+                        wo_id=recent_wo.id,
+                        token=recent_wo.token,
+                        client_language=getattr(recent_wo, 'client_language', 'fr') or 'fr',
+                        translated_ro=msg_translations.get('ro')
+                    )
+            except Exception as e:
+                logger.warning(f"Failed to forward UltraMsg WhatsApp message to Chat group: {e}")
 
     return {"status": "success"}

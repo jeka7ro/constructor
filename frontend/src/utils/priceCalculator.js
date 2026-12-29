@@ -128,9 +128,9 @@ export function buildQuoteItems(wo, pricingSettings, options = {}) {
                     : calculatePurPrice(surface, purThick, mergedPurPs);
                 
                 if (purCalc.isForfait) {
-                    isolationItems.push({ id: 'pur_base', desc: `Isolation PUR ${purThick} cm (Forfait <50 m², ${surface} m²)`, qty: 1, unit: 'Forfait', price: purCalc.total });
+                    isolationItems.push({ id: 'pur_base', desc: `Isolation PUR (${surface} m² × ${purThick} cm — Forfait <50 m²)`, qty: 1, unit: 'Forfait', price: purCalc.total });
                 } else {
-                    isolationItems.push({ id: 'pur_base', desc: `Isolation PUR ${purThick} cm`, qty: surface, unit: 'm²', price: purCalc.unitPrice });
+                    isolationItems.push({ id: 'pur_base', desc: `Isolation PUR (${surface} m² × ${purThick} cm)`, qty: surface, unit: 'm²', price: purCalc.unitPrice });
                 }
                 if (vol.pur_aspiration) isolationItems.push({ id: 'pur_aspiration', desc: legacyPur ? 'Aspiration' : 'Nettoyage', qty: surface, unit: 'm²', price: legacyPur ? getPrice(p.pur_opt_aspiration, pricingSettings?.pur_opt_aspiration, 2.00) : getPurOptionPrice(mergedPurPs, 'pur_opt_aspiration') });
                 if (vol.pur_niveller) isolationItems.push({ id: 'pur_niveller', desc: legacyPur ? 'Nivellement au laser' : 'Projection PUR au laser', qty: surface, unit: 'm²', price: legacyPur ? getPrice(p.pur_opt_niveller, pricingSettings?.pur_opt_niveller, 4.25) : getPurOptionPrice(mergedPurPs, 'pur_opt_niveller') });
@@ -171,9 +171,9 @@ export function buildQuoteItems(wo, pricingSettings, options = {}) {
                 // Allow custom surface multiplier
                 if (p.custom_eps_price_per_m2 != null && p.custom_eps_price_per_m2 !== '' && !isNaN(p.custom_eps_price_per_m2)) {
                     epsPrice = surface * parseFloat(p.custom_eps_price_per_m2);
-                    isolationItems.push({ id: 'eps_base', desc: `Isolation EPS (${parseFloat(vol.thickness || 1)} cm)`, qty: surface, unit: 'm²', price: parseFloat(p.custom_eps_price_per_m2) });
+                    isolationItems.push({ id: 'eps_base', desc: `Isolation EPS (${surface} m² × ${parseFloat(vol.thickness || 1)} cm · ${epsVol.toFixed(2)} m³)`, qty: surface, unit: 'm²', price: parseFloat(p.custom_eps_price_per_m2) });
                 } else {
-                    isolationItems.push({ id: 'eps_base', desc: `Isolation EPS (${surface} m², ${parseFloat(vol.thickness || 1)} cm)`, qty: 1, unit: 'Forfait', price: epsPrice });
+                    isolationItems.push({ id: 'eps_base', desc: `Isolation EPS (${surface} m² × ${parseFloat(vol.thickness || 1)} cm · ${epsVol.toFixed(2)} m³)`, qty: 1, unit: 'Forfait', price: epsPrice });
                 }
                 
                 const epsDiscountPct = parseFloat(p.eps_discount_pct || 0);

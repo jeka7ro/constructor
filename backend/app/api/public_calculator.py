@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
 from typing import Optional, List
 from datetime import datetime, date
+import os
 import secrets
 
 from app.database import get_db
@@ -574,18 +575,88 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
     if client.email or client.phone:
         background_tasks.add_task(generate_and_send_pdf)
 
+    saved_client_name = client.name or "Client"
+    saved_client_phone = client.phone or ""
+    saved_quote_number = wo.quote_number
+    saved_site_address = getattr(wo, 'site_address', None) or getattr(payload, 'site_address', '') or ''
+    raw_dist = prices_dict.get('distance_km') if isinstance(prices_dict, dict) else None
+    try:
+        saved_distance_km = round(float(raw_dist), 1) if raw_dist and float(raw_dist) > 0 else None
+    except (ValueError, TypeError):
+        saved_distance_km = None
+    saved_volumes = list(wo.volumes) if getattr(wo, 'volumes', None) else []
+    est_val = getattr(wo, 'estimated_price', None)
+    try:
+        saved_total_ttc = f"{float(est_val):.2f} €" if est_val else None
+    except (ValueError, TypeError):
+        saved_total_ttc = f"{est_val} €" if est_val else None
+    saved_org_id = wo.organization_id
+    saved_wo_id = str(wo.id)
+    saved_client_language = effective_lang
+    saved_approximate_date = getattr(wo, 'approximate_date', None) or getattr(payload, 'approximate_date', '') or ''
+
     def send_alerts_to_admins():
-        from app.models import Admin
-        admins = db.query(Admin).filter(Admin.organization_id == wo.organization_id, Admin.receive_quote_alerts == True).all()
-        
+        from app.services.whatsapp_service import send_admin_new_quote_whatsapp
+        # 1. Instant notification to dedicated "Devize - Davide Chape" WhatsApp group
+        devis_group_id = os.getenv("WHATSAPP_DEVIS_GROUP_ID", "120363413844142419@g.us")
+        if devis_group_id:
+            try:
+                send_admin_new_quote_whatsapp(
+                    target_id=devis_group_id,
+                    client_name=saved_client_name,
+                    client_phone=saved_client_phone,
+                    proforma_url=proforma_url,
+                    quote_number=saved_quote_number,
+                    site_address=saved_site_address,
+                    total_amount=saved_total_ttc,
+                    distance_km=saved_distance_km,
+                    volumes=saved_volumes,
+                    client_language=saved_client_language,
+                    approximate_date=saved_approximate_date,
+                    org_id=saved_org_id,
+                    wo_id=saved_wo_id
+                )
+            except Exception as e:
+                print(f"Failed to send We-R quote alert to Devize WhatsApp group: {e}")
+
+        # 2. Email + personal WhatsApp alerts to admins (fresh DB session for background task)
         try:
-            send_admin_new_quote_alert("info@davidechape.be", client.name, client.phone, proforma_url)
+            send_admin_new_quote_alert("info@davidechape.be", saved_client_name, saved_client_phone, proforma_url, org_id=saved_org_id, wo_id=saved_wo_id)
         except Exception as e:
             print(f"Failed to send alert to info@davidechape.be: {e}")
 
-        for admin in admins:
-            if admin.email and admin.email != "info@davidechape.be":
-                send_admin_new_quote_alert(admin.email, client.name, client.phone, proforma_url)
+        try:
+            from app.models import Admin
+            from app.database import SessionLocal
+            with SessionLocal() as bg_db:
+                admins = bg_db.query(Admin).filter(Admin.organization_id == saved_org_id, Admin.receive_quote_alerts == True).all()
+                for admin in admins:
+                    if admin.email and admin.email != "info@davidechape.be":
+                        try:
+                            send_admin_new_quote_alert(admin.email, saved_client_name, saved_client_phone, proforma_url, org_id=saved_org_id, wo_id=saved_wo_id)
+                        except Exception as e:
+                            print(f"Failed to send admin email alert: {e}")
+                    if admin.phone:
+                        try:
+                            send_admin_new_quote_whatsapp(
+                                admin.phone,
+                                saved_client_name,
+                                saved_client_phone,
+                                proforma_url,
+                                quote_number=saved_quote_number,
+                                site_address=saved_site_address,
+                                total_amount=saved_total_ttc,
+                                distance_km=saved_distance_km,
+                                volumes=saved_volumes,
+                                client_language=saved_client_language,
+                                approximate_date=saved_approximate_date,
+                                org_id=saved_org_id,
+                                wo_id=saved_wo_id
+                            )
+                        except Exception as e:
+                            print(f"Failed to send admin phone whatsapp alert: {e}")
+        except Exception as e:
+            print(f"Failed querying admins for We-R quote notifications: {e}")
 
     background_tasks.add_task(send_alerts_to_admins)
     return {

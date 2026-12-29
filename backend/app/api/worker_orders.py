@@ -966,6 +966,28 @@ def post_worker_work_order_message(
     db.add(new_msg)
     db.commit()
     db.refresh(new_msg)
+
+    try:
+        import os as _os
+        chat_group_id = _os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us")
+        if chat_group_id and payload.message and payload.message.strip():
+            from app.services.whatsapp_service import send_admin_client_message_whatsapp
+            chef_name = f"{current_user.first_name} {current_user.last_name}".strip()
+            wo_client = wo.client_name or (wo.client.name if getattr(wo, 'client', None) else "")
+            display_label = f"{chef_name} → {wo_client}" if wo_client else chef_name
+            send_admin_client_message_whatsapp(
+                target_id=chat_group_id,
+                client_name=display_label,
+                client_phone=getattr(wo, 'client_phone', '') or '',
+                message_text=payload.message.strip(),
+                quote_number=getattr(wo, 'quote_number', None),
+                wo_id=wo.id,
+                token=wo.token,
+                client_language=getattr(wo, 'client_language', 'fr') or 'fr',
+                sender_label="Mesaj Nou în Chat (Șef Echipă)!"
+            )
+    except Exception as e:
+        print(f"Failed to forward worker chat message to Chat WhatsApp group: {e}")
     
     return {
         "id": new_msg.id,

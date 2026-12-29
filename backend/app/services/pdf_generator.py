@@ -172,11 +172,10 @@ def _compute_pdf_data(work_order, client, is_invoice=False):
                         opt_pon = get_pur_option_price(prices, 'pur_opt_poncage')
                         opt_pro = get_pur_option_price(prices, 'pur_opt_protection')
                     
-                    pur_vol_m3 = (surface * pur_thick) / 100.0
                     if pur_calc["is_forfait"]:
-                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} ({surface:g} m² × {pur_thick:g} cm · {pur_vol_m3:.2f} m³ — Forfait <50 m²)", "qty": 1, "price": pur_calc["unit_price"]})
+                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} ({surface:g} m² × {pur_thick:g} cm — Forfait <50 m²)", "qty": 1, "price": pur_calc["unit_price"]})
                     else:
-                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} ({surface:g} m² × {pur_thick:g} cm · {pur_vol_m3:.2f} m³)", "qty": surface, "price": pur_calc["unit_price"]})
+                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} ({surface:g} m² × {pur_thick:g} cm)", "qty": surface, "price": pur_calc["unit_price"]})
                     if vol.get('pur_aspiration'):
                         isolation_items.append({"desc": f"{'Aspiration' if legacy_pur else 'Nettoyage'}{pur_num_suffix}", "qty": surface, "price": opt_asp})
                     if vol.get('pur_niveller'):

@@ -1182,7 +1182,7 @@ def list_work_orders(
             photo_rows = db.query(
                 WorkOrderPhoto.work_order_id,
                 WorkOrderPhoto.photo_type,
-                WorkOrderPhoto.file_path,
+                WorkOrderPhoto.photo_path,
             ).filter(
                 WorkOrderPhoto.work_order_id.in_(wo_ids),
                 WorkOrderPhoto.photo_type.in_(["machine_computer", "completion"])

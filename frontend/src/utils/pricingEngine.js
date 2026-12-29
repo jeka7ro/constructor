@@ -297,18 +297,16 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
                 ? calculateLegacyPurPrice(surface, thickness, ps)
                 : calculatePurPrice(surface, thickness, ps);
             
-            const purVolM3 = (surface * thickness / 100).toFixed(2);
             if (purCalc.isForfait) {
                 isolationItems.push({ 
                     id: `pur_base_${idx}`, 
                     type: 'pur', 
-                    desc: `${purLabel} (${surface} m² × ${thickness} cm · ${purVolM3} m³ — Forfait <50 m²)`, 
+                    desc: `${purLabel} (${surface} m² × ${thickness} cm — Forfait <50 m²)`, 
                     qty: 1, 
                     unit: 'forfait', 
                     price: purCalc.total,
                     surface: surface,
                     thickness: thickness,
-                    volumeM3: parseFloat(purVolM3),
                     isForfait: true,
                     purIndex: purIdx,
                     isMultiplePur: purCount > 1
@@ -317,13 +315,12 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
                 isolationItems.push({ 
                     id: `pur_base_${idx}`, 
                     type: 'pur', 
-                    desc: `${purLabel} (${surface} m² × ${thickness} cm · ${purVolM3} m³)`, 
+                    desc: `${purLabel} (${surface} m² × ${thickness} cm)`, 
                     qty: surface, 
                     unit: 'm²', 
                     price: purCalc.unitPrice,
                     surface: surface,
                     thickness: thickness,
-                    volumeM3: parseFloat(purVolM3),
                     purIndex: purIdx,
                     isMultiplePur: purCount > 1
                 });

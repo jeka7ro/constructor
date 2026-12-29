@@ -434,7 +434,7 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
                     const purMatch = desc.match(/Isolation PUR(?:\s+(\d+))?\s*\(([^)]+)\)/i);
                     if (purMatch) {
                         const pNum = purMatch[1] ? ` ${purMatch[1]}` : '';
-                        const pDetail = purMatch[2];
+                        const pDetail = purMatch[2].replace(/\s*·\s*\d+(?:[.,]\d+)?\s*m³/i, '').trim();
                         if (lang === 'nl') desc = `PUR Isolatie${pNum} (${pDetail})`;
                         else if (lang === 'en') desc = `PUR Insulation${pNum} (${pDetail.replace(/Forfait/i, 'Flat rate')})`;
                         else desc = `Isolation PUR${pNum} (${pDetail})`;

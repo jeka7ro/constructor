@@ -1,5 +1,87 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 19:09 — Grup WhatsApp dedicat `Chat - Davide Chape` (`120363433622725886@g.us`) + fix devize We-R în `Devize - Davide Chape`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/public_work_orders.py`, `backend/app/api/partner_work_orders.py`, `backend/app/api/worker_orders.py`, `backend/app/api/webhooks.py`, `backend/app/services/whatsapp_service.py`: toate mesajele de text din chat (client web, parteneri, șefi de echipă și răspunsuri text WhatsApp) sunt rutate acum exclusiv în noul grup **`Chat - Davide Chape`** (`WHATSAPP_CHAT_GROUP_ID = 120363433622725886@g.us`), incluzând și traducerea automată în RO atunci când există.
+  - `backend/app/api/public_calculator.py`: adăugat trimiterea notificării de deviz nou (`send_admin_new_quote_whatsapp`) către grupul **`Devize - Davide Chape`** (`120363413844142419@g.us`) + sesiune DB separată (`SessionLocal()`) în background task — reparând lipsa devizelor We-R (Jordi) din grupul de devize.
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `backend/app/api/public_work_orders.py`, `backend/app/api/partner_work_orders.py`, `backend/app/api/worker_orders.py`, `backend/app/api/webhooks.py`, `backend/app/api/public_calculator.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** import verificare 8 module backend + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 19:03 — Număr TVA opțional pe ambele formulare (`DevisOnline.jsx` + `PublicCalculator.jsx` / Jordi)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/PublicCalculator.jsx`: eliminat atributul `required` de pe câmpul `Numéro de TVA`, adăugat eticheta `(optionnel)` tradusă și transformat notificarea VIES/BCE în mesaj non-blocant (exact ca în `DevisOnline.jsx`, unde TVA era deja opțional), ca firmele să poată trimite devizul și fără număr de TVA (editabil ulterior din admin).
+  - `frontend/src/pages/DevisOnline.jsx` & `frontend/src/pages/PublicCalculator.jsx`: limitat grosimea pentru **Isolation PUR** la **maxim 20 cm** (`max={20}`, auto-limitare la 20 cm cu mesaj tradus + blocare la validarea Pasului 1).
+  - `frontend/src/i18n/{ro,fr,en,nl,de}.json`: tradus corect `common.optional`, `clients.vies_not_found_optional` și `errors.pur_max_thickness` în toate cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/PublicCalculator.jsx`, `frontend/src/i18n/{ro,fr,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright pe `/devisonline` și `/public/calculator` (TVA `required: False`, Step 4→5 fără TVA, PUR `max=20` / `25→20`, EPS `25` permis, `errors: 0`) PASS.
+
+### 2026-12-29 19:03 — Număr TVA opțional pe ambele formulare (`DevisOnline.jsx` + `PublicCalculator.jsx` / Jordi)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/PublicCalculator.jsx`: eliminat atributul `required` de pe câmpul `Numéro de TVA`, adăugat eticheta `(optionnel)` tradusă și transformat notificarea VIES/BCE în mesaj non-blocant (exact ca în `DevisOnline.jsx`, unde TVA era deja opțional), ca firmele să poată trimite devizul și fără număr de TVA (editabil ulterior din admin).
+  - `frontend/src/pages/DevisOnline.jsx` & `frontend/src/pages/PublicCalculator.jsx`: limitat grosimea pentru **Isolation PUR** la **maxim 20 cm** (`max={20}`, auto-limitare la 20 cm cu mesaj tradus + blocare la validarea Pasului 1).
+  - `frontend/src/i18n/{ro,fr,en,nl,de}.json`: tradus corect `common.optional`, `clients.vies_not_found_optional` și `errors.pur_max_thickness` în toate cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/PublicCalculator.jsx`, `frontend/src/i18n/{ro,fr,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright pe `/devisonline` și `/public/calculator` (TVA `required: False`, Step 4→5 fără TVA, PUR `max=20` / `25→20`, EPS `25` permis, `errors: 0`) PASS.
+
+### 2026-12-29 18:59 — Izolație PUR fără `m³` (doar `m² × cm`), EPS cu `m³` pe toate devizele (UI + PDF + backend)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/utils/pricingEngine.js`, `frontend/src/utils/priceCalculator.js`, `frontend/src/pages/admin/DevisView.jsx`, `backend/app/services/pdf_generator.py`, `backend/app/services/pricing_engine.py`: eliminat `· X.XX m³` de pe rândurile **Isolation PUR** (afișează curat doar `m² × cm`, cu `— Forfait <50 m²` sub 50 m²), păstrând și unificând `m² × cm · X.XX m³` pe toate rândurile **Isolation EPS**.
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: scos eticheta `HT` de la prețurile din ambele taburi (`Facturare` + `Bază de Calcul`).
+- **Fișiere:** `frontend/src/utils/pricingEngine.js`, `frontend/src/utils/priceCalculator.js`, `frontend/src/pages/admin/DevisView.jsx`, `backend/app/services/pdf_generator.py`, `backend/app/services/pricing_engine.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + test unitar `pricing_engine.py` (`Isolation PUR (120 m² × 10 cm)`, `Isolation EPS (150 m² × 12 cm · 18.00 m³)`) PASS.
+
+### 2026-12-29 18:59 — Izolație PUR fără `m³` (doar `m² × cm`), EPS cu `m³` pe toate devizele (UI + PDF + backend)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/utils/pricingEngine.js`, `frontend/src/utils/priceCalculator.js`, `frontend/src/pages/admin/DevisView.jsx`, `backend/app/services/pdf_generator.py`, `backend/app/services/pricing_engine.py`: eliminat `· X.XX m³` de pe rândurile **Isolation PUR** (afișează curat doar `m² × cm`, cu `— Forfait <50 m²` sub 50 m²), păstrând și unificând `m² × cm · X.XX m³` pe toate rândurile **Isolation EPS**.
+- **Fișiere:** `frontend/src/utils/pricingEngine.js`, `frontend/src/utils/priceCalculator.js`, `frontend/src/pages/admin/DevisView.jsx`, `backend/app/services/pdf_generator.py`, `backend/app/services/pricing_engine.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + test unitar `pricing_engine.py` (`Isolation PUR (120 m² × 10 cm)`, `Isolation EPS (150 m² × 12 cm · 18.00 m³)`) PASS.
+
+### 2026-12-29 18:54 — `Bază de Calcul`: strict pe data lucrării (`start_date`) + coloană combinată `Suprafață / Grosime`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: `Bază de Calcul` filtrează, sortează și afișează acum strict după **data lucrării (`start_date`)** (eliminând devizele neprogramate din tabelul lunar de producție și păstrând lucrările în luna execuției chiar dacă sunt facturate ulterior), **Suprafața (`m²`)** și **Grosimea (`cm`)** sunt grupate vertical una sub alta pe o singură coloană `Suprafață / Grosime`, iar numărul de deviz (`#DEV...` / `#INV...`) este stivuit vertical **sub dată** în ambele taburi (`Facturare` + `Bază de Calcul`) pentru coloane compacte.
+  - `frontend/src/i18n/{ro,fr,en,nl,de}.json`: adăugată cheia `base_calcul.col_surface_thickness`.
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/i18n/{ro,fr,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright `/admin/invoicing` (ambele taburi `Facturare` + `Bază de Calcul` verificate: `#DEV` sub dată, `m²` / `cm` unul sub altul pe o singură coloană, `0` erori) PASS.
+
+### 2026-12-29 18:50 — Numerotare anuală secvențială `DEV27-0001` pentru toate devizele noi (`sequence_service.py`, `partner_work_orders.py`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/sequence_service.py`: `get_next_quote_number()` generează acum automat seria **`DEV27-0001`, `DEV27-0002`, ...** deja de azi (și trece automat la `DEV28-0001` în 2028) pentru toate canalele (Manual, Devis Online, We-R, Email Inbox, Parteneri), fără a modifica niciun deviz vechi din baza de date și fără a atinge `INV`.
+  - `backend/app/api/partner_work_orders.py`: alocat automat `quote_number = get_next_quote_number(...)` și pentru comenzile venite din portalul partenerilor.
+- **Fișiere:** `backend/app/services/sequence_service.py`, `backend/app/api/partner_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `get_next_quote_number()` verificat read-only → `DEV27-0001` + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 18:45 — Curățare completă `Bază de Calcul` (traduceri 5 limbi, default Luna Curentă + navigator lunar, fără alarme pe viitor, tabel curat)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/i18n/{ro,fr,en,nl,de}.json`: adăugate toate cele 37 chei `base_calcul.*` și cheile de filtru/tab `invoicing.*` (zero amestec RO/FR).
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: la intrarea în tabul `Bază de Calcul`, perioada pornește automat pe **Luna Curentă** (cu navigator `< Decembrie 2026 >`), sortare cronologică `01 -> 31`, coloane separate `CM` și `Suprafață m²`, celule curate (`—` în loc de texte repetate `Métallique: —` / `— sable`), gardă `isFuture` (lucrările viitoare apar ca `Programat` și NU ridică alarme / NU poluează totalurile reale de metalic/plastic), plus reparat calculul de preț real din `buildQuoteItems()` (`calc.netAfterDiscount` + volume reale + tarife preferențiale Isoflex/global).
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/i18n/{ro,fr,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright RO `/admin/invoicing` (`frLeaks: 0`, `errors: 0`, Badea Decembrie exact `5 510 m² / 611 039 kg / 71 547 kg / 214 m² / 1 958 m²`, `CIPRIAN 14 m² 7 cm = 845 € HT`, `ISOFLEX Ixelles = 850 € HT`) PASS.
+
+### 2026-12-29 18:35 — Coloană compactă `Date / Document` în Facturare (`InvoicingManagement.jsx`) + fix 500 `WorkOrderPhoto.photo_path` (`admin_work_orders.py`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: eliminat textul redundant `Chantier` din coloana `Date / Document`; acum pe un singur rând curat apare **Data** (bold, clicabilă) + badge compact **`#INV...`** (verde, doar pe facturi emise) sau **`#DEV...`** (albastru, din `quote_number` sau din referința explicită de deviz din titlul lucrării ex. `Devis 1558` → `#DEV1558`).
+  - `backend/app/api/admin_work_orders.py`: corectat `WorkOrderPhoto.file_path` → `WorkOrderPhoto.photo_path` în interogarea batched pentru `invoice_mode=true` (elimina eroarea HTTP 500 pe `/admin/invoicing`).
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `backend/app/api/admin_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright `/admin/invoicing` (`errors: 0`, `chantier_count: 0`, rânduri verificate `12/01/2027 #DEV1558`, `02/01/2027 #DEV1052`) PASS.
+
 ### 2026-12-29 18:29 — Buton Refresh în header (`AdminDashboard.jsx`) + normalizare `Chape` fără „Șapă 1” (`ShortWorksCalendar.jsx`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

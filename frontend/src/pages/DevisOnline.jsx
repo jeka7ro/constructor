@@ -768,6 +768,9 @@ export default function DevisOnline() {
                                                         <button type="button" onClick={() => {
                                                             const newIsolations = [...formData.isolations];
                                                             newIsolations[index].type = 'pur';
+                                                            if (parseFloat(newIsolations[index].thickness) > 20) {
+                                                                newIsolations[index].thickness = '20';
+                                                            }
                                                             setFormData({ ...formData, isolations: newIsolations });
                                                         }} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center gap-2 ${
                                                             iso.type === 'pur'
@@ -805,13 +808,25 @@ export default function DevisOnline() {
                                                             className={`w-full bg-white border-2 rounded-xl px-3 py-2.5 text-base focus:outline-none transition-all ${errorField === `iso_surface_${index}` ? 'border-red-400 text-red-600' : iso.type === 'pur' ? 'border-slate-100 focus:border-indigo-400' : 'border-slate-100 focus:border-emerald-400'}`} />
                                                     </div>
                                                     <div>
-                                                        <label className={`block text-[11px] font-bold mb-1.5 uppercase tracking-wider ${errorField === `iso_thickness_${index}` ? 'text-red-500' : 'text-slate-500'}`}>{t('calculator.thickness', 'Épaisseur (cm)')}</label>
-                                                        <input type="number" min="1" step="0.5" placeholder="5"
+                                                        <label className={`block text-[11px] font-bold mb-1.5 uppercase tracking-wider ${errorField === `iso_thickness_${index}` ? 'text-red-500' : 'text-slate-500'}`}>
+                                                            {t('calculator.thickness', 'Épaisseur (cm)')}
+                                                            {iso.type === 'pur' && <span className="ml-1 normal-case font-semibold text-indigo-500">(max 20 cm)</span>}
+                                                        </label>
+                                                        <input type="number" min="1" max={iso.type === 'pur' ? 20 : undefined} step="0.5" placeholder="5"
                                                             value={iso.thickness} onChange={e => {
+                                                                let rawVal = e.target.value;
+                                                                const parsed = parseFloat(rawVal);
                                                                 const newIsolations = [...formData.isolations];
-                                                                newIsolations[index].thickness = e.target.value;
+                                                                if (iso.type === 'pur' && !isNaN(parsed) && parsed > 20) {
+                                                                    rawVal = '20';
+                                                                    setErrorField(`iso_thickness_${index}`);
+                                                                    setError(t('errors.pur_max_thickness', "L'épaisseur maximale pour l'isolation PUR est de 20 cm."));
+                                                                } else if (errorField === `iso_thickness_${index}`) {
+                                                                    setErrorField('');
+                                                                    setError('');
+                                                                }
+                                                                newIsolations[index].thickness = rawVal;
                                                                 setFormData({ ...formData, isolations: newIsolations });
-                                                                if (errorField === `iso_thickness_${index}`) { setErrorField(''); setError(''); }
                                                             }}
                                                             className={`w-full bg-white border-2 rounded-xl px-3 py-2.5 text-base focus:outline-none transition-all ${errorField === `iso_thickness_${index}` ? 'border-red-400 text-red-600' : iso.type === 'pur' ? 'border-slate-100 focus:border-indigo-400' : 'border-slate-100 focus:border-emerald-400'}`} />
                                                     </div>
@@ -878,6 +893,12 @@ export default function DevisOnline() {
                                                 if (!iso.thickness || parseFloat(iso.thickness) <= 0) {
                                                     setErrorField(`iso_thickness_${i}`);
                                                     setError(t('errors.thickness_min', "L'épaisseur est obligatoire."));
+                                                    hasError = true;
+                                                    break;
+                                                }
+                                                if (iso.type === 'pur' && parseFloat(iso.thickness) > 20) {
+                                                    setErrorField(`iso_thickness_${i}`);
+                                                    setError(t('errors.pur_max_thickness', "L'épaisseur maximale pour l'isolation PUR est de 20 cm."));
                                                     hasError = true;
                                                     break;
                                                 }

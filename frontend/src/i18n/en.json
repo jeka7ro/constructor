@@ -1287,7 +1287,8 @@
     "address_required": "The site address is required.",
     "generic": "An error occurred. Please try again.",
     "isolation_type_required": "Please choose an insulation type.",
-    "thickness_required": "Thickness is required."
+    "thickness_required": "Thickness is required.",
+    "pur_max_thickness": "The maximum thickness for PUR insulation is 20 cm."
   },
   "admin": {
     "logout": "Log Out",
@@ -2399,7 +2400,8 @@
     "gps_group_notify_title": "Notify WhatsApp group (GPS)",
     "gps_group_notify_desc": "Automatic alert when the team arrives at and leaves the site",
     "whatsapp_group_placeholder": "WhatsApp group ID (optional — blank = main group)",
-    "gps_notify_saved": "WhatsApp notification preference saved"
+    "gps_notify_saved": "WhatsApp notification preference saved",
+    "vies_not_found_optional": "Number not found in BCE/VIES — you can enter the company name manually."
   },
   "tracking": {
     "title": "Live Tracking",
@@ -2541,7 +2543,20 @@
     "all_clients_validated": "All clients validated",
     "download_ubl_short": "XML UBL 2.1",
     "net_ht": "Net excl. VAT",
-    "total_ttc": "Total incl. VAT"
+    "total_ttc": "Total incl. VAT",
+    "tab_invoicing": "Invoicing",
+    "tab_base_calcul": "Calculation Base",
+    "col_date_doc": "Date / Document",
+    "preset_all": "All",
+    "preset_today": "Today",
+    "preset_last_7": "7 Days",
+    "preset_last_30": "30 Days",
+    "preset_current_month": "Current Month",
+    "preset_prev_month": "Last Month",
+    "preset_current_year": "Current Year",
+    "teams_label": "Teams:",
+    "all_teams": "All Teams",
+    "reset_period": "Reset period"
   },
   "invoicing_details": {
     "title": "Tax Details",
@@ -3977,5 +3992,45 @@
     "search_placeholder": "Search by client, email, subject...",
     "empty": "No quote requests in this category.",
     "empty_unconfigured": "Connect your mailbox in Settings to view quote requests."
+  },
+  "base_calcul": {
+    "export_csv": "Export Calculation Base",
+    "total_surface": "Real Surface",
+    "jobs": "jobs",
+    "total_sand": "Total Sand",
+    "total_cement": "Total Cement",
+    "total_mesh": "Mesh",
+    "total_foil": "Plastic",
+    "total_ht": "Total Net",
+    "control": "Control",
+    "open_short": "not closed",
+    "no_photo_short": "no truck photo",
+    "closed": "Closed",
+    "closed_plural": "Closed",
+    "not_closed": "Not closed",
+    "not_closed_plural": "Not closed",
+    "scheduled": "Scheduled",
+    "missing_truck_photo": "Missing truck photo",
+    "missing_truck_photo_plural": "No truck photo",
+    "truck_photo_ok": "truck photo",
+    "truck_photos_title": "Truck computer photos",
+    "col_date": "Date / Team",
+    "col_client_loc": "Client & Location",
+    "col_cm": "CM",
+    "col_surface_real": "Real m²",
+    "col_surface_cm": "Real (m² / cm)",
+    "col_sand_cement": "Sand / Cement (kg)",
+    "col_mesh_foil": "Mesh / Plastic",
+    "col_price": "Calculated Price",
+    "col_status_photos": "Status & Photos",
+    "sand_unit": "sand",
+    "cement_unit": "cement",
+    "mesh_label": "Mesh",
+    "foil_label": "Plastic",
+    "est_short": "est.",
+    "search": "Search by client, location, team...",
+    "prev_month": "Previous month",
+    "next_month": "Next month",
+    "col_surface_thickness": "Surface / Thickness"
   }
 }

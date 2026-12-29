@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
     FileText, Search, ExternalLink, FileOutput, CheckCircle2, CircleDot, AlertTriangle,
     Loader2, X, User, Copy, Clock, Pencil, MoreVertical, XCircle, CalendarDays, Send,
-    RefreshCw, FileSpreadsheet, ShieldCheck, Building2, Download, FileCode, Euro, Users, Camera, Calculator
+    RefreshCw, FileSpreadsheet, ShieldCheck, Building2, Download, FileCode, Euro, Users, Camera, Calculator, ChevronLeft, ChevronRight
 } from 'lucide-react'
 import api from '../../lib/api'
 import DataTable from '../../components/DataTable'
@@ -481,6 +481,41 @@ export default function InvoicingManagement() {
         setDateTo(toLocalISO(end))
     }
 
+    const handleSelectTab = (tab) => {
+        setActiveTab(tab)
+        if (tab === 'base_calcul' && activePreset === 'all') {
+            applyPreset('current_month')
+        }
+    }
+
+    const shiftMonthPeriod = (deltaMonths) => {
+        const base = dateFrom ? new Date(`${dateFrom}T00:00:00`) : new Date()
+        const target = new Date(base.getFullYear(), base.getMonth() + deltaMonths, 1)
+        const start = new Date(target.getFullYear(), target.getMonth(), 1)
+        const end = new Date(target.getFullYear(), target.getMonth() + 1, 0)
+        const now = new Date()
+        if (target.getFullYear() === now.getFullYear() && target.getMonth() === now.getMonth()) {
+            setActivePreset('current_month')
+        } else if (
+            target.getFullYear() === new Date(now.getFullYear(), now.getMonth() - 1, 1).getFullYear() &&
+            target.getMonth() === new Date(now.getFullYear(), now.getMonth() - 1, 1).getMonth()
+        ) {
+            setActivePreset('prev_month')
+        } else {
+            setActivePreset('month_nav')
+        }
+        setDateFrom(toLocalISO(start))
+        setDateTo(toLocalISO(end))
+    }
+
+    const activeMonthLabel = useMemo(() => {
+        const base = dateFrom ? new Date(`${dateFrom}T00:00:00`) : new Date()
+        const lang = (i18n.language || 'fr').slice(0, 2)
+        const localeMap = { ro: 'ro-RO', fr: 'fr-BE', en: 'en-GB', nl: 'nl-BE', de: 'de-DE' }
+        const label = base.toLocaleDateString(localeMap[lang] || 'fr-BE', { month: 'long', year: 'numeric' })
+        return label.charAt(0).toUpperCase() + label.slice(1)
+    }, [dateFrom, i18n.language])
+
     const fetchOrdersAndClients = async (isBackground = false) => {
         const hasCache = Boolean((typeof window !== 'undefined' && window.__adminInvoiceOrdersCache) || _invoicingMemoryCache.workOrders)
         if (!isBackground && !hasCache) setLoading(true)
@@ -657,10 +692,12 @@ export default function InvoicingManagement() {
         return workOrders.map(wo => {
             const fin = computeOrderFinancials(wo, pricingSettings)
             const rawDate = (wo.invoiced_at || wo.start_date || wo.deadline_date || wo.approximate_date || wo.created_at || '').split('T')[0]
+            const workDate = (wo.start_date || '').split('T')[0]
             return {
                 ...wo,
                 _fin: fin,
-                _effectiveDate: rawDate
+                _effectiveDate: rawDate,
+                _workDate: workDate
             }
         })
     }, [workOrders, pricingSettings])
@@ -805,9 +842,16 @@ export default function InvoicingManagement() {
         a.click()
     }
 
-    // ── BASE DE CALCUL (PRODUCTION RÉELLE) — date reale de la șefii de echipă + tarife reale (preferențiale/global) ──
+    // ── BASE DE CALCUL (PRODUCTION RÉELLE) — date reale de la șefii de echipă + tarife reale (strict pe data lucrării start_date) ──
     const baseCalculRows = useMemo(() => {
-        const list = periodOrders.filter(wo => {
+        const startStr = dateFrom ? dateFrom.replace(/-/g, '') : '00000000'
+        const endStr = dateTo ? dateTo.replace(/-/g, '') : '99999999'
+        const list = enrichedOrders.filter(wo => {
+            if (!wo._workDate) return false
+            if (dateFrom || dateTo) {
+                const d = wo._workDate.replace(/-/g, '')
+                if (d < startStr || d > endStr) return false
+            }
             if (selectedTeams.length > 0 && !selectedTeams.includes(wo.assigned_team_name)) return false
             return true
         })
@@ -835,18 +879,24 @@ export default function InvoicingManagement() {
                 ? Boolean(invPrices.has_foil)
                 : Boolean(wo.actual_has_foil || vols.some(v => v?.has_foil))
 
-            const effectiveSurfForPrice = realSurface > 0 ? realSurface : estSurface
-            const metalicM2 = invPrices.mesh_m2 !== undefined && invPrices.mesh_m2 !== null
-                ? (parseFloat(invPrices.mesh_m2) || 0)
-                : (hasMesh ? effectiveSurfForPrice : 0)
-            const plasticM2 = invPrices.foil_m2 !== undefined && invPrices.foil_m2 !== null
-                ? (parseFloat(invPrices.foil_m2) || 0)
-                : (hasFoil ? effectiveSurfForPrice : 0)
-
-            const isClosed = wo.status === 'completed' || (realSurface > 0 && sandKg > 0)
+            const todayISO = toLocalISO(new Date())
+            const isFuture = Boolean(wo._workDate && wo._workDate > todayISO)
+            const isClosed = wo.status === 'completed' || (realSurface > 0 && sandKg > 0) || (realSurface === 0 && sandKg > 0 && !isFuture)
             const machinePhotosCount = parseInt(wo.machine_photos_count || 0, 10)
             const completionPhotosCount = parseInt(wo.completion_photos_count || 0, 10)
             const hasMachinePhoto = machinePhotosCount > 0
+
+            const effectiveSurfForPrice = realSurface > 0 ? realSurface : estSurface
+            const metalicM2 = (isFuture && !isClosed)
+                ? 0
+                : (invPrices.mesh_m2 !== undefined && invPrices.mesh_m2 !== null
+                    ? (parseFloat(invPrices.mesh_m2) || 0)
+                    : (hasMesh ? effectiveSurfForPrice : 0))
+            const plasticM2 = (isFuture && !isClosed)
+                ? 0
+                : (invPrices.foil_m2 !== undefined && invPrices.foil_m2 !== null
+                    ? (parseFloat(invPrices.foil_m2) || 0)
+                    : (hasFoil ? effectiveSurfForPrice : 0))
 
             // Compute exact price on REAL data using client's preferential pricing (if any) or global pricingSettings
             const ps = wo.effective_pricing || pricingSettings
@@ -854,39 +904,63 @@ export default function InvoicingManagement() {
             let realVatRate = wo._fin.vatRate ?? (wo._fin.isB2B ? 0 : (wo.work_type === 'repair' ? 6 : 21))
             let realGross = wo._fin.gross || 0
 
-            if (ps && effectiveSurfForPrice > 0) {
+            if (realSurface === 0 && sandKg > 0 && isClosed) {
+                // Multi-day job day 1 (0 m² billed, sand/cement only — full m² billed on final day)
+                realNet = 0
+                realGross = 0
+            } else if (ps && effectiveSurfForPrice > 0) {
                 try {
                     const effectiveThickForPrice = realThickness > 0 ? realThickness : (estThickness || 5)
+                    const nonChapeVols = vols.filter(v => {
+                        const lbl = String(v?.label || '').toLowerCase()
+                        return !(lbl.includes('sapa') || /[sșş]ap[aăâ]/i.test(v?.label || '') || /chape/i.test(v?.label || ''))
+                    })
+                    const realVolumes = [
+                        {
+                            label: 'Chape',
+                            quantity: effectiveSurfForPrice,
+                            thickness: effectiveThickForPrice,
+                            has_mesh: hasMesh,
+                            has_foil: hasFoil,
+                            has_duramint: invPrices.has_duramint !== undefined ? Boolean(invPrices.has_duramint) : true,
+                        },
+                        ...nonChapeVols
+                    ]
+                    const woPricesForCalc = {
+                        standard_thickness: ps.standard_thickness_cm ?? wo.prices?.standard_thickness ?? 5,
+                        base: ps.base_price_sqm,
+                        extra: ps.extra_thickness_price_per_cm,
+                        extra_large: ps.extra_thickness_price_large,
+                        extra_threshold: ps.extra_thickness_large_threshold_sqm,
+                        fiber: ps.fiber_price_sqm,
+                        mesh: ps.metal_mesh_price_sqm,
+                        foil: ps.plastic_foil_price_sqm,
+                        surface_thresholds: ps.surface_thresholds,
+                        min_invoice_threshold_sqm: ps.min_invoice_threshold_sqm,
+                        min_invoice_fixed_price_under: ps.min_invoice_fixed_price_under,
+                        min_invoice_min_price_over: ps.min_invoice_min_price_over,
+                        distance_km: wo.prices?.distance_km ?? wo.route_distance_km ?? 0,
+                        discount_pct: wo.prices?.discount_pct ?? 0,
+                        useVat: !wo._fin.isB2B,
+                    }
                     const woForCalc = {
                         ...wo,
+                        volumes: realVolumes,
                         actual_surface_m2: effectiveSurfForPrice,
                         actual_thickness_cm: effectiveThickForPrice,
-                        prices: {
-                            ...(wo.prices || {}),
-                            invoice: {
-                                ...(invPrices || {}),
-                                has_mesh: hasMesh,
-                                has_foil: hasFoil,
-                                has_duramint: invPrices.has_duramint !== undefined ? invPrices.has_duramint : true,
-                            }
-                        }
+                        prices: woPricesForCalc,
                     }
-                    const calc = buildQuoteItems(woForCalc, ps, {
-                        isInvoice: true,
-                        useInvoiceData: true,
-                        surface: effectiveSurfForPrice,
-                        thickness: effectiveThickForPrice,
-                    })
-                    if (calc && Number.isFinite(calc.net)) {
-                        let netVal = parseFloat(calc.net) || 0
+                    const calc = buildQuoteItems(woForCalc, ps, { isInvoice: true })
+                    if (calc && Number.isFinite(calc.netAfterDiscount)) {
+                        let netVal = parseFloat(calc.netAfterDiscount) || 0
                         // Adjust if partial mesh/foil m² differs from full surface
                         if (invPrices.mesh_m2 !== undefined && invPrices.mesh_m2 !== null) {
-                            const meshRate = parseFloat(ps.metal_mesh_price_sqm ?? wo.prices?.mesh ?? 2.5) || 0
+                            const meshRate = parseFloat(ps.metal_mesh_price_sqm ?? 2.5) || 0
                             const fullMesh = hasMesh ? effectiveSurfForPrice * meshRate : 0
                             netVal = netVal - fullMesh + (metalicM2 * meshRate)
                         }
                         if (invPrices.foil_m2 !== undefined && invPrices.foil_m2 !== null) {
-                            const foilRate = parseFloat(ps.plastic_foil_price_sqm ?? wo.prices?.foil ?? 1.2) || 0
+                            const foilRate = parseFloat(ps.plastic_foil_price_sqm ?? 1.2) || 0
                             const fullFoil = hasFoil ? effectiveSurfForPrice * foilRate : 0
                             netVal = netVal - fullFoil + (plasticM2 * foilRate)
                         }
@@ -901,10 +975,6 @@ export default function InvoicingManagement() {
                 } catch {
                     // keep fallback from _fin
                 }
-            } else if (realSurface === 0 && sandKg > 0 && isClosed) {
-                // Multi-day job day 1 (0 m² billed, sand/cement only)
-                realNet = 0
-                realGross = 0
             }
 
             const shortLoc = String(wo.site_address || wo.site_name || '—')
@@ -925,6 +995,7 @@ export default function InvoicingManagement() {
                     hasFoil,
                     metalicM2,
                     plasticM2,
+                    isFuture,
                     isClosed,
                     machinePhotosCount,
                     completionPhotosCount,
@@ -936,13 +1007,13 @@ export default function InvoicingManagement() {
                 }
             }
         })
-    }, [periodOrders, selectedTeams, pricingSettings])
+    }, [enrichedOrders, dateFrom, dateTo, selectedTeams, pricingSettings])
 
     const filteredBaseCalculRows = useMemo(() => {
         return baseCalculRows.filter(r => {
             if (baseCalculFilter === 'closed' && !r._bc.isClosed) return false
-            if (baseCalculFilter === 'open' && r._bc.isClosed) return false
-            if (baseCalculFilter === 'missing_photo' && r._bc.hasMachinePhoto) return false
+            if (baseCalculFilter === 'open' && (r._bc.isClosed || r._bc.isFuture)) return false
+            if (baseCalculFilter === 'missing_photo' && (r._bc.hasMachinePhoto || r._bc.isFuture)) return false
             return true
         })
     }, [baseCalculRows, baseCalculFilter])
@@ -951,8 +1022,8 @@ export default function InvoicingManagement() {
         return filteredBaseCalculRows.reduce((acc, r) => {
             acc.count += 1
             if (r._bc.isClosed) acc.closedCount += 1
-            else acc.openCount += 1
-            if (!r._bc.hasMachinePhoto) acc.missingPhotoCount += 1
+            else if (!r._bc.isFuture) acc.openCount += 1
+            if (!r._bc.hasMachinePhoto && !r._bc.isFuture) acc.missingPhotoCount += 1
             acc.surface += r._bc.realSurface
             acc.sandKg += r._bc.sandKg
             acc.cementKg += r._bc.cementKg
@@ -969,7 +1040,7 @@ export default function InvoicingManagement() {
         const rows = filteredBaseCalculRows.map(r => {
             const bc = r._bc
             return [
-                r._effectiveDate || '',
+                r._workDate || '',
                 `"${String(r.client_name || '').replace(/"/g, '""')}"`,
                 r._fin.isB2B ? 'B2B' : 'B2C',
                 `"${String(bc.shortLoc || '').replace(/"/g, '""')}"`,
@@ -1011,22 +1082,39 @@ export default function InvoicingManagement() {
     const baseCalculColumns = [
         {
             key: 'date',
-            label: t('base_calcul.col_date', 'Date'),
+            label: t('base_calcul.col_date', 'Date / Équipe'),
             sortable: true,
-            sortValue: (r) => r._effectiveDate || '',
-            render: (r) => (
-                <div className="flex flex-col gap-0.5 whitespace-nowrap">
-                    <span className="font-extrabold text-[13.5px] text-slate-900 dark:text-white tabular-nums">
-                        {r._effectiveDate ? new Date(r._effectiveDate).toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'}
-                    </span>
-                    {r.assigned_team_name && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: r.assigned_team_color || '#2563EB' }} />
-                            {r.assigned_team_name}
-                        </span>
-                    )}
-                </div>
-            )
+            sortValue: (r) => r._workDate || '',
+            render: (r) => {
+                const explicitRefMatch = (!r.quote_number && r.client_name)
+                    ? String(r.client_name).match(/\b(?:devis?|dev)[\s#:-]*(\d{3,6})\b/i)
+                    : null
+                const devNum = r.quote_number
+                    ? r.quote_number.replace(/^#/, '')
+                    : (explicitRefMatch ? `DEV${explicitRefMatch[1]}` : null)
+                return (
+                    <div className="flex flex-col items-start gap-0.5 whitespace-nowrap">
+                        <button
+                            type="button"
+                            onClick={() => navigate(`/admin/work-orders/${r.id}`)}
+                            className="font-extrabold text-[13.5px] text-slate-900 dark:text-white hover:text-[color:var(--tenant-bg)] tabular-nums text-left cursor-pointer leading-tight"
+                        >
+                            {r._workDate ? new Date(`${r._workDate}T00:00:00`).toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'}
+                        </button>
+                        {devNum && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[10.5px] font-extrabold tabular-nums bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/25 leading-none">
+                                #{devNum}
+                            </span>
+                        )}
+                        {r.assigned_team_name && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">
+                                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: r.assigned_team_color || '#2563EB' }} />
+                                {r.assigned_team_name}
+                            </span>
+                        )}
+                    </div>
+                )
+            }
         },
         {
             key: 'client',
@@ -1055,20 +1143,25 @@ export default function InvoicingManagement() {
         },
         {
             key: 'cm_m2',
-            label: t('base_calcul.col_surface_cm', 'Réel (m² / cm)'),
+            label: t('base_calcul.col_surface_thickness', 'Surface / Épaisseur'),
             sortable: true,
             sortValue: (r) => r._bc.realSurface,
             render: (r) => (
-                <div className="flex flex-col whitespace-nowrap tabular-nums">
+                <div className="flex flex-col whitespace-nowrap tabular-nums leading-tight">
                     {r._bc.realSurface > 0 ? (
-                        <span className="font-black text-[14px] text-slate-900 dark:text-white">
-                            {r._bc.realSurface} m² · <span className="text-slate-600 dark:text-slate-300 font-bold">{r._bc.realThickness || '—'} cm</span>
-                        </span>
+                        <span className="font-black text-[14px] text-slate-900 dark:text-white">{r._bc.realSurface} m²</span>
+                    ) : r._bc.isClosed ? (
+                        <span className="font-bold text-[13px] text-slate-400">0 m²</span>
+                    ) : r._bc.estSurface > 0 ? (
+                        <span className="text-[12.5px] font-bold text-slate-400">{t('base_calcul.est_short', 'est.')} {r._bc.estSurface} m²</span>
                     ) : (
-                        <span className="text-[12.5px] font-bold text-amber-600 dark:text-amber-400">
-                            0 m² <span className="text-[11px] font-semibold text-slate-400">(est. {r._bc.estSurface || 0} m² · {r._bc.estThickness || 0} cm)</span>
-                        </span>
+                        <span className="text-slate-400 font-semibold">—</span>
                     )}
+                    {r._bc.realThickness > 0 ? (
+                        <span className="text-[12px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">{r._bc.realThickness} cm</span>
+                    ) : r._bc.estThickness > 0 && !r._bc.isClosed ? (
+                        <span className="text-[11.5px] font-semibold text-slate-400 mt-0.5">{t('base_calcul.est_short', 'est.')} {r._bc.estThickness} cm</span>
+                    ) : null}
                 </div>
             )
         },
@@ -1077,33 +1170,51 @@ export default function InvoicingManagement() {
             label: t('base_calcul.col_sand_cement', 'Sable / Ciment (kg)'),
             sortable: true,
             sortValue: (r) => r._bc.sandKg,
-            render: (r) => (
-                <div className="flex flex-col whitespace-nowrap tabular-nums text-[12.5px]">
-                    <span className="font-extrabold text-slate-800 dark:text-slate-100">
-                        {r._bc.sandKg > 0 ? `${Math.round(r._bc.sandKg).toLocaleString('fr-FR')} kg` : <span className="text-slate-400">—</span>}
-                        <span className="text-[10.5px] font-semibold text-slate-400 ml-1">sable</span>
-                    </span>
-                    <span className="font-bold text-slate-600 dark:text-slate-300">
-                        {r._bc.cementKg > 0 ? `${Math.round(r._bc.cementKg).toLocaleString('fr-FR')} kg` : <span className="text-slate-400">—</span>}
-                        <span className="text-[10.5px] font-semibold text-slate-400 ml-1">ciment</span>
-                    </span>
-                </div>
-            )
+            render: (r) => {
+                if (r._bc.sandKg <= 0 && r._bc.cementKg <= 0) {
+                    return <span className="text-slate-400 font-semibold">—</span>
+                }
+                return (
+                    <div className="flex flex-col whitespace-nowrap tabular-nums text-[12.5px]">
+                        {r._bc.sandKg > 0 && (
+                            <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                                {Math.round(r._bc.sandKg).toLocaleString('fr-FR')} kg
+                                <span className="text-[10.5px] font-semibold text-slate-400 ml-1">{t('base_calcul.sand_unit', 'sable')}</span>
+                            </span>
+                        )}
+                        {r._bc.cementKg > 0 && (
+                            <span className="font-bold text-slate-600 dark:text-slate-300">
+                                {Math.round(r._bc.cementKg).toLocaleString('fr-FR')} kg
+                                <span className="text-[10.5px] font-semibold text-slate-400 ml-1">{t('base_calcul.cement_unit', 'ciment')}</span>
+                            </span>
+                        )}
+                    </div>
+                )
+            }
         },
         {
             key: 'options_m2',
             label: t('base_calcul.col_mesh_foil', 'Métallique / Plastique'),
             sortable: false,
-            render: (r) => (
-                <div className="flex flex-col gap-0.5 whitespace-nowrap tabular-nums text-[12px]">
-                    <span className={r._bc.metalicM2 > 0 ? 'font-extrabold text-indigo-700 dark:text-indigo-300' : 'text-slate-400'}>
-                        Métallique: {r._bc.metalicM2 > 0 ? `${r._bc.metalicM2} m²` : '—'}
-                    </span>
-                    <span className={r._bc.plasticM2 > 0 ? 'font-extrabold text-amber-700 dark:text-amber-300' : 'text-slate-400'}>
-                        Plastique: {r._bc.plasticM2 > 0 ? `${r._bc.plasticM2} m²` : '—'}
-                    </span>
-                </div>
-            )
+            render: (r) => {
+                if (r._bc.metalicM2 <= 0 && r._bc.plasticM2 <= 0) {
+                    return <span className="text-slate-400 font-semibold">—</span>
+                }
+                return (
+                    <div className="flex flex-col gap-0.5 whitespace-nowrap tabular-nums text-[12px]">
+                        {r._bc.metalicM2 > 0 && (
+                            <span className="font-extrabold text-indigo-700 dark:text-indigo-300">
+                                {t('base_calcul.mesh_label', 'Métallique')}: {r._bc.metalicM2} m²
+                            </span>
+                        )}
+                        {r._bc.plasticM2 > 0 && (
+                            <span className="font-extrabold text-amber-700 dark:text-amber-300">
+                                {t('base_calcul.foil_label', 'Plastique')}: {r._bc.plasticM2} m²
+                            </span>
+                        )}
+                    </div>
+                )
+            }
         },
         {
             key: 'price',
@@ -1112,8 +1223,8 @@ export default function InvoicingManagement() {
             sortValue: (r) => r._bc.realNet,
             render: (r) => (
                 <div className="flex flex-col whitespace-nowrap tabular-nums">
-                    <span className="font-black text-[14.5px] text-slate-900 dark:text-white">
-                        {r._bc.realNet.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € <span className="text-[11px] font-bold text-slate-400">HT</span>
+                    <span className="font-black text-[14px] text-slate-900 dark:text-white">
+                        {r._bc.realNet.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                     </span>
                     <span className="text-[11.5px] font-bold text-slate-500 dark:text-slate-400">
                         TTC ({r._bc.realVatRate}%): {r._bc.realGross.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
@@ -1123,65 +1234,96 @@ export default function InvoicingManagement() {
         },
         {
             key: 'control',
-            label: t('base_calcul.col_status_photos', 'Clôture & Photos camion'),
+            label: t('base_calcul.col_status_photos', 'Statut & Photos'),
             sortable: true,
-            sortValue: (r) => (r._bc.isClosed ? 2 : 0) + (r._bc.hasMachinePhoto ? 1 : 0),
-            render: (r) => (
-                <div className="flex flex-col items-start gap-1 whitespace-nowrap">
-                    {r._bc.isClosed ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
-                            <CheckCircle2 className="w-3 h-3 shrink-0" />
-                            {t('base_calcul.closed', 'Clôturé')}
+            sortValue: (r) => r._bc.isFuture ? 3 : ((r._bc.isClosed ? 2 : 0) + (r._bc.hasMachinePhoto ? 1 : 0)),
+            render: (r) => {
+                if (r._bc.isFuture && !r._bc.isClosed) {
+                    return (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700 whitespace-nowrap">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            {t('base_calcul.scheduled', 'Planifié')}
                         </span>
-                    ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/25">
-                            <AlertTriangle className="w-3 h-3 shrink-0" />
-                            {t('base_calcul.not_closed', 'Non clôturé')}
-                        </span>
-                    )}
-                    {r._bc.hasMachinePhoto ? (
-                        <button
-                            type="button"
-                            onClick={() => setPhotoModalWo(r)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25 hover:bg-sky-500/25 cursor-pointer"
-                        >
-                            <Camera className="w-3 h-3 shrink-0" />
-                            {r._bc.machinePhotosCount} {t('base_calcul.truck_photo_ok', 'photo camion')}
-                        </button>
-                    ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/25">
-                            <Camera className="w-3 h-3 shrink-0" />
-                            {t('base_calcul.missing_truck_photo', 'Photo camion manquante')}
-                        </span>
-                    )}
-                </div>
-            )
+                    )
+                }
+                return (
+                    <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+                        {r._bc.isClosed ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                {t('base_calcul.closed', 'Clôturé')}
+                            </span>
+                        ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/25">
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                {t('base_calcul.not_closed', 'Non clôturé')}
+                            </span>
+                        )}
+                        {r._bc.hasMachinePhoto ? (
+                            <button
+                                type="button"
+                                onClick={() => setPhotoModalWo(r)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25 hover:bg-sky-500/25 cursor-pointer"
+                            >
+                                <Camera className="w-3 h-3 shrink-0" />
+                                {r._bc.machinePhotosCount} {t('base_calcul.truck_photo_ok', 'photo camion')}
+                            </button>
+                        ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/25">
+                                <Camera className="w-3 h-3 shrink-0" />
+                                {t('base_calcul.missing_truck_photo', 'Photo camion manquante')}
+                            </span>
+                        )}
+                    </div>
+                )
+            }
         }
     ]
 
     const columns = [
         {
             key: 'date',
-            label: t('invoicing.col_doc_date', 'Document / Dată'),
+            label: t('invoicing.col_date_doc', 'Date / Document'),
             sortable: true,
             sortValue: (wo) => wo._effectiveDate || '',
             render: (wo) => {
-                const docNum = (wo.is_invoiced && wo.invoice_number)
-                    ? wo.invoice_number
-                    : (wo.quote_number || t('invoicing.no_doc_num', 'Chantier'))
+                const invNum = (wo.is_invoiced && wo.invoice_number) ? wo.invoice_number.replace(/^#/, '') : null
+                const explicitRefMatch = (!wo.quote_number && wo.client_name)
+                    ? String(wo.client_name).match(/\b(?:devis?|dev)[\s#:-]*(\d{3,6})\b/i)
+                    : null
+                const devNum = wo.quote_number
+                    ? wo.quote_number.replace(/^#/, '')
+                    : (explicitRefMatch ? `DEV${explicitRefMatch[1]}` : null)
+                const dateLabel = wo._effectiveDate
+                    ? new Date(wo._effectiveDate).toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric' })
+                    : '—'
                 return (
-                    <div className="flex flex-col gap-0.5 whitespace-nowrap">
+                    <div className="flex flex-col items-start gap-1 whitespace-nowrap">
                         <button
+                            type="button"
                             onClick={() => navigate(`/admin/invoices/${wo.id}`)}
-                            className="font-black text-[14.5px] text-slate-900 dark:text-white hover:text-[color:var(--tenant-bg)] text-left tabular-nums tracking-tight cursor-pointer"
+                            className="flex flex-col items-start gap-0.5 text-left cursor-pointer group"
                         >
-                            {docNum === t('invoicing.no_doc_num', 'Chantier') ? docNum : `#${docNum.replace(/^#/, '')}`}
+                            <span className="font-black text-[14px] text-slate-900 dark:text-white group-hover:text-[color:var(--tenant-bg)] tabular-nums tracking-tight leading-tight">
+                                {dateLabel}
+                            </span>
+                            {invNum ? (
+                                <span className="px-1.5 py-0.5 rounded-md text-[11px] font-black tabular-nums bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 leading-none">
+                                    #{invNum}
+                                </span>
+                            ) : devNum ? (
+                                <span className="px-1.5 py-0.5 rounded-md text-[11px] font-extrabold tabular-nums bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/25 leading-none">
+                                    #{devNum}
+                                </span>
+                            ) : null}
                         </button>
-                        <span className="text-[12.5px] text-slate-500 dark:text-slate-400 font-semibold tabular-nums">
-                            {wo._effectiveDate ? new Date(wo._effectiveDate).toLocaleDateString('ro-RO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'}
-                        </span>
+                        {invNum && devNum && (
+                            <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 tabular-nums leading-none">
+                                #{devNum}
+                            </span>
+                        )}
                         {wo.assigned_team_name && (
-                            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-slate-600 dark:text-slate-400 mt-0.5">
+                            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-slate-600 dark:text-slate-400">
                                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: wo.assigned_team_color || '#2563EB' }} />
                                 {wo.assigned_team_name}
                             </span>
@@ -1243,16 +1385,25 @@ export default function InvoicingManagement() {
                 if (!estSurf && !realSurf) return <span className="text-slate-400">—</span>
 
                 return (
-                    <div className="flex flex-col gap-0.5 tabular-nums whitespace-nowrap">
-                        <div className="flex items-baseline gap-1.5">
-                            {estSurf > 0 && <span className="font-black text-slate-900 dark:text-slate-100 text-[14.5px] whitespace-nowrap">{estSurf} m²</span>}
-                            {estThick > 0 && <span className="text-[13px] font-semibold text-slate-500 whitespace-nowrap">· {estThick} cm</span>}
-                        </div>
+                    <div className="flex flex-col gap-0.5 tabular-nums whitespace-nowrap leading-tight">
+                        {estSurf > 0 && (
+                            <span className="font-black text-slate-900 dark:text-slate-100 text-[14px] whitespace-nowrap">
+                                {estSurf} m²
+                            </span>
+                        )}
+                        {estThick > 0 && (
+                            <span className="text-[12px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                {estThick} cm
+                            </span>
+                        )}
                         {(realSurf > 0 || realThick > 0) && (
-                            <div className="flex items-baseline gap-1.5">
-                                <span className="text-[10.5px] font-black text-emerald-600 uppercase tracking-wider px-1.5 py-0.2 rounded bg-emerald-50">Réel</span>
-                                {realSurf > 0 && <span className="text-[13px] font-extrabold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">{realSurf} m²</span>}
-                                {realThick > 0 && <span className="text-[12px] font-semibold text-emerald-600 whitespace-nowrap">· {realThick} cm</span>}
+                            <div className="flex items-center gap-1 mt-0.5">
+                                <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-300 uppercase tracking-wider px-1.5 py-0.2 rounded bg-emerald-500/12">
+                                    {t('invoicing.real_short', 'Réel')}
+                                </span>
+                                <span className="text-[12px] font-extrabold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                    {realSurf > 0 ? `${realSurf} m²` : ''}{realSurf > 0 && realThick > 0 ? ' · ' : ''}{realThick > 0 ? `${realThick} cm` : ''}
+                                </span>
                             </div>
                         )}
                     </div>
@@ -1270,7 +1421,6 @@ export default function InvoicingManagement() {
                     <div className="tabular-nums whitespace-nowrap">
                         <div className="text-[15.5px] font-black text-slate-900 dark:text-white leading-tight">
                             {net > 0 ? `${net.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : '—'}
-                            <span className="text-[11.5px] font-bold text-slate-400 ml-1">HT</span>
                         </div>
                         {net > 0 && (
                             <div className="text-[12px] font-semibold text-slate-500 mt-0.5">
@@ -1502,7 +1652,7 @@ export default function InvoicingManagement() {
                             type="button"
                             role="tab"
                             aria-selected={activeTab === 'invoicing'}
-                            onClick={() => setActiveTab('invoicing')}
+                            onClick={() => handleSelectTab('invoicing')}
                             className={`h-8 px-3.5 rounded-full text-[13px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                                 activeTab === 'invoicing'
                                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
@@ -1516,7 +1666,7 @@ export default function InvoicingManagement() {
                             type="button"
                             role="tab"
                             aria-selected={activeTab === 'base_calcul'}
-                            onClick={() => setActiveTab('base_calcul')}
+                            onClick={() => handleSelectTab('base_calcul')}
                             className={`h-8 px-3.5 rounded-full text-[13px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                                 activeTab === 'base_calcul'
                                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
@@ -1550,29 +1700,56 @@ export default function InvoicingManagement() {
             <div className="bg-white dark:bg-slate-900 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] border border-slate-200/90 dark:border-slate-800 p-3.5 space-y-2.5">
                 <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
                     {/* Period Preset Pills (p-1 + border + h-8 = exact 42px outer height, single row) */}
-                    <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 flex-nowrap overflow-x-auto hide-scrollbar">
-                        {[
-                            { id: 'all', label: 'Toate' },
-                            { id: 'today', label: 'Astăzi' },
-                            { id: 'last_7', label: '7 Zile' },
-                            { id: 'last_30', label: '30 Zile' },
-                            { id: 'current_month', label: 'Luna Curentă' },
-                            { id: 'prev_month', label: 'Luna Trecută' },
-                            { id: 'current_year', label: 'Anul Curent' }
-                        ].map(p => (
-                            <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => applyPreset(p.id)}
-                                className={`h-8 px-3 rounded-full text-[13px] font-bold inline-flex items-center justify-center transition-all whitespace-nowrap cursor-pointer ${
-                                    activePreset === p.id
-                                        ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
-                                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 hover:bg-white/70'
-                                }`}
-                            >
-                                {p.label}
-                            </button>
-                        ))}
+                    <div className="flex items-center gap-2 flex-wrap">
+                        {activeTab === 'base_calcul' && (
+                            <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 h-[42px]">
+                                <button
+                                    type="button"
+                                    onClick={() => shiftMonthPeriod(-1)}
+                                    title={t('base_calcul.prev_month', 'Mois précédent')}
+                                    aria-label={t('base_calcul.prev_month', 'Mois précédent')}
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                                >
+                                    <ChevronLeft className="w-4 h-4" />
+                                </button>
+                                <span className="px-2.5 text-[13px] font-black text-slate-900 dark:text-white whitespace-nowrap min-w-[120px] text-center">
+                                    {activeMonthLabel}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => shiftMonthPeriod(1)}
+                                    title={t('base_calcul.next_month', 'Mois suivant')}
+                                    aria-label={t('base_calcul.next_month', 'Mois suivant')}
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                                >
+                                    <ChevronRight className="w-4 h-4" />
+                                </button>
+                            </div>
+                        )}
+                        <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 flex-nowrap overflow-x-auto hide-scrollbar">
+                            {[
+                                { id: 'all', label: t('invoicing.preset_all', 'Tout') },
+                                { id: 'today', label: t('invoicing.preset_today', "Aujourd'hui") },
+                                { id: 'last_7', label: t('invoicing.preset_last_7', '7 jours') },
+                                { id: 'last_30', label: t('invoicing.preset_last_30', '30 jours') },
+                                { id: 'current_month', label: t('invoicing.preset_current_month', 'Mois en cours') },
+                                { id: 'prev_month', label: t('invoicing.preset_prev_month', 'Mois dernier') },
+                                { id: 'current_year', label: t('invoicing.preset_current_year', 'Année en cours') }
+                            ].map(p => (
+                                <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() => applyPreset(p.id)}
+                                    className={`h-8 px-3 rounded-full text-[13px] font-bold inline-flex items-center justify-center transition-all whitespace-nowrap cursor-pointer ${
+                                        activePreset === p.id
+                                            ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 hover:bg-white/70'
+                                    }`}
+                                >
+                                    {p.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
 
                     {/* Custom Date Range Pickers (exact h-[42px]) */}
@@ -1597,7 +1774,7 @@ export default function InvoicingManagement() {
                                     type="button"
                                     onClick={() => applyPreset('all')}
                                     className="p-1 text-slate-400 hover:text-slate-700 rounded-full"
-                                    title="Resetează perioada"
+                                    title={t('invoicing.reset_period', 'Réinitialiser la période')}
                                 >
                                     <X className="w-3.5 h-3.5" />
                                 </button>
@@ -1610,7 +1787,7 @@ export default function InvoicingManagement() {
                 {allTeamNames.length > 0 && (
                     <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-1.5 flex-wrap">
                         <span className="text-[12px] font-extrabold uppercase tracking-wider text-slate-400 mr-1.5 flex items-center gap-1">
-                            <Users className="w-3.5 h-3.5" /> Echipe:
+                            <Users className="w-3.5 h-3.5" /> {t('invoicing.teams_label', 'Équipes :')}
                         </span>
                         <button
                             type="button"
@@ -1621,7 +1798,7 @@ export default function InvoicingManagement() {
                                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                             }`}
                         >
-                            Toate Echipele
+                            {t('invoicing.all_teams', 'Toutes les équipes')}
                         </button>
                         {allTeamNames.map(name => (
                             <button
@@ -1687,8 +1864,8 @@ export default function InvoicingManagement() {
                                 {[
                                     { key: 'all', label: `${t('common.all', 'Tous')} (${baseCalculRows.length})` },
                                     { key: 'closed', label: `${t('base_calcul.closed_plural', 'Clôturés')} (${baseCalculRows.filter(r => r._bc.isClosed).length})` },
-                                    { key: 'open', label: `${t('base_calcul.not_closed_plural', 'Non clôturés')} (${baseCalculRows.filter(r => !r._bc.isClosed).length})` },
-                                    { key: 'missing_photo', label: `${t('base_calcul.missing_truck_photo_plural', 'Sans photo camion')} (${baseCalculRows.filter(r => !r._bc.hasMachinePhoto).length})` },
+                                    { key: 'open', label: `${t('base_calcul.not_closed_plural', 'Non clôturés')} (${baseCalculRows.filter(r => !r._bc.isClosed && !r._bc.isFuture).length})` },
+                                    { key: 'missing_photo', label: `${t('base_calcul.missing_truck_photo_plural', 'Sans photo camion')} (${baseCalculRows.filter(r => !r._bc.hasMachinePhoto && !r._bc.isFuture).length})` },
                                 ].map(f => (
                                     <button
                                         key={f.key}
@@ -1706,6 +1883,7 @@ export default function InvoicingManagement() {
                             </div>
                         </div>
                         <DataTable
+                            key={`base_calcul_${activePreset}`}
                             data={filteredBaseCalculRows}
                             columns={baseCalculColumns}
                             loading={loading}
@@ -1713,7 +1891,7 @@ export default function InvoicingManagement() {
                             compact
                             searchPlaceholder={t('base_calcul.search', 'Rechercher par client, lieu, équipe...')}
                             defaultSortKey="date"
-                            defaultSortDir="desc"
+                            defaultSortDir={activePreset === 'all' ? 'desc' : 'asc'}
                         />
                     </div>
                 </>

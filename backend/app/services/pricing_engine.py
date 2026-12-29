@@ -202,11 +202,10 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             pur_lbl = f"Isolation PUR {pur_idx}" if pur_count > 1 else "Isolation PUR"
             pur_calc = calculate_pur_price(iso_surface, iso_thick, pricing)
             iso_pur_base += pur_calc["total"]
-            pur_vol_m3 = (iso_surface * iso_thick) / 100.0
             if pur_calc["total"] > 0:
                 if pur_calc["is_forfait"]:
                     items.append({
-                        'label': f'{pur_lbl} ({iso_surface:g} m² × {iso_thick:g} cm · {pur_vol_m3:.2f} m³ — Forfait <50 m²)',
+                        'label': f'{pur_lbl} ({iso_surface:g} m² × {iso_thick:g} cm — Forfait <50 m²)',
                         'quantity': 1,
                         'unit': 'Forfait',
                         'price': pur_calc["unit_price"],
@@ -214,7 +213,7 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
                     })
                 else:
                     items.append({
-                        'label': f'{pur_lbl} ({iso_surface:g} m² × {iso_thick:g} cm · {pur_vol_m3:.2f} m³)',
+                        'label': f'{pur_lbl} ({iso_surface:g} m² × {iso_thick:g} cm)',
                         'quantity': iso_surface,
                         'unit': 'm²',
                         'price': pur_calc["unit_price"],

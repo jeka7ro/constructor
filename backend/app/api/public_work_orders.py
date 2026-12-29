@@ -919,26 +919,27 @@ def post_public_work_order_message(
     except Exception as e:
         logger.warning(f"Auto-confirmation/issue check on client chat message failed: {e}")
     
-    # Forward notification to dedicated Devis/Clients WhatsApp group ONLY if it wasn't already handled as a date confirmation or reschedule/cancel alert
+    # Forward chat text messages to dedicated "Chat - Davide Chape" WhatsApp group ONLY if not already handled as date confirmation/reschedule/cancel
     if not handled_reminder_action:
         try:
-            devis_group_id = os.getenv("WHATSAPP_DEVIS_GROUP_ID", "120363413844142419@g.us")
-            if devis_group_id:
+            chat_group_id = os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us")
+            if chat_group_id:
                 from app.services.whatsapp_service import send_admin_client_message_whatsapp
                 client_phone = getattr(wo, 'client_phone', None) or (wo.client.phone if getattr(wo, 'client', None) else "")
                 client_lang = getattr(wo, 'client_language', None) or 'fr'
                 send_admin_client_message_whatsapp(
-                    target_id=devis_group_id,
+                    target_id=chat_group_id,
                     client_name=wo.client_name or (wo.client.name if getattr(wo, 'client', None) else "Client"),
                     client_phone=client_phone,
                     message_text=payload.message,
                     quote_number=getattr(wo, 'quote_number', None),
                     wo_id=wo.id,
                     token=wo.token,
-                    client_language=client_lang
+                    client_language=client_lang,
+                    translated_ro=(msg.translations or {}).get('ro') if isinstance(msg.translations, dict) else None
                 )
         except Exception as e:
-            logger.error(f"Failed to forward web client message to WhatsApp admin group: {e}")
+            logger.error(f"Failed to forward web client message to Chat WhatsApp group: {e}")
 
     return {
         "id": msg.id,

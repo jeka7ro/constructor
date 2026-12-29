@@ -251,7 +251,7 @@
     "try_again": "Try again",
     "yes_clock_out": "Yes, end shift",
     "understood": "Understood",
-    "optional": "optional",
+    "optional": "optionnel",
     "notifications": "Notifications",
     "add_photo": "Add Photo",
     "save_draft": "Save Draft",
@@ -1361,7 +1361,8 @@
     "address_required": "L'adresse du chantier est obligatoire.",
     "generic": "Une erreur est survenue. Veuillez réessayer.",
     "isolation_type_required": "Veuillez choisir un type d'isolation.",
-    "thickness_required": "L'épaisseur est obligatoire."
+    "thickness_required": "L'épaisseur est obligatoire.",
+    "pur_max_thickness": "L'épaisseur maximale pour l'isolation PUR est de 20 cm."
   },
   "admin": {
     "chat_with_client": "Chat avec le client",
@@ -2467,7 +2468,8 @@
     "gps_group_notify_title": "Notifier le groupe WhatsApp (GPS)",
     "gps_group_notify_desc": "Alerte automatique à l'arrivée et au départ de l'équipe sur chantier",
     "whatsapp_group_placeholder": "ID groupe WhatsApp (optionnel — vide = groupe principal)",
-    "gps_notify_saved": "Préférence de notification WhatsApp enregistrée"
+    "gps_notify_saved": "Préférence de notification WhatsApp enregistrée",
+    "vies_not_found_optional": "Numéro non trouvé dans la BCE — vous pouvez saisir le nom de l'entreprise manuellement."
   },
   "gps": {
     "start_date": "Date de début",
@@ -2671,7 +2673,20 @@
     "all_clients_validated": "Tous les clients validés",
     "download_ubl_short": "XML UBL 2.1",
     "net_ht": "Net HT",
-    "total_ttc": "Total TTC"
+    "total_ttc": "Total TTC",
+    "tab_invoicing": "Facturation",
+    "tab_base_calcul": "Base de Calcul",
+    "col_date_doc": "Date / Document",
+    "preset_all": "Tout",
+    "preset_today": "Aujourd'hui",
+    "preset_last_7": "7 jours",
+    "preset_last_30": "30 jours",
+    "preset_current_month": "Mois en cours",
+    "preset_prev_month": "Mois dernier",
+    "preset_current_year": "Année en cours",
+    "teams_label": "Équipes :",
+    "all_teams": "Toutes les équipes",
+    "reset_period": "Réinitialiser la période"
   },
   "invoicing_details": {
     "title": "Détails Fiscaux",
@@ -4078,5 +4093,45 @@
     "search_placeholder": "Rechercher par client, e-mail, objet...",
     "empty": "Aucune demande de devis dans cette catégorie.",
     "empty_unconfigured": "Connectez votre boîte e-mail dans Paramètres pour afficher les demandes de devis."
+  },
+  "base_calcul": {
+    "export_csv": "Exporter Base de Calcul",
+    "total_surface": "Surface réelle",
+    "jobs": "chantiers",
+    "total_sand": "Sable total",
+    "total_cement": "Ciment total",
+    "total_mesh": "Métallique",
+    "total_foil": "Plastique",
+    "total_ht": "Total HT",
+    "control": "Contrôle",
+    "open_short": "non clôturés",
+    "no_photo_short": "sans photo camion",
+    "closed": "Clôturé",
+    "closed_plural": "Clôturés",
+    "not_closed": "Non clôturé",
+    "not_closed_plural": "Non clôturés",
+    "scheduled": "Planifié",
+    "missing_truck_photo": "Photo camion manquante",
+    "missing_truck_photo_plural": "Sans photo camion",
+    "truck_photo_ok": "photo camion",
+    "truck_photos_title": "Photos compteur camion",
+    "col_date": "Date / Équipe",
+    "col_client_loc": "Client & Lieu",
+    "col_cm": "CM",
+    "col_surface_real": "Surface m²",
+    "col_surface_cm": "Réel (m² / cm)",
+    "col_sand_cement": "Sable / Ciment (kg)",
+    "col_mesh_foil": "Métallique / Plastique",
+    "col_price": "Prix calculé",
+    "col_status_photos": "Statut & Photos",
+    "sand_unit": "sable",
+    "cement_unit": "ciment",
+    "mesh_label": "Métallique",
+    "foil_label": "Plastique",
+    "est_short": "est.",
+    "search": "Rechercher par client, lieu, équipe...",
+    "prev_month": "Mois précédent",
+    "next_month": "Mois suivant",
+    "col_surface_thickness": "Surface / Épaisseur"
   }
 }

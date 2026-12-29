@@ -63,6 +63,7 @@ export default function PublicCalculator() {
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState('');
     const [errorField, setErrorField] = useState('');
+    const [viesLookupNotice, setViesLookupNotice] = useState('');
 
     const isIframe = window !== window.top || new URLSearchParams(window.location.search).get('iframe') === 'true';
 
@@ -147,11 +148,13 @@ export default function PublicCalculator() {
 
     const handleViesSearch = async () => {
         const vatNum = formData.client_company_vat?.replace(/[^0-9A-Za-z]/g, '');
-        if (!vatNum) return;
+        if (!vatNum || vatNum.length < 8) return;
         setIsSearchingVies(true);
+        setViesLookupNotice('');
         try {
-            const country = vatNum.substring(0, 2).match(/[A-Za-z]{2}/) ? vatNum.substring(0, 2) : 'BE';
-            const cleanVat = vatNum.substring(0, 2).match(/[A-Za-z]{2}/) ? vatNum.substring(2) : vatNum;
+            const hasCountryPrefix = /^[A-Za-z]{2}/.test(vatNum);
+            const country = hasCountryPrefix ? vatNum.substring(0, 2).toUpperCase() : 'BE';
+            const cleanVat = hasCountryPrefix ? vatNum.substring(2) : vatNum;
             const res = await publicApi.get(`/vies/${country}/${cleanVat}`);
             if (res.data && res.data.valid) {
                 setFormData(p => ({
@@ -159,14 +162,17 @@ export default function PublicCalculator() {
                     client_company_name: res.data.name || p.client_company_name,
                     client_address: res.data.address || p.client_address
                 }));
+                if (errorField === 'client_company_vat') {
+                    setErrorField('');
+                    setError('');
+                }
             } else {
-                setErrorField('client_company_vat');
-                setError(t('clients.vies_not_found', 'Entreprise non trouvée. Vérifiez le numéro de TVA.'));
+                // Non-blocking notice so client can still submit without VAT or type company name manually
+                setViesLookupNotice(t('clients.vies_not_found_optional', "Numéro non trouvé dans la BCE — vous pouvez saisir le nom de l'entreprise manuellement."));
             }
         } catch (err) {
             console.error('VIES Error:', err);
-            setErrorField('client_company_vat');
-            setError(t('clients.vies_error', 'Erreur lors de la recherche de l\'entreprise.'));
+            setViesLookupNotice(t('clients.vies_not_found_optional', "Numéro non trouvé dans la BCE — vous pouvez saisir le nom de l'entreprise manuellement."));
         } finally {
             setIsSearchingVies(false);
         }
@@ -771,6 +777,9 @@ export default function PublicCalculator() {
                                                         <button type="button" onClick={() => {
                                                             const newIsolations = [...formData.isolations];
                                                             newIsolations[index].type = 'pur';
+                                                            if (parseFloat(newIsolations[index].thickness) > 20) {
+                                                                newIsolations[index].thickness = '20';
+                                                            }
                                                             setFormData({ ...formData, isolations: newIsolations });
                                                         }} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center gap-2 ${
                                                             iso.type === 'pur'
@@ -808,13 +817,25 @@ export default function PublicCalculator() {
                                                             className={`w-full bg-white border-2 rounded-xl px-3 py-2.5 text-base focus:outline-none transition-all ${errorField === `iso_surface_${index}` ? 'border-red-400 text-red-600' : iso.type === 'pur' ? 'border-slate-100 focus:border-indigo-400' : 'border-slate-100 focus:border-emerald-400'}`} />
                                                     </div>
                                                     <div>
-                                                        <label className={`block text-[11px] font-bold mb-1.5 uppercase tracking-wider ${errorField === `iso_thickness_${index}` ? 'text-red-500' : 'text-slate-500'}`}>{t('calculator.thickness', 'Épaisseur (cm)')}</label>
-                                                        <input type="number" min="1" step="0.5" placeholder="5"
+                                                        <label className={`block text-[11px] font-bold mb-1.5 uppercase tracking-wider ${errorField === `iso_thickness_${index}` ? 'text-red-500' : 'text-slate-500'}`}>
+                                                            {t('calculator.thickness', 'Épaisseur (cm)')}
+                                                            {iso.type === 'pur' && <span className="ml-1 normal-case font-semibold text-indigo-500">(max 20 cm)</span>}
+                                                        </label>
+                                                        <input type="number" min="1" max={iso.type === 'pur' ? 20 : undefined} step="0.5" placeholder="5"
                                                             value={iso.thickness} onChange={e => {
+                                                                let rawVal = e.target.value;
+                                                                const parsed = parseFloat(rawVal);
                                                                 const newIsolations = [...formData.isolations];
-                                                                newIsolations[index].thickness = e.target.value;
+                                                                if (iso.type === 'pur' && !isNaN(parsed) && parsed > 20) {
+                                                                    rawVal = '20';
+                                                                    setErrorField(`iso_thickness_${index}`);
+                                                                    setError(t('errors.pur_max_thickness', "L'épaisseur maximale pour l'isolation PUR est de 20 cm."));
+                                                                } else if (errorField === `iso_thickness_${index}`) {
+                                                                    setErrorField('');
+                                                                    setError('');
+                                                                }
+                                                                newIsolations[index].thickness = rawVal;
                                                                 setFormData({ ...formData, isolations: newIsolations });
-                                                                if (errorField === `iso_thickness_${index}`) { setErrorField(''); setError(''); }
                                                             }}
                                                             className={`w-full bg-white border-2 rounded-xl px-3 py-2.5 text-base focus:outline-none transition-all ${errorField === `iso_thickness_${index}` ? 'border-red-400 text-red-600' : iso.type === 'pur' ? 'border-slate-100 focus:border-indigo-400' : 'border-slate-100 focus:border-emerald-400'}`} />
                                                     </div>
@@ -881,6 +902,12 @@ export default function PublicCalculator() {
                                                 if (!iso.thickness || parseFloat(iso.thickness) <= 0) {
                                                     setErrorField(`iso_thickness_${i}`);
                                                     setError(t('errors.thickness_required', "L'épaisseur est obligatoire."));
+                                                    hasError = true;
+                                                    break;
+                                                }
+                                                if (iso.type === 'pur' && parseFloat(iso.thickness) > 20) {
+                                                    setErrorField(`iso_thickness_${i}`);
+                                                    setError(t('errors.pur_max_thickness', "L'épaisseur maximale pour l'isolation PUR est de 20 cm."));
                                                     hasError = true;
                                                     break;
                                                 }
@@ -1021,22 +1048,30 @@ export default function PublicCalculator() {
                                 {formData.client_type === 'juridica' && (
                                     <div className="space-y-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
                                         <div>
-                                            <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.cui', 'Numéro de TVA')}</label>
+                                            <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
+                                                {t('clients.cui', 'Numéro de TVA')}{' '}
+                                                <span className="normal-case font-normal text-slate-400">({t('common.optional', 'optionnel')})</span>
+                                            </label>
                                             <div className="flex gap-2">
-                                                <input type="text" required value={formData.client_company_vat}
+                                                <input type="text" value={formData.client_company_vat}
                                                     onChange={e => {
                                                         setFormData({ ...formData, client_company_vat: e.target.value });
+                                                        setViesLookupNotice('');
                                                         if (errorField === 'client_company_vat') { setErrorField(''); setError(''); }
                                                     }}
                                                     onBlur={handleViesSearch}
                                                     placeholder="BE0123456789"
-                                                    className={`flex-1 bg-white border-2 rounded-xl px-3 py-2.5 text-base focus:bg-white outline-none transition-all ${errorField === 'client_company_vat' ? 'border-red-400 text-red-600 focus:border-red-500 bg-red-50/30' : 'border-slate-200 focus:border-yellow-400'}`} />
+                                                    className="flex-1 bg-white border-2 border-slate-200 focus:border-yellow-400 rounded-xl px-3 py-2.5 text-base focus:bg-white outline-none transition-all" />
                                                 <button type="button" onClick={handleViesSearch} disabled={isSearchingVies}
                                                     className="bg-slate-800 text-white w-14 rounded-xl font-bold hover:bg-slate-700 disabled:opacity-50 transition-colors flex items-center justify-center">
                                                     {isSearchingVies ? <Loader2 className="w-5 h-5 animate-spin" /> : <Search className="w-5 h-5" />}
                                                 </button>
                                             </div>
-                                            <p className="text-xs text-slate-400 mt-1">{t('clients.vies_hint', 'Entrez le numéro pour remplir automatiquement.')}</p>
+                                            {viesLookupNotice ? (
+                                                <p className="text-xs text-amber-600 font-medium mt-1">{viesLookupNotice}</p>
+                                            ) : (
+                                                <p className="text-xs text-slate-400 mt-1">{t('clients.vies_hint', 'Entrez le numéro pour remplir automatiquement.')}</p>
+                                            )}
                                         </div>
                                         <div>
                                             <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.company_name', "Nom de l'entreprise")}</label>

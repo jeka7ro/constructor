@@ -1286,7 +1286,8 @@
     "address_required": "Die Baustellenadresse ist erforderlich.",
     "generic": "Une erreur est survenue. Veuillez réessayer.",
     "isolation_type_required": "Bitte wählen Sie eine Dämmungsart.",
-    "thickness_required": "Die Dicke ist erforderlich."
+    "thickness_required": "Die Dicke ist erforderlich.",
+    "pur_max_thickness": "Die maximale Dicke für PUR-Isolierung beträgt 20 cm."
   },
   "admin": {
     "chat_with_client": "Chat mit dem Kunden",
@@ -2373,7 +2374,8 @@
     "gps_group_notify_title": "WhatsApp-Gruppe benachrichtigen (GPS)",
     "gps_group_notify_desc": "Automatische Meldung bei Ankunft und Abfahrt des Teams auf der Baustelle",
     "whatsapp_group_placeholder": "WhatsApp-Gruppen-ID (optional — leer = Hauptgruppe)",
-    "gps_notify_saved": "WhatsApp-Benachrichtigungseinstellung gespeichert"
+    "gps_notify_saved": "WhatsApp-Benachrichtigungseinstellung gespeichert",
+    "vies_not_found_optional": "Nummer nicht gefunden — Sie können den Firmennamen manuell eingeben."
   },
   "countries": {
     "ro": "Romania",
@@ -2512,7 +2514,20 @@
     "all_clients_validated": "Alle Kunden validiert",
     "download_ubl_short": "XML UBL 2.1",
     "net_ht": "Netto",
-    "total_ttc": "Gesamt brutto"
+    "total_ttc": "Gesamt brutto",
+    "tab_invoicing": "Rechnungen",
+    "tab_base_calcul": "Berechnungsbasis",
+    "col_date_doc": "Datum / Dokument",
+    "preset_all": "Alle",
+    "preset_today": "Heute",
+    "preset_last_7": "7 Tage",
+    "preset_last_30": "30 Tage",
+    "preset_current_month": "Aktueller Monat",
+    "preset_prev_month": "Letzter Monat",
+    "preset_current_year": "Aktuelles Jahr",
+    "teams_label": "Teams:",
+    "all_teams": "Alle Teams",
+    "reset_period": "Zeitraum zurücksetzen"
   },
   "invoicing_details": {
     "title": "Steuerdetails",
@@ -3866,5 +3881,45 @@
     "search_placeholder": "Nach Kunde, E-Mail, Betreff suchen...",
     "empty": "Keine Angebotsanfragen in dieser Kategorie.",
     "empty_unconfigured": "Verbinden Sie Ihr Postfach in den Einstellungen, um Anfragen anzuzeigen."
+  },
+  "base_calcul": {
+    "export_csv": "Berechnungsbasis exportieren",
+    "total_surface": "Reale Fläche",
+    "jobs": "Baustellen",
+    "total_sand": "Sand gesamt",
+    "total_cement": "Zement gesamt",
+    "total_mesh": "Metallgitter",
+    "total_foil": "Folie",
+    "total_ht": "Gesamt Netto",
+    "control": "Kontrolle",
+    "open_short": "nicht abgeschlossen",
+    "no_photo_short": "ohne LKW-Foto",
+    "closed": "Abgeschlossen",
+    "closed_plural": "Abgeschlossen",
+    "not_closed": "Offen",
+    "not_closed_plural": "Offen",
+    "scheduled": "Geplant",
+    "missing_truck_photo": "LKW-Foto fehlt",
+    "missing_truck_photo_plural": "Ohne LKW-Foto",
+    "truck_photo_ok": "LKW-Foto",
+    "truck_photos_title": "LKW-Zählerfotos",
+    "col_date": "Datum / Team",
+    "col_client_loc": "Kunde & Ort",
+    "col_cm": "CM",
+    "col_surface_real": "Fläche m²",
+    "col_surface_cm": "Real (m² / cm)",
+    "col_sand_cement": "Sand / Zement (kg)",
+    "col_mesh_foil": "Metall / Folie",
+    "col_price": "Berechneter Preis",
+    "col_status_photos": "Status & Fotos",
+    "sand_unit": "Sand",
+    "cement_unit": "Zement",
+    "mesh_label": "Metall",
+    "foil_label": "Folie",
+    "est_short": "gesch.",
+    "search": "Nach Kunde, Ort, Team suchen...",
+    "prev_month": "Vorheriger Monat",
+    "next_month": "Nächster Monat",
+    "col_surface_thickness": "Fläche / Stärke"
   }
 }

@@ -911,7 +911,9 @@ def send_admin_client_message_whatsapp(
     quote_number: str = None,
     wo_id: int = None,
     token: str = None,
-    client_language: str = None
+    client_language: str = None,
+    sender_label: str = None,
+    translated_ro: str = None
 ):
     instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
     api_token = os.getenv("ULTRAMSG_API_TOKEN")
@@ -929,13 +931,16 @@ def send_admin_client_message_whatsapp(
     quote_str = f" · {quote_number}" if quote_number else ""
     clean_client_phone = normalize_phone_number(client_phone) if client_phone else ""
     wa_link = f"https://wa.me/{clean_client_phone}" if clean_client_phone else ""
+    header_title = sender_label or "Mesaj Nou de la Client!"
 
     lines = [
-        f"💬 *Mesaj Nou de la Client!* ({client_name}{quote_str})",
+        f"💬 *{header_title}* ({client_name}{quote_str})",
         "",
         f"\"{message_text}\"",
-        "",
     ]
+    if translated_ro and translated_ro.strip() and translated_ro.strip().lower() != (message_text or "").strip().lower():
+        lines.append(f"🇷🇴 _{translated_ro.strip()}_")
+    lines.append("")
     admin_app_url = _build_admin_short_wo_url(wo_id)
     if admin_app_url:
         lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")

@@ -262,9 +262,11 @@ def create_partner_work_order(
             except ValueError:
                 pass
         
+        from app.services.sequence_service import get_next_quote_number
         wo = WorkOrder(
             organization_id=partner.organization_id,
             token=secrets.token_urlsafe(32),
+            quote_number=get_next_quote_number(db, partner.organization_id, "DEV"),
             title=f"Commande partenaire - {client.name}",
             is_quote=True,
             status="planning" if parsed_date else "pending",
@@ -661,6 +663,26 @@ def post_partner_work_order_message(
     db.add(new_msg)
     db.commit()
     db.refresh(new_msg)
+
+    try:
+        import os as _os
+        chat_group_id = _os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us")
+        if chat_group_id and payload.message and payload.message.strip():
+            from app.services.whatsapp_service import send_admin_client_message_whatsapp
+            send_admin_client_message_whatsapp(
+                target_id=chat_group_id,
+                client_name=sender_name or wo.client_name or "Partener",
+                client_phone=getattr(wo, 'client_phone', '') or '',
+                message_text=payload.message.strip(),
+                quote_number=getattr(wo, 'quote_number', None),
+                wo_id=wo.id,
+                token=wo.token,
+                client_language=getattr(wo, 'client_language', 'fr') or 'fr',
+                sender_label="Mesaj Nou în Chat (Partener)!",
+                translated_ro=translations.get('ro')
+            )
+    except Exception as e:
+        print(f"Failed to forward partner chat message to Chat WhatsApp group: {e}")
     
     return {
         "id": new_msg.id,

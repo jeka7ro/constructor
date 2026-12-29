@@ -226,7 +226,7 @@
     "try_again": "Try again",
     "yes_clock_out": "Yes, end shift",
     "understood": "Understood",
-    "optional": "optional",
+    "optional": "opțional",
     "notifications": "Notifications",
     "add_photo": "Add Photo",
     "save_draft": "Save Draft",
@@ -1331,7 +1331,8 @@
     "thickness_min": "Grosimea minimă este de 5 cm.",
     "address_required": "Adresa este obligatorie.",
     "isolation_type_required": "Vă rugăm să alegeți un tip de izolație.",
-    "thickness_required": "Grosimea este obligatorie."
+    "thickness_required": "Grosimea este obligatorie.",
+    "pur_max_thickness": "Grosimea maximă pentru izolația PUR este de 20 cm."
   },
   "admin": {
     "logout": "Deconectare",
@@ -2452,7 +2453,8 @@
     "gps_group_notify_title": "Notifică grupul WhatsApp (GPS)",
     "gps_group_notify_desc": "Alertă automată la sosirea și plecarea echipei de pe șantier",
     "whatsapp_group_placeholder": "ID grup WhatsApp (opțional — gol = grupul principal)",
-    "gps_notify_saved": "Preferința de notificare WhatsApp a fost salvată"
+    "gps_notify_saved": "Preferința de notificare WhatsApp a fost salvată",
+    "vies_not_found_optional": "Număr negăsit în BCE — puteți completa manual numele firmei (sau lăsați TVA gol)."
   },
   "tracking": {
     "title": "Live Tracking",
@@ -2594,7 +2596,20 @@
     "all_clients_validated": "Toți clienții validați",
     "download_ubl_short": "XML UBL 2.1",
     "net_ht": "Net HT",
-    "total_ttc": "Total TTC"
+    "total_ttc": "Total TTC",
+    "tab_invoicing": "Facturare",
+    "tab_base_calcul": "Bază de Calcul",
+    "col_date_doc": "Dată / Document",
+    "preset_all": "Toate",
+    "preset_today": "Astăzi",
+    "preset_last_7": "7 Zile",
+    "preset_last_30": "30 Zile",
+    "preset_current_month": "Luna Curentă",
+    "preset_prev_month": "Luna Trecută",
+    "preset_current_year": "Anul Curent",
+    "teams_label": "Echipe:",
+    "all_teams": "Toate Echipele",
+    "reset_period": "Resetează perioada"
   },
   "invoicing_details": {
     "title": "Detalii Fiscale",
@@ -4054,5 +4069,45 @@
     "search_placeholder": "Caută după client, e-mail, subiect...",
     "empty": "Nicio cerere de deviz în această categorie.",
     "empty_unconfigured": "Conectează căsuța de e-mail în Setări pentru a vedea cererile de deviz."
+  },
+  "base_calcul": {
+    "export_csv": "Exportă Baza de Calcul",
+    "total_surface": "Suprafață reală",
+    "jobs": "șantiere",
+    "total_sand": "Nisip total",
+    "total_cement": "Ciment total",
+    "total_mesh": "Metalic",
+    "total_foil": "Plastic",
+    "total_ht": "Total HT",
+    "control": "Control",
+    "open_short": "neînchise",
+    "no_photo_short": "fără poză camion",
+    "closed": "Închis",
+    "closed_plural": "Închise",
+    "not_closed": "Neînchis",
+    "not_closed_plural": "Neînchise",
+    "scheduled": "Programat",
+    "missing_truck_photo": "Lipsă poză camion",
+    "missing_truck_photo_plural": "Fără poză camion",
+    "truck_photo_ok": "poză camion",
+    "truck_photos_title": "Poze calculator camion",
+    "col_date": "Dată / Echipă",
+    "col_client_loc": "Client & Loc",
+    "col_cm": "CM",
+    "col_surface_real": "Suprafață m²",
+    "col_surface_cm": "Real (m² / cm)",
+    "col_sand_cement": "Nisip / Ciment (kg)",
+    "col_mesh_foil": "Metalic / Plastic",
+    "col_price": "Preț calculat",
+    "col_status_photos": "Status & Poze",
+    "sand_unit": "nisip",
+    "cement_unit": "ciment",
+    "mesh_label": "Metalic",
+    "foil_label": "Plastic",
+    "est_short": "est.",
+    "search": "Caută după client, localitate, echipă...",
+    "prev_month": "Luna anterioară",
+    "next_month": "Luna următoare",
+    "col_surface_thickness": "Suprafață / Grosime"
   }
 }

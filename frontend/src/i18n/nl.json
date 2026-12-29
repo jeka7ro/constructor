@@ -212,7 +212,7 @@
     "try_again": "Try again",
     "yes_clock_out": "Yes, end shift",
     "understood": "Understood",
-    "optional": "optional",
+    "optional": "optioneel",
     "notifications": "Notifications",
     "add_photo": "Add Photo",
     "save_draft": "Save Draft",
@@ -1287,7 +1287,8 @@
     "address_required": "Het werfadres is verplicht.",
     "generic": "Er is een fout opgetreden. Probeer het opnieuw.",
     "isolation_type_required": "Kies een type isolatie.",
-    "thickness_required": "De dikte is verplicht."
+    "thickness_required": "De dikte is verplicht.",
+    "pur_max_thickness": "De maximale dikte voor PUR-isolatie is 20 cm."
   },
   "admin": {
     "chat_with_client": "Chat met klant",
@@ -2399,7 +2400,8 @@
     "gps_group_notify_title": "WhatsApp-groep melden (GPS)",
     "gps_group_notify_desc": "Automatische melding bij aankomst en vertrek van het team op de werf",
     "whatsapp_group_placeholder": "WhatsApp-groep-ID (optioneel — leeg = hoofdgroep)",
-    "gps_notify_saved": "WhatsApp-meldingsvoorkeur opgeslagen"
+    "gps_notify_saved": "WhatsApp-meldingsvoorkeur opgeslagen",
+    "vies_not_found_optional": "Nummer niet gevonden in de KBO — u kunt de bedrijfsnaam handmatig invullen."
   },
   "tracking": {
     "title": "Live Tracking",
@@ -3357,7 +3359,20 @@
     "all_clients_validated": "Alle klanten gevalideerd",
     "download_ubl_short": "XML UBL 2.1",
     "net_ht": "Netto excl. BTW",
-    "total_ttc": "Totaal incl. BTW"
+    "total_ttc": "Totaal incl. BTW",
+    "tab_invoicing": "Facturatie",
+    "tab_base_calcul": "Berekeningsbasis",
+    "col_date_doc": "Datum / Document",
+    "preset_all": "Alles",
+    "preset_today": "Vandaag",
+    "preset_last_7": "7 dagen",
+    "preset_last_30": "30 dagen",
+    "preset_current_month": "Deze maand",
+    "preset_prev_month": "Vorige maand",
+    "preset_current_year": "Dit jaar",
+    "teams_label": "Teams:",
+    "all_teams": "Alle teams",
+    "reset_period": "Periode resetten"
   },
   "analytics": {
     "screed_table_title": "Rekentabel (Chape)",
@@ -3948,5 +3963,45 @@
     "search_placeholder": "Zoek op klant, e-mail, onderwerp...",
     "empty": "Geen offerteaanvragen in deze categorie.",
     "empty_unconfigured": "Koppel uw mailbox in Instellingen om aanvragen weer te geven."
+  },
+  "base_calcul": {
+    "export_csv": "Exporteer berekeningsbasis",
+    "total_surface": "Werkelijke oppervlakte",
+    "jobs": "werven",
+    "total_sand": "Totaal zand",
+    "total_cement": "Totaal cement",
+    "total_mesh": "Metaalnet",
+    "total_foil": "Plastiek",
+    "total_ht": "Totaal excl. BTW",
+    "control": "Controle",
+    "open_short": "niet afgesloten",
+    "no_photo_short": "geen vrachtwagenfoto",
+    "closed": "Afgesloten",
+    "closed_plural": "Afgesloten",
+    "not_closed": "Niet afgesloten",
+    "not_closed_plural": "Niet afgesloten",
+    "scheduled": "Gepland",
+    "missing_truck_photo": "Vrachtwagenfoto ontbreekt",
+    "missing_truck_photo_plural": "Zonder vrachtwagenfoto",
+    "truck_photo_ok": "vrachtwagenfoto",
+    "truck_photos_title": "Foto’s vrachtwagenteller",
+    "col_date": "Datum / Team",
+    "col_client_loc": "Klant & Locatie",
+    "col_cm": "CM",
+    "col_surface_real": "Oppervlakte m²",
+    "col_surface_cm": "Werkelijk (m² / cm)",
+    "col_sand_cement": "Zand / Cement (kg)",
+    "col_mesh_foil": "Metaalnet / Plastiek",
+    "col_price": "Berekende prijs",
+    "col_status_photos": "Status & Foto’s",
+    "sand_unit": "zand",
+    "cement_unit": "cement",
+    "mesh_label": "Metaalnet",
+    "foil_label": "Plastiek",
+    "est_short": "geschat",
+    "search": "Zoek op klant, locatie, team...",
+    "prev_month": "Vorige maand",
+    "next_month": "Volgende maand",
+    "col_surface_thickness": "Oppervlakte / Dikte"
   }
 }
