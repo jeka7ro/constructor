@@ -172,10 +172,6 @@ export default function GpsVerificationPage() {
                     </button>
                     <div className="flex items-center gap-2 md:gap-3 mr-auto sm:mr-2">
                         <h1 className="text-[18px] md:text-[28px] font-black text-slate-900 dark:text-white tracking-tight">Vérification GPS</h1>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 md:px-3.5 md:py-1.5 rounded-full text-[11.5px] md:text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25 shrink-0">
-                            <span className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Live
-                        </span>
                     </div>
                     {/* Tab bar — same as LogisticsDashboard */}
                     <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-full border border-slate-200 dark:border-slate-700 overflow-x-auto no-scrollbar w-full sm:w-auto justify-between sm:justify-start">

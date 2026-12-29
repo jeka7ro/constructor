@@ -136,10 +136,6 @@ const EmailLogs = () => {
                                 ? t('email_inbox.page_title', 'E-mails & Demandes de Devis')
                                 : t('emails.title', 'Journaux d\'E-mails')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25">
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Live
-                        </span>
                     </div>
                     <p className="text-[15.5px] font-medium text-slate-500 dark:text-slate-400 mt-1">
                         {activeSection === 'inbox'

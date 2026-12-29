@@ -24,6 +24,63 @@ const toLocalISO = (d) => {
     return new Date(d.getTime() - tzOffset).toISOString().split('T')[0]
 }
 
+const INVOICING_PREFS_KEY = 'invoicing_user_prefs_v1'
+
+const computePresetDates = (presetKey) => {
+    const now = new Date()
+    let start = new Date(now)
+    let end = new Date(now)
+
+    if (presetKey === 'all') {
+        return { dateFrom: '', dateTo: '' }
+    } else if (presetKey === 'today') {
+        // start & end = today
+    } else if (presetKey === 'last_7') {
+        start.setDate(now.getDate() - 7)
+    } else if (presetKey === 'last_30') {
+        start.setDate(now.getDate() - 30)
+    } else if (presetKey === 'current_month') {
+        start = new Date(now.getFullYear(), now.getMonth(), 1)
+        end = new Date(now.getFullYear(), now.getMonth() + 1, 0)
+    } else if (presetKey === 'prev_month') {
+        start = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+        end = new Date(now.getFullYear(), now.getMonth(), 0)
+    } else if (presetKey === 'current_year') {
+        start = new Date(now.getFullYear(), 0, 1)
+        end = new Date(now.getFullYear(), 11, 31)
+    } else {
+        return null
+    }
+    return { dateFrom: toLocalISO(start), dateTo: toLocalISO(end) }
+}
+
+const loadInvoicingPrefs = () => {
+    const fallbackRange = computePresetDates('current_month')
+    const defaults = {
+        activeTab: 'invoicing',
+        activePreset: 'current_month',
+        dateFrom: fallbackRange.dateFrom,
+        dateTo: fallbackRange.dateTo,
+        selectedTeams: [],
+    }
+    if (typeof window === 'undefined') return defaults
+    try {
+        const raw = window.localStorage.getItem(INVOICING_PREFS_KEY)
+        if (!raw) return defaults
+        const saved = JSON.parse(raw)
+        if (!saved || typeof saved !== 'object') return defaults
+        const activeTab = saved.activeTab === 'base_calcul' ? 'base_calcul' : 'invoicing'
+        const activePreset = typeof saved.activePreset === 'string' ? saved.activePreset : 'current_month'
+        const computed = computePresetDates(activePreset)
+        const dateFrom = computed ? computed.dateFrom : (typeof saved.dateFrom === 'string' ? saved.dateFrom : fallbackRange.dateFrom)
+        const dateTo = computed ? computed.dateTo : (typeof saved.dateTo === 'string' ? saved.dateTo : fallbackRange.dateTo)
+        const selectedTeams = Array.isArray(saved.selectedTeams) ? saved.selectedTeams.filter(Boolean) : []
+        return { activeTab, activePreset, dateFrom, dateTo, selectedTeams }
+    } catch {
+        return defaults
+    }
+}
+
 const _orderFinancialsMemo = new Map()
 
 function computeOrderFinancials(wo, pricingSettings) {
@@ -295,16 +352,33 @@ export default function InvoicingManagement() {
     const [copiedToken, setCopiedToken] = useState(null)
     const [pdfPreviewUrl, setPdfPreviewUrl] = useState(null)
     const [isSearchingVies, setIsSearchingVies] = useState(false)
-    const [activeTab, setActiveTab] = useState('invoicing')   // 'invoicing' | 'base_calcul'
+    const initialPrefs = useMemo(() => loadInvoicingPrefs(), [])
+    const [activeTab, setActiveTab] = useState(initialPrefs.activeTab)   // 'invoicing' | 'base_calcul'
     const [baseCalculFilter, setBaseCalculFilter] = useState('all') // 'all' | 'closed' | 'open' | 'missing_photo'
     const [photoModalWo, setPhotoModalWo] = useState(null)
-    const [selectedTeams, setSelectedTeams] = useState([])   // array de team names
+    const [selectedTeams, setSelectedTeams] = useState(initialPrefs.selectedTeams)   // array de team names
     const [statusFilter, setStatusFilter] = useState(null)    // null | 'unfactured' | 'proforma' | 'invoiced' | 'quote'
     const [peppolFilter, setPeppolFilter] = useState('all')   // 'all' | 'sent' | 'unsent' | 'error' | 'b2b'
     const [peppolCheckWo, setPeppolCheckWo] = useState(null)
-    const [activePreset, setActivePreset] = useState('all')
-    const [dateFrom, setDateFrom] = useState('')
-    const [dateTo, setDateTo] = useState('')
+    const [confirmAction, setConfirmAction] = useState(null)  // { type: 'invoice' | 'peppol' | 'storno', wo }
+    const [confirmBusy, setConfirmBusy] = useState(false)
+    const [activePreset, setActivePreset] = useState(initialPrefs.activePreset)
+    const [dateFrom, setDateFrom] = useState(initialPrefs.dateFrom)
+    const [dateTo, setDateTo] = useState(initialPrefs.dateTo)
+
+    useEffect(() => {
+        try {
+            window.localStorage.setItem(INVOICING_PREFS_KEY, JSON.stringify({
+                activeTab,
+                activePreset,
+                dateFrom,
+                dateTo,
+                selectedTeams,
+            }))
+        } catch {
+            // ignore storage errors
+        }
+    }, [activeTab, activePreset, dateFrom, dateTo, selectedTeams])
     const [lastUpdated, setLastUpdated] = useState(() => _invoicingMemoryCache.lastUpdated || '')
     const [proformaConfig, setProformaConfig] = useState({ 
         useVat: true, 
@@ -450,42 +524,16 @@ export default function InvoicingManagement() {
     }
 
     const applyPreset = (presetKey) => {
-        const now = new Date()
-        let start = new Date(now)
-        let end = new Date(now)
-
-        if (presetKey === 'all') {
-            setActivePreset('all')
-            setDateFrom('')
-            setDateTo('')
-            return
-        } else if (presetKey === 'today') {
-            // start & end = today
-        } else if (presetKey === 'last_7') {
-            start.setDate(now.getDate() - 7)
-        } else if (presetKey === 'last_30') {
-            start.setDate(now.getDate() - 30)
-        } else if (presetKey === 'current_month') {
-            start = new Date(now.getFullYear(), now.getMonth(), 1)
-            end = new Date(now.getFullYear(), now.getMonth() + 1, 0)
-        } else if (presetKey === 'prev_month') {
-            start = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-            end = new Date(now.getFullYear(), now.getMonth(), 0)
-        } else if (presetKey === 'current_year') {
-            start = new Date(now.getFullYear(), 0, 1)
-            end = new Date(now.getFullYear(), 11, 31)
-        }
-
+        const range = computePresetDates(presetKey)
         setActivePreset(presetKey)
-        setDateFrom(toLocalISO(start))
-        setDateTo(toLocalISO(end))
+        if (range) {
+            setDateFrom(range.dateFrom)
+            setDateTo(range.dateTo)
+        }
     }
 
     const handleSelectTab = (tab) => {
         setActiveTab(tab)
-        if (tab === 'base_calcul' && activePreset === 'all') {
-            applyPreset('current_month')
-        }
     }
 
     const shiftMonthPeriod = (deltaMonths) => {
@@ -599,7 +647,7 @@ export default function InvoicingManagement() {
         }
     }
 
-    const handleMarkInvoiced = async (woId) => {
+    const executeMarkInvoiced = async (woId) => {
         try {
             await api.patch(`/admin/work-orders/${woId}/invoice-status`, { is_invoiced: true })
             setWorkOrders(prev => prev.map(wo => 
@@ -612,7 +660,7 @@ export default function InvoicingManagement() {
         }
     }
 
-    const handleStornoInvoice = async (woId) => {
+    const executeStornoInvoice = async (woId) => {
         try {
             await api.patch(`/admin/work-orders/${woId}/invoice-status`, { is_invoiced: false })
             setWorkOrders(prev => prev.map(wo => 
@@ -624,6 +672,17 @@ export default function InvoicingManagement() {
             showToast(t('invoicing.storno_error', 'Une erreur est survenue lors de l\'annulation de la facture.'), 'error')
         }
     }
+
+    const requestConfirmAction = (type, woOrId) => {
+        const wo = typeof woOrId === 'object' && woOrId
+            ? woOrId
+            : enrichedOrders.find(o => o.id === woOrId) || workOrders.find(o => o.id === woOrId) || { id: woOrId }
+        setConfirmAction({ type, wo })
+    }
+
+    const handleMarkInvoiced = (woOrId) => requestConfirmAction('invoice', woOrId)
+    const handleStornoInvoice = (woOrId) => requestConfirmAction('storno', woOrId)
+    const handleSendToBilltobox = (woOrId) => requestConfirmAction('peppol', woOrId)
 
     const handleCopyLink = (wo) => {
         if (wo.token) {
@@ -637,7 +696,7 @@ export default function InvoicingManagement() {
         }
     };
 
-    const handleSendToBilltobox = async (woId) => {
+    const executeSendToBilltobox = async (woId) => {
         try {
             setWorkOrders(prev => prev.map(wo => 
                 wo.id === woId ? { ...wo, billtobox_status: 'pending' } : wo
@@ -714,14 +773,41 @@ export default function InvoicingManagement() {
         })
     }, [enrichedOrders, dateFrom, dateTo])
 
-    // Compute Period KPIs
+    const allTeamNames = useMemo(() => [...new Set(periodOrders.map(w => w.assigned_team_name).filter(Boolean))], [periodOrders])
+    const teamColorByName = useMemo(() => {
+        const map = {}
+        periodOrders.forEach(w => {
+            if (w.assigned_team_name && w.assigned_team_color && !map[w.assigned_team_name]) {
+                map[w.assigned_team_name] = w.assigned_team_color
+            }
+        })
+        return map
+    }, [periodOrders])
+    const toggleTeam = (name) => setSelectedTeams(prev => prev.includes(name) ? prev.filter(t => t !== name) : [...prev, name])
+
+    // Filter by selected teams so KPIs dynamically match the active team selection too
+    const teamPeriodOrders = useMemo(() => {
+        if (selectedTeams.length === 0) return periodOrders
+        return periodOrders.filter(wo => selectedTeams.includes(wo.assigned_team_name))
+    }, [periodOrders, selectedTeams])
+
+    // Compute Period & Team Smart KPIs
     const kpiStats = useMemo(() => {
         let totalNet = 0
         let totalGross = 0
+        let totalSurface = 0
+        let totalVolumeM3 = 0
+        let surfaceJobCount = 0
+        let totalThickness = 0
+        let thicknessJobCount = 0
         let toInvoiceCount = 0
         let toInvoiceNet = 0
         let invoicedCount = 0
         let invoicedNet = 0
+        let b2bCount = 0
+        let b2bNet = 0
+        let b2cCount = 0
+        let b2cNet = 0
         let peppolSentCount = 0
         let peppolSentNet = 0
         let peppolUnsentCount = 0
@@ -729,11 +815,34 @@ export default function InvoicingManagement() {
         let peppolErrorCount = 0
         let b2bMissingVatCount = 0
 
-        periodOrders.forEach(wo => {
+        teamPeriodOrders.forEach(wo => {
             const net = wo._fin.net || 0
             const gross = wo._fin.gross || 0
             totalNet += net
             totalGross += gross
+
+            // Extract best surface (real > volumes sum > surface_m2) & thickness
+            const vols = Array.isArray(wo.volumes) ? wo.volumes : []
+            const volSurface = vols.reduce((s, v) => s + (parseFloat(v?.quantity) || 0), 0)
+            const volThick = vols.reduce((m, v) => Math.max(m, parseFloat(v?.thickness) || 0), 0)
+            const surf = (parseFloat(wo.actual_surface_m2) || 0) > 0
+                ? parseFloat(wo.actual_surface_m2)
+                : (volSurface > 0 ? volSurface : (parseFloat(wo.surface_m2) || 0))
+            const thick = (parseFloat(wo.actual_thickness_cm) || 0) > 0
+                ? parseFloat(wo.actual_thickness_cm)
+                : (volThick > 0 ? volThick : (parseFloat(wo.thickness_cm) || 0))
+
+            if (surf > 0) {
+                totalSurface += surf
+                surfaceJobCount += 1
+                if (thick > 0) {
+                    totalVolumeM3 += (surf * thick) / 100
+                }
+            }
+            if (thick > 0) {
+                totalThickness += thick
+                thicknessJobCount += 1
+            }
 
             if (wo.is_invoiced) {
                 invoicedCount++
@@ -741,6 +850,14 @@ export default function InvoicingManagement() {
             } else {
                 toInvoiceCount++
                 toInvoiceNet += net
+            }
+
+            if (wo._fin.isB2B) {
+                b2bCount++
+                b2bNet += net
+            } else {
+                b2cCount++
+                b2cNet += net
             }
 
             if (wo.billtobox_status === 'sent') {
@@ -760,15 +877,28 @@ export default function InvoicingManagement() {
             }
         })
 
+        const totalCount = teamPeriodOrders.length
         return {
-            totalCount: periodOrders.length,
+            totalCount,
             totalNet: Math.round(totalNet),
             totalGross: Math.round(totalGross),
-            avgNet: periodOrders.length > 0 ? Math.round(totalNet / periodOrders.length) : 0,
+            totalSurface: Math.round(totalSurface),
+            totalVolumeM3: Math.round(totalVolumeM3),
+            avgSurface: surfaceJobCount > 0 ? Math.round(totalSurface / surfaceJobCount) : 0,
+            avgThickness: thicknessJobCount > 0 ? Number((totalThickness / thicknessJobCount).toFixed(1)) : 0,
+            avgNet: totalCount > 0 ? Math.round(totalNet / totalCount) : 0,
+            avgPricePerSqm: totalSurface > 0 ? Number((totalNet / totalSurface).toFixed(1)) : 0,
+            avgPricePerM3: totalVolumeM3 > 0 ? Math.round(totalNet / totalVolumeM3) : 0,
             toInvoiceCount,
             toInvoiceNet: Math.round(toInvoiceNet),
             invoicedCount,
             invoicedNet: Math.round(invoicedNet),
+            invoicedPct: totalCount > 0 ? Math.round((invoicedCount / totalCount) * 100) : 0,
+            b2bCount,
+            b2bNet: Math.round(b2bNet),
+            b2cCount,
+            b2cNet: Math.round(b2cNet),
+            b2bPct: totalCount > 0 ? Math.round((b2bCount / totalCount) * 100) : 0,
             peppolSentCount,
             peppolSentNet: Math.round(peppolSentNet),
             peppolUnsentCount,
@@ -776,29 +906,26 @@ export default function InvoicingManagement() {
             peppolErrorCount,
             b2bMissingVatCount
         }
-    }, [periodOrders])
-
-    const allTeamNames = useMemo(() => [...new Set(periodOrders.map(w => w.assigned_team_name).filter(Boolean))], [periodOrders])
-    const toggleTeam = (name) => setSelectedTeams(prev => prev.includes(name) ? prev.filter(t => t !== name) : [...prev, name])
+    }, [teamPeriodOrders])
 
     const STATUS_FILTERS = [
-        { key: 'invoiced', label: t('invoicing.status_invoiced', 'Facturate'), count: kpiStats.invoicedCount },
-        { key: 'proforma', label: 'Proformă / Devis PDF', count: periodOrders.filter(w => w.proforma_path).length },
-        { key: 'unfactured', label: t('invoicing.status_notinvoiced', 'Nefacturate'), count: kpiStats.toInvoiceCount },
-        { key: 'quote', label: 'Devis Planificat', count: periodOrders.filter(w => w.is_quote && w.status === 'planning').length },
+        { key: 'invoiced', label: t('invoicing.status_invoiced', 'Facturées'), count: kpiStats.invoicedCount },
+        { key: 'proforma', label: 'PDF', count: teamPeriodOrders.filter(w => w.proforma_path).length, title: t('invoicing.filter_proforma_pdf', 'Proforma / Devis PDF') },
+        { key: 'unfactured', label: t('invoicing.status_notinvoiced', 'Non facturées'), count: kpiStats.toInvoiceCount },
+        { key: 'quote', label: t('invoicing.filter_planned_quote', 'Devis Planifié'), count: teamPeriodOrders.filter(w => w.is_quote && w.status === 'planning').length },
     ]
 
     const PEPPOL_FILTERS = [
-        { key: 'all', label: 'Toate Peppol', icon: ShieldCheck, iconClass: 'text-indigo-500' },
-        { key: 'sent', label: `Trimise Peppol (${kpiStats.peppolSentCount})`, icon: CheckCircle2, iconClass: 'text-emerald-500' },
-        { key: 'unsent', label: `Netrimise (${kpiStats.peppolUnsentCount})`, icon: Clock, iconClass: 'text-amber-500' },
-        { key: 'error', label: `Erori (${kpiStats.peppolErrorCount})`, icon: AlertTriangle, iconClass: 'text-rose-500' },
-        { key: 'b2b', label: 'Clienți B2B (TVA/BCE)', icon: Building2, iconClass: 'text-indigo-500' }
+        { key: 'all', label: 'Peppol', title: t('invoicing.peppol_filter_all', 'Tous Peppol'), icon: ShieldCheck, iconClass: 'text-indigo-500' },
+        { key: 'sent', label: `${t('invoicing.peppol_sent_unit', 'Envoyées')} (${kpiStats.peppolSentCount})`, title: t('invoicing.peppol_filter_sent', 'Envoyées Peppol'), icon: CheckCircle2, iconClass: 'text-emerald-500' },
+        { key: 'unsent', label: `${t('invoicing.peppol_filter_unsent', 'Non envoyées')} (${kpiStats.peppolUnsentCount})`, icon: Clock, iconClass: 'text-amber-500' },
+        { key: 'error', label: `${t('invoicing.peppol_filter_error', 'Erreurs')} (${kpiStats.peppolErrorCount})`, icon: AlertTriangle, iconClass: 'text-rose-500' },
+        { key: 'b2b', label: 'B2B', title: t('invoicing.peppol_filter_b2b', 'Clients B2B (TVA/BCE)'), icon: Building2, iconClass: 'text-indigo-500' },
+        ...(kpiStats.b2bMissingVatCount > 0 ? [{ key: 'b2b_no_vat', label: `${t('invoicing.peppol_filter_b2b_no_vat', 'B2B sans TVA')} (${kpiStats.b2bMissingVatCount})`, icon: AlertTriangle, iconClass: 'text-amber-500' }] : [])
     ]
 
     const filteredOrders = useMemo(() => {
-        return periodOrders.filter(wo => {
-            if (selectedTeams.length > 0 && !selectedTeams.includes(wo.assigned_team_name)) return false
+        return teamPeriodOrders.filter(wo => {
             if (statusFilter === 'unfactured' && wo.is_invoiced) return false
             if (statusFilter === 'proforma' && !wo.proforma_path) return false
             if (statusFilter === 'invoiced' && !wo.is_invoiced) return false
@@ -808,10 +935,11 @@ export default function InvoicingManagement() {
             if (peppolFilter === 'unsent' && wo.billtobox_status === 'sent') return false
             if (peppolFilter === 'error' && wo.billtobox_status !== 'error') return false
             if (peppolFilter === 'b2b' && !wo._fin.isB2B) return false
+            if (peppolFilter === 'b2b_no_vat' && !(wo._fin.isB2B && !wo._fin.isPeppolReady)) return false
 
             return true
         })
-    }, [periodOrders, selectedTeams, statusFilter, peppolFilter])
+    }, [teamPeriodOrders, statusFilter, peppolFilter])
 
     const handleExportCSV = () => {
         if (activeTab === 'base_calcul') {
@@ -1019,12 +1147,17 @@ export default function InvoicingManagement() {
     }, [baseCalculRows, baseCalculFilter])
 
     const baseCalculTotals = useMemo(() => {
-        return filteredBaseCalculRows.reduce((acc, r) => {
+        const raw = filteredBaseCalculRows.reduce((acc, r) => {
             acc.count += 1
             if (r._bc.isClosed) acc.closedCount += 1
             else if (!r._bc.isFuture) acc.openCount += 1
             if (!r._bc.hasMachinePhoto && !r._bc.isFuture) acc.missingPhotoCount += 1
             acc.surface += r._bc.realSurface
+            if (r._bc.realSurface > 0) acc.surfaceCount += 1
+            if (r._bc.realThickness > 0) {
+                acc.thicknessSum += r._bc.realThickness
+                acc.thicknessCount += 1
+            }
             acc.sandKg += r._bc.sandKg
             acc.cementKg += r._bc.cementKg
             acc.metalicM2 += r._bc.metalicM2
@@ -1032,7 +1165,13 @@ export default function InvoicingManagement() {
             acc.net += r._bc.realNet
             acc.gross += r._bc.realGross
             return acc
-        }, { count: 0, closedCount: 0, openCount: 0, missingPhotoCount: 0, surface: 0, sandKg: 0, cementKg: 0, metalicM2: 0, plasticM2: 0, net: 0, gross: 0 })
+        }, { count: 0, closedCount: 0, openCount: 0, missingPhotoCount: 0, surface: 0, surfaceCount: 0, thicknessSum: 0, thicknessCount: 0, sandKg: 0, cementKg: 0, metalicM2: 0, plasticM2: 0, net: 0, gross: 0 })
+        return {
+            ...raw,
+            avgSurface: raw.surfaceCount > 0 ? Math.round(raw.surface / raw.surfaceCount) : 0,
+            avgThickness: raw.thicknessCount > 0 ? Number((raw.thicknessSum / raw.thicknessCount).toFixed(1)) : 0,
+            avgPricePerSqm: raw.surface > 0 ? Number((raw.net / raw.surface).toFixed(1)) : 0,
+        }
     }, [filteredBaseCalculRows])
 
     const handleExportBaseCalculCSV = () => {
@@ -1149,11 +1288,11 @@ export default function InvoicingManagement() {
             render: (r) => (
                 <div className="flex flex-col whitespace-nowrap tabular-nums leading-tight">
                     {r._bc.realSurface > 0 ? (
-                        <span className="font-black text-[14px] text-slate-900 dark:text-white">{r._bc.realSurface} m²</span>
+                        <span className="font-black text-[14px] text-slate-900 dark:text-white">{r._bc.realSurface.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²</span>
                     ) : r._bc.isClosed ? (
                         <span className="font-bold text-[13px] text-slate-400">0 m²</span>
                     ) : r._bc.estSurface > 0 ? (
-                        <span className="text-[12.5px] font-bold text-slate-400">{t('base_calcul.est_short', 'est.')} {r._bc.estSurface} m²</span>
+                        <span className="text-[12.5px] font-bold text-slate-400">{t('base_calcul.est_short', 'est.')} {r._bc.estSurface.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²</span>
                     ) : (
                         <span className="text-slate-400 font-semibold">—</span>
                     )}
@@ -1178,13 +1317,13 @@ export default function InvoicingManagement() {
                     <div className="flex flex-col whitespace-nowrap tabular-nums text-[12.5px]">
                         {r._bc.sandKg > 0 && (
                             <span className="font-extrabold text-slate-800 dark:text-slate-100">
-                                {Math.round(r._bc.sandKg).toLocaleString('fr-FR')} kg
+                                {Math.round(r._bc.sandKg).toLocaleString('de-DE')} kg
                                 <span className="text-[10.5px] font-semibold text-slate-400 ml-1">{t('base_calcul.sand_unit', 'sable')}</span>
                             </span>
                         )}
                         {r._bc.cementKg > 0 && (
                             <span className="font-bold text-slate-600 dark:text-slate-300">
-                                {Math.round(r._bc.cementKg).toLocaleString('fr-FR')} kg
+                                {Math.round(r._bc.cementKg).toLocaleString('de-DE')} kg
                                 <span className="text-[10.5px] font-semibold text-slate-400 ml-1">{t('base_calcul.cement_unit', 'ciment')}</span>
                             </span>
                         )}
@@ -1204,12 +1343,12 @@ export default function InvoicingManagement() {
                     <div className="flex flex-col gap-0.5 whitespace-nowrap tabular-nums text-[12px]">
                         {r._bc.metalicM2 > 0 && (
                             <span className="font-extrabold text-indigo-700 dark:text-indigo-300">
-                                {t('base_calcul.mesh_label', 'Métallique')}: {r._bc.metalicM2} m²
+                                {t('base_calcul.mesh_label', 'Métallique')}: {r._bc.metalicM2.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²
                             </span>
                         )}
                         {r._bc.plasticM2 > 0 && (
                             <span className="font-extrabold text-amber-700 dark:text-amber-300">
-                                {t('base_calcul.foil_label', 'Plastique')}: {r._bc.plasticM2} m²
+                                {t('base_calcul.foil_label', 'Plastique')}: {r._bc.plasticM2.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²
                             </span>
                         )}
                     </div>
@@ -1224,10 +1363,10 @@ export default function InvoicingManagement() {
             render: (r) => (
                 <div className="flex flex-col whitespace-nowrap tabular-nums">
                     <span className="font-black text-[14px] text-slate-900 dark:text-white">
-                        {r._bc.realNet.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                        {r._bc.realNet.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                     </span>
                     <span className="text-[11.5px] font-bold text-slate-500 dark:text-slate-400">
-                        TTC ({r._bc.realVatRate}%): {r._bc.realGross.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                        TTC ({r._bc.realVatRate}%): {r._bc.realGross.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                     </span>
                 </div>
             )
@@ -1338,11 +1477,11 @@ export default function InvoicingManagement() {
             sortable: true,
             sortValue: (wo) => (wo.client_name || '').toLowerCase(),
             render: (wo) => (
-                <div className="flex flex-col max-w-sm">
+                <div className="flex flex-col max-w-[280px]">
                     <div className="flex items-center gap-1.5 flex-wrap">
                         <button 
                             onClick={() => navigate(`/admin/invoices/${wo.id}`)}
-                            className="font-extrabold text-slate-900 hover:text-[color:var(--tenant-bg)] dark:text-white transition-colors text-left text-[14.5px] cursor-pointer truncate" 
+                            className="font-extrabold text-slate-900 hover:text-[color:var(--tenant-bg)] dark:text-white transition-colors text-left text-[14.5px] cursor-pointer truncate max-w-[175px]" 
                             title={wo.client_name || t('invoicing.no_client', 'Sans Client')}
                         >
                             {wo.client_name || t('invoicing.no_client', 'Sans Client')}
@@ -1360,7 +1499,7 @@ export default function InvoicingManagement() {
                             </span>
                         ) : wo._fin.isB2B ? (
                             <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
-                                Lipsă CUI / TVA
+                                {t('invoicing.peppol_filter_b2b_no_vat', 'TVA manquant')}
                             </span>
                         ) : null}
                     </div>
@@ -1388,7 +1527,7 @@ export default function InvoicingManagement() {
                     <div className="flex flex-col gap-0.5 tabular-nums whitespace-nowrap leading-tight">
                         {estSurf > 0 && (
                             <span className="font-black text-slate-900 dark:text-slate-100 text-[14px] whitespace-nowrap">
-                                {estSurf} m²
+                                {estSurf.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²
                             </span>
                         )}
                         {estThick > 0 && (
@@ -1402,7 +1541,7 @@ export default function InvoicingManagement() {
                                     {t('invoicing.real_short', 'Réel')}
                                 </span>
                                 <span className="text-[12px] font-extrabold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                                    {realSurf > 0 ? `${realSurf} m²` : ''}{realSurf > 0 && realThick > 0 ? ' · ' : ''}{realThick > 0 ? `${realThick} cm` : ''}
+                                    {realSurf > 0 ? `${realSurf.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²` : ''}{realSurf > 0 && realThick > 0 ? ' · ' : ''}{realThick > 0 ? `${realThick} cm` : ''}
                                 </span>
                             </div>
                         )}
@@ -1420,11 +1559,11 @@ export default function InvoicingManagement() {
                 return (
                     <div className="tabular-nums whitespace-nowrap">
                         <div className="text-[15.5px] font-black text-slate-900 dark:text-white leading-tight">
-                            {net > 0 ? `${net.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : '—'}
+                            {net > 0 ? `${net.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €` : '—'}
                         </div>
                         {net > 0 && (
                             <div className="text-[12px] font-semibold text-slate-500 mt-0.5">
-                                TTC ({vatRate}%): <strong className="text-slate-700 dark:text-slate-300">{gross.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</strong>
+                                TTC ({vatRate}%): <strong className="text-slate-700 dark:text-slate-300">{gross.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</strong>
                             </div>
                         )}
                     </div>
@@ -1438,16 +1577,16 @@ export default function InvoicingManagement() {
             sortValue: (wo) => wo.is_invoiced ? 3 : wo.proforma_path ? 2 : wo.confirmed_at ? 1 : 0,
             render: (wo) => {
                 const confirmedBadge = wo.confirmed_at ? (
-                    <span className="inline-flex items-center gap-1 text-[11.5px] font-bold text-emerald-600 mt-1 whitespace-nowrap">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        Confirmé client
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 mt-1 whitespace-nowrap">
+                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        {t('invoicing.client_confirmed', 'Confirmé client')}
                     </span>
                 ) : null
 
                 if (wo.is_invoiced) {
                     return (
                         <div className="flex flex-col items-start">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12.5px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 whitespace-nowrap">
                                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                                 {t('invoicing.status_invoiced', 'Facturé')}
                             </span>
@@ -1458,9 +1597,9 @@ export default function InvoicingManagement() {
                 if (wo.proforma_path) {
                     return (
                         <div className="flex flex-col items-start">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12.5px] font-extrabold bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/25 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-extrabold bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/25 whitespace-nowrap">
                                 <Clock className="w-3.5 h-3.5 shrink-0" />
-                                {t('invoicing.status_proforma', 'Proforma Émise')}
+                                {t('invoicing.status_proforma', 'Proforma')}
                             </span>
                             {confirmedBadge}
                         </div>
@@ -1469,9 +1608,9 @@ export default function InvoicingManagement() {
                 if (wo.is_quote && wo.status === 'planning') {
                     return (
                         <div className="flex flex-col items-start">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12.5px] font-extrabold bg-purple-500/12 text-purple-700 dark:text-purple-300 border border-purple-500/25 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-extrabold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 border border-slate-200/90 whitespace-nowrap">
                                 <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-                                Devis Planifié
+                                {t('invoicing.filter_planned_quote', 'Devis Planifié')}
                             </span>
                             {confirmedBadge}
                         </div>
@@ -1479,7 +1618,7 @@ export default function InvoicingManagement() {
                 }
                 return (
                     <div className="flex flex-col items-start">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12.5px] font-extrabold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border border-slate-200/80 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-extrabold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border border-slate-200/80 whitespace-nowrap">
                             <CircleDot className="w-3.5 h-3.5 shrink-0" />
                             {t('invoicing.status_notinvoiced', 'Non facturé')}
                         </span>
@@ -1490,87 +1629,77 @@ export default function InvoicingManagement() {
         },
         {
             key: 'peppol',
-            label: 'Peppol / Billtobox (SPV Belgia)',
+            label: 'Peppol',
             sortable: true,
             sortValue: (wo) => wo.billtobox_status === 'sent' ? 3 : wo.billtobox_status === 'error' ? 2 : wo.billtobox_status === 'pending' ? 1 : 0,
             render: (wo) => {
                 const status = wo.billtobox_status || 'none'
-                const sentAt = wo.billtobox_sent_at ? new Date(wo.billtobox_sent_at).toLocaleString('ro-RO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null
+                const sentAt = wo.billtobox_sent_at ? new Date(wo.billtobox_sent_at).toLocaleString('fr-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null
+                const endpointHint = wo._fin.peppolEndpoint ? ` · ${wo._fin.peppolEndpoint}` : ''
+
+                if (status === 'sent') {
+                    return (
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <span
+                                className="inline-flex items-center gap-1 h-7.5 px-2.5 rounded-full text-[12px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25"
+                                title={`${sentAt || 'OK'}${endpointHint}`}
+                            >
+                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                {t('invoicing.peppol_sent_badge', 'Envoyé')}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); handleSendToBilltobox(wo.id) }}
+                                className="w-7.5 h-7.5 rounded-full bg-white hover:bg-slate-100 dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                title={t('invoicing.peppol_resend_tooltip', 'Retransmettre via Peppol / Billtobox')}
+                            >
+                                <Send className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    )
+                }
+
+                if (status === 'pending') {
+                    return (
+                        <span className="inline-flex items-center gap-1 h-7.5 px-2.5 rounded-full text-[12px] font-bold bg-amber-500/15 text-amber-700 border border-amber-500/25 whitespace-nowrap">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            {t('invoicing.peppol_sending_badge', 'Envoi...')}
+                        </span>
+                    )
+                }
+
+                if (status === 'error') {
+                    return (
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <span
+                                className="inline-flex items-center gap-1 h-7.5 px-2.5 rounded-full text-[12px] font-extrabold bg-rose-500/15 text-rose-700 border border-rose-500/25"
+                                title={wo.billtobox_error || 'Error'}
+                            >
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                {t('invoicing.peppol_error_badge', 'Erreur')}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); handleSendToBilltobox(wo.id) }}
+                                className="w-7.5 h-7.5 rounded-full bg-[color:var(--tenant-bg)] hover:brightness-95 text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
+                                title={t('invoicing.peppol_resend_tooltip', 'Retransmettre via Peppol / Billtobox')}
+                            >
+                                <Send className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    )
+                }
 
                 return (
-                    <div className="flex flex-col gap-1 min-w-[215px]">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                            {status === 'sent' ? (
-                                <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[12px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 whitespace-nowrap">
-                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                    Trimis în Peppol
-                                </span>
-                            ) : status === 'pending' ? (
-                                <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[12px] font-extrabold bg-amber-500/15 text-amber-700 border border-amber-500/25 whitespace-nowrap">
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                                    Se transmite...
-                                </span>
-                            ) : status === 'error' ? (
-                                <span
-                                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[12px] font-extrabold bg-rose-500/15 text-rose-700 border border-rose-500/25 whitespace-nowrap"
-                                    title={wo.billtobox_error || 'Eroare transmitere'}
-                                >
-                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                    Eroare Peppol
-                                </span>
-                            ) : (
-                                <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[12px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700 whitespace-nowrap">
-                                    <span className="w-2 h-2 rounded-full bg-slate-400" />
-                                    Netrimis Peppol
-                                </span>
-                            )}
-
-                            {/* 1-Click Peppol Send & UBL XML Download (identical h-8 height) */}
-                            <div className="flex items-center gap-1">
-                                <button
-                                    onClick={(e) => { e.stopPropagation(); handleSendToBilltobox(wo.id) }}
-                                    disabled={status === 'pending'}
-                                    className={`h-8 px-2.5 rounded-full text-[12px] font-extrabold flex items-center gap-1 transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
-                                        status === 'sent'
-                                            ? 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90'
-                                            : 'bg-[color:var(--tenant-bg)] hover:brightness-95 text-white'
-                                    }`}
-                                    title={status === 'sent' ? 'Retransmite factura în Peppol / Billtobox' : 'Transmite factura acum în Peppol / Billtobox (e-FFF UBL)'}
-                                >
-                                    <Send className="w-3 h-3" />
-                                    {status === 'sent' ? 'Retrimite' : 'Trimite'}
-                                </button>
-                                <button
-                                    onClick={(e) => { e.stopPropagation(); handleDownloadPeppolXml(wo) }}
-                                    className="h-8 px-2.5 rounded-full text-[12px] font-extrabold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200/90 flex items-center gap-1 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
-                                    title="Descarcă fișierul XML Peppol BIS 3.0 (e-FFF UBL 2.1 Belgia)"
-                                >
-                                    <FileCode className="w-3.5 h-3.5" />
-                                    UBL
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Secondary line: Sent timestamp, error message, or Peppol Endpoint ID */}
-                        {status === 'sent' && sentAt ? (
-                            <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                Transmis: {sentAt} {wo._fin.peppolEndpoint ? `• ID ${wo._fin.peppolEndpoint}` : ''}
-                            </span>
-                        ) : status === 'error' && wo.billtobox_error ? (
-                            <span className="text-[11.5px] font-semibold text-rose-600 truncate max-w-[230px]" title={wo.billtobox_error}>
-                                {wo.billtobox_error}
-                            </span>
-                        ) : wo._fin.peppolEndpoint ? (
-                            <span className="text-[11.5px] font-semibold text-slate-500 tabular-nums">
-                                Endpoint Peppol: <strong className="text-slate-700 dark:text-slate-300">{wo._fin.peppolEndpoint}</strong>
-                            </span>
-                        ) : (
-                            <span className="text-[11.5px] font-medium text-slate-400">
-                                Standard UBL BIS 3.0 (e-FFF)
-                            </span>
-                        )}
-                    </div>
+                    <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleSendToBilltobox(wo.id) }}
+                        className="h-7.5 px-3 rounded-full text-[12px] font-bold bg-slate-100/90 hover:bg-[color:var(--tenant-bg)] text-slate-700 dark:bg-slate-800 dark:text-slate-200 hover:text-white border border-slate-200/80 dark:border-slate-700 hover:border-transparent inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                        title={`${t('invoicing.peppol_send_tooltip', 'Transmettre via Peppol / Billtobox')}${endpointHint}`}
+                    >
+                        <Send className="w-3 h-3 shrink-0" />
+                        {t('invoicing.peppol_send_btn', 'Envoyer')}
+                    </button>
                 )
             }
         },
@@ -1586,7 +1715,7 @@ export default function InvoicingManagement() {
                             title="Emite Factura Fiscală"
                         >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            Facturează
+                            {t('invoicing.btn_invoice', 'Facturer')}
                         </button>
                     )}
                     <ActionMenu 
@@ -1636,10 +1765,6 @@ export default function InvoicingManagement() {
                         <h1 className="text-[24px] font-black text-slate-900 dark:text-slate-100 tracking-tight leading-none">
                             {t('nav.invoicing', 'Facturation, Proformas & Peppol (Belgique)')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[12.5px] font-extrabold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            Peppol BIS 3.0 / e-FFF (BE0785292895)
-                        </span>
                     </div>
                     <p className="text-[13.5px] font-semibold text-slate-500 dark:text-slate-400 mt-1">
                         {t('invoicing.page_desc', 'Gestiunea facturilor, proformelor și evidența transmiterii electronice în rețeaua Peppol / Billtobox Belgia')}
@@ -1696,23 +1821,23 @@ export default function InvoicingManagement() {
                 </div>
             </div>
 
-            {/* ── 2. PERIOD & TEAM FILTER BAR (all pills & pickers identical h-[42px] outer / h-8 inner) ── */}
-            <div className="bg-white dark:bg-slate-900 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] border border-slate-200/90 dark:border-slate-800 p-3.5 space-y-2.5">
-                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-                    {/* Period Preset Pills (p-1 + border + h-8 = exact 42px outer height, single row) */}
-                    <div className="flex items-center gap-2 flex-wrap">
+            {/* ── 2. UNIFIED SINGLE-ROW PERIOD & TEAM FILTER BAR ── */}
+            <div className="bg-white dark:bg-slate-900 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] border border-slate-200/90 dark:border-slate-800 px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2 flex-nowrap overflow-x-auto hide-scrollbar">
+                    {/* Left: Month Stepper (Base de Calcul) + Period Presets */}
+                    <div className="flex items-center gap-2 shrink-0">
                         {activeTab === 'base_calcul' && (
-                            <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 h-[42px]">
+                            <div className="inline-flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 h-[40px] shrink-0">
                                 <button
                                     type="button"
                                     onClick={() => shiftMonthPeriod(-1)}
                                     title={t('base_calcul.prev_month', 'Mois précédent')}
                                     aria-label={t('base_calcul.prev_month', 'Mois précédent')}
-                                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                                    className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition-colors cursor-pointer"
                                 >
                                     <ChevronLeft className="w-4 h-4" />
                                 </button>
-                                <span className="px-2.5 text-[13px] font-black text-slate-900 dark:text-white whitespace-nowrap min-w-[120px] text-center">
+                                <span className="px-1.5 text-[12.5px] font-black text-slate-900 dark:text-white whitespace-nowrap min-w-[105px] text-center">
                                     {activeMonthLabel}
                                 </span>
                                 <button
@@ -1720,13 +1845,13 @@ export default function InvoicingManagement() {
                                     onClick={() => shiftMonthPeriod(1)}
                                     title={t('base_calcul.next_month', 'Mois suivant')}
                                     aria-label={t('base_calcul.next_month', 'Mois suivant')}
-                                    className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                                    className="w-7 h-7 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 transition-colors cursor-pointer"
                                 >
                                     <ChevronRight className="w-4 h-4" />
                                 </button>
                             </div>
                         )}
-                        <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 flex-nowrap overflow-x-auto hide-scrollbar">
+                        <div className="inline-flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 h-[40px] shrink-0">
                             {[
                                 { id: 'all', label: t('invoicing.preset_all', 'Tout') },
                                 { id: 'today', label: t('invoicing.preset_today', "Aujourd'hui") },
@@ -1740,7 +1865,7 @@ export default function InvoicingManagement() {
                                     key={p.id}
                                     type="button"
                                     onClick={() => applyPreset(p.id)}
-                                    className={`h-8 px-3 rounded-full text-[13px] font-bold inline-flex items-center justify-center transition-all whitespace-nowrap cursor-pointer ${
+                                    className={`h-7.5 px-2.5 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center transition-all whitespace-nowrap cursor-pointer ${
                                         activePreset === p.id
                                             ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
                                             : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 hover:bg-white/70'
@@ -1750,105 +1875,123 @@ export default function InvoicingManagement() {
                                 </button>
                             ))}
                         </div>
-                    </div>
 
-                    {/* Custom Date Range Pickers (exact h-[42px]) */}
-                    <div className="flex items-center gap-2">
-                        <div className="flex items-center gap-2 bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-full px-3.5 h-[42px]">
-                            <CalendarDays className="w-4 h-4 text-[color:var(--tenant-bg)] shrink-0" />
-                            <input
-                                type="date"
-                                value={dateFrom}
-                                onChange={(e) => { setDateFrom(e.target.value); setActivePreset('custom') }}
-                                className="ui-date-input bg-transparent text-[13px] font-bold text-slate-800 dark:text-slate-200 outline-none tabular-nums"
-                            />
-                            <span className="text-slate-400 font-bold">–</span>
-                            <input
-                                type="date"
-                                value={dateTo}
-                                onChange={(e) => { setDateTo(e.target.value); setActivePreset('custom') }}
-                                className="ui-date-input bg-transparent text-[13px] font-bold text-slate-800 dark:text-slate-200 outline-none tabular-nums"
-                            />
-                            {(dateFrom || dateTo) && (
+                        {/* Middle: Team Filter Pills (inline on same row) */}
+                        {allTeamNames.length > 0 && (
+                            <div className="inline-flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 h-[40px] shrink-0">
+                                <span className="pl-2 pr-1 text-slate-400 flex items-center" title={t('invoicing.teams_label', 'Équipes :')}>
+                                    <Users className="w-3.5 h-3.5 shrink-0" />
+                                </span>
                                 <button
                                     type="button"
-                                    onClick={() => applyPreset('all')}
-                                    className="p-1 text-slate-400 hover:text-slate-700 rounded-full"
-                                    title={t('invoicing.reset_period', 'Réinitialiser la période')}
+                                    onClick={() => setSelectedTeams([])}
+                                    className={`h-7.5 px-2.5 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center transition-all whitespace-nowrap cursor-pointer ${
+                                        selectedTeams.length === 0
+                                            ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 hover:bg-white/70'
+                                    }`}
                                 >
-                                    <X className="w-3.5 h-3.5" />
+                                    {t('common.all', 'Tous')}
                                 </button>
-                            )}
-                        </div>
+                                {allTeamNames.map(name => {
+                                    const active = selectedTeams.includes(name)
+                                    const dotColor = teamColorByName[name] || '#2563EB'
+                                    return (
+                                        <button
+                                            key={name}
+                                            type="button"
+                                            onClick={() => toggleTeam(name)}
+                                            title={name}
+                                            className={`h-7.5 px-2.5 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                                                active
+                                                    ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 hover:bg-white/70'
+                                            }`}
+                                        >
+                                            <span
+                                                className={`w-2 h-2 rounded-full shrink-0 ${active ? 'ring-1 ring-white/80' : ''}`}
+                                                style={{ backgroundColor: dotColor }}
+                                            />
+                                            {name.replace(/^echipa\s+/i, '')}
+                                        </button>
+                                    )
+                                })}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Right: Custom Date Range Picker (same row, h-[40px]) */}
+                    <div className="flex items-center gap-1.5 bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-full px-3 h-[40px] shrink-0">
+                        <CalendarDays className="w-3.5 h-3.5 text-[color:var(--tenant-bg)] shrink-0" />
+                        <input
+                            type="date"
+                            value={dateFrom}
+                            onChange={(e) => { setDateFrom(e.target.value); setActivePreset('custom') }}
+                            className="ui-date-input bg-transparent text-[12.5px] font-bold text-slate-800 dark:text-slate-200 outline-none tabular-nums"
+                        />
+                        <span className="text-slate-400 font-bold">–</span>
+                        <input
+                            type="date"
+                            value={dateTo}
+                            onChange={(e) => { setDateTo(e.target.value); setActivePreset('custom') }}
+                            className="ui-date-input bg-transparent text-[12.5px] font-bold text-slate-800 dark:text-slate-200 outline-none tabular-nums"
+                        />
+                        {(dateFrom || dateTo) && (
+                            <button
+                                type="button"
+                                onClick={() => applyPreset('all')}
+                                className="p-0.5 text-slate-400 hover:text-slate-700 rounded-full cursor-pointer"
+                                title={t('invoicing.reset_period', 'Réinitialiser la période')}
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        )}
                     </div>
                 </div>
-
-                {/* Team Filter Pills */}
-                {allTeamNames.length > 0 && (
-                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[12px] font-extrabold uppercase tracking-wider text-slate-400 mr-1.5 flex items-center gap-1">
-                            <Users className="w-3.5 h-3.5" /> {t('invoicing.teams_label', 'Équipes :')}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => setSelectedTeams([])}
-                            className={`h-8 px-3.5 rounded-full text-[13px] font-bold inline-flex items-center justify-center transition-all cursor-pointer ${
-                                selectedTeams.length === 0
-                                    ? 'bg-[color:var(--tenant-bg)] text-white shadow-2xs'
-                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                            }`}
-                        >
-                            {t('invoicing.all_teams', 'Toutes les équipes')}
-                        </button>
-                        {allTeamNames.map(name => (
-                            <button
-                                key={name}
-                                type="button"
-                                onClick={() => toggleTeam(name)}
-                                className={`h-8 px-3.5 rounded-full text-[13px] font-bold inline-flex items-center justify-center transition-all cursor-pointer border ${
-                                    selectedTeams.includes(name)
-                                        ? 'bg-[color:var(--tenant-bg)] text-white border-transparent shadow-2xs'
-                                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200/90 dark:border-slate-700 hover:bg-slate-50'
-                                }`}
-                            >
-                                {name}
-                            </button>
-                        ))}
-                    </div>
-                )}
             </div>
 
             {activeTab === 'base_calcul' ? (
                 <>
-                    {/* ── BASE DE CALCUL: TOTALS SUMMARY STRIP (aligned with Badea monthly Excel) ── */}
+                    {/* ── BASE DE CALCUL: TOTALS SUMMARY STRIP (aligned with Badea monthly Excel + smart averages) ── */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
                         <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
                             <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_surface', 'Surface réelle')}</p>
-                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{baseCalculTotals.surface.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} m²</p>
-                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{baseCalculTotals.count} {t('base_calcul.jobs', 'chantiers')}</p>
+                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.surface.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²</p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">
+                                {baseCalculTotals.count} {t('base_calcul.jobs', 'chantiers')}
+                                {baseCalculTotals.avgSurface > 0 && ` · Ø ${baseCalculTotals.avgSurface.toLocaleString('de-DE')} m²`}
+                                {baseCalculTotals.avgThickness > 0 && ` · ${baseCalculTotals.avgThickness} cm`}
+                            </p>
                         </div>
                         <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
                             <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_sand', 'Sable total')}</p>
-                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{Math.round(baseCalculTotals.sandKg).toLocaleString('fr-FR')} kg</p>
-                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{(baseCalculTotals.sandKg / 1000).toFixed(1)} t</p>
+                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5 whitespace-nowrap">{Math.round(baseCalculTotals.sandKg).toLocaleString('de-DE')} kg</p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{(baseCalculTotals.sandKg / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t</p>
                         </div>
                         <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
                             <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_cement', 'Ciment total')}</p>
-                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{Math.round(baseCalculTotals.cementKg).toLocaleString('fr-FR')} kg</p>
-                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{(baseCalculTotals.cementKg / 1000).toFixed(1)} t</p>
+                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5 whitespace-nowrap">{Math.round(baseCalculTotals.cementKg).toLocaleString('de-DE')} kg</p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{(baseCalculTotals.cementKg / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t</p>
                         </div>
                         <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
                             <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_mesh', 'Métallique')}</p>
-                            <p className="text-[20px] font-black text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">{baseCalculTotals.metalicM2.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} m²</p>
+                            <p className="text-[20px] font-black text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.metalicM2.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²</p>
                         </div>
                         <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
                             <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_foil', 'Plastique')}</p>
-                            <p className="text-[20px] font-black text-amber-700 dark:text-amber-300 tabular-nums mt-0.5">{baseCalculTotals.plasticM2.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} m²</p>
+                            <p className="text-[20px] font-black text-amber-700 dark:text-amber-300 tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.plasticM2.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²</p>
                         </div>
                         <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_ht', 'Total HT')}</p>
-                            <p className="text-[20px] font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.net.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
-                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums whitespace-nowrap">TTC: {baseCalculTotals.gross.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
+                            <div className="flex items-center justify-between gap-1">
+                                <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_amount', 'Total')}</p>
+                                {baseCalculTotals.avgPricePerSqm > 0 && (
+                                    <span className="text-[10.5px] font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                                        Ø {baseCalculTotals.avgPricePerSqm.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} €/m²
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-[20px] font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.net.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums whitespace-nowrap">TTC: {baseCalculTotals.gross.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
                         </div>
                         <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
                             <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.control', 'Contrôle')}</p>
@@ -1857,31 +2000,8 @@ export default function InvoicingManagement() {
                         </div>
                     </div>
 
-                    {/* ── BASE DE CALCUL DATATABLE ── */}
+                    {/* ── BASE DE CALCUL DATATABLE (Filters + Search merged on ONE single row) ── */}
                     <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col">
-                        <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
-                            <div className="inline-flex flex-nowrap overflow-x-auto hide-scrollbar items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700">
-                                {[
-                                    { key: 'all', label: `${t('common.all', 'Tous')} (${baseCalculRows.length})` },
-                                    { key: 'closed', label: `${t('base_calcul.closed_plural', 'Clôturés')} (${baseCalculRows.filter(r => r._bc.isClosed).length})` },
-                                    { key: 'open', label: `${t('base_calcul.not_closed_plural', 'Non clôturés')} (${baseCalculRows.filter(r => !r._bc.isClosed && !r._bc.isFuture).length})` },
-                                    { key: 'missing_photo', label: `${t('base_calcul.missing_truck_photo_plural', 'Sans photo camion')} (${baseCalculRows.filter(r => !r._bc.hasMachinePhoto && !r._bc.isFuture).length})` },
-                                ].map(f => (
-                                    <button
-                                        key={f.key}
-                                        type="button"
-                                        onClick={() => setBaseCalculFilter(f.key)}
-                                        className={`h-8 px-3 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap ${
-                                            baseCalculFilter === f.key
-                                                ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
-                                                : 'text-slate-600 dark:text-slate-300 hover:bg-white'
-                                        }`}
-                                    >
-                                        {f.label}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
                         <DataTable
                             key={`base_calcul_${activePreset}`}
                             data={filteredBaseCalculRows}
@@ -1892,217 +2012,363 @@ export default function InvoicingManagement() {
                             searchPlaceholder={t('base_calcul.search', 'Rechercher par client, lieu, équipe...')}
                             defaultSortKey="date"
                             defaultSortDir={activePreset === 'all' ? 'desc' : 'asc'}
+                            toolbarLeft={
+                                <div className="inline-flex flex-nowrap overflow-x-auto hide-scrollbar items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 h-[40px]">
+                                    {[
+                                        { key: 'all', label: `${t('common.all', 'Tous')} (${baseCalculRows.length})` },
+                                        { key: 'closed', label: `${t('base_calcul.closed_plural', 'Clôturés')} (${baseCalculRows.filter(r => r._bc.isClosed).length})` },
+                                        { key: 'open', label: `${t('base_calcul.not_closed_plural', 'Non clôturés')} (${baseCalculRows.filter(r => !r._bc.isClosed && !r._bc.isFuture).length})` },
+                                        { key: 'missing_photo', label: `${t('base_calcul.missing_truck_photo_plural', 'Sans photo camion')} (${baseCalculRows.filter(r => !r._bc.hasMachinePhoto && !r._bc.isFuture).length})` },
+                                    ].map(f => (
+                                        <button
+                                            key={f.key}
+                                            type="button"
+                                            onClick={() => setBaseCalculFilter(f.key)}
+                                            className={`h-7.5 px-3 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap ${
+                                                baseCalculFilter === f.key
+                                                    ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                                    : 'text-slate-600 dark:text-slate-300 hover:bg-white'
+                                            }`}
+                                        >
+                                            {f.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            }
                         />
                     </div>
                 </>
             ) : (
                 <>
-                    {/* ── 3. 6 INTERACTIVE FINANCIAL & PEPPOL KPI CARDS (p-5 rounded-[20px], zero default selection border) ── */}
+                    {/* ── 3. 6 SMART EXECUTIVE KPI CARDS (zero duplication, 100% i18n, team + period reactive) ── */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
-                {/* KPI 1: Total Value & Documents — Neutral border like all other cards */}
+                {/* KPI 1: Total Volume */}
                 <div
                     onClick={() => { setStatusFilter(null); setPeppolFilter('all') }}
-                    className="bg-white dark:bg-slate-900 p-5 rounded-[20px] border border-slate-200/90 dark:border-slate-800 hover:border-slate-300 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all"
+                    className="bg-white dark:bg-slate-900 p-4 rounded-[20px] border border-slate-200/90 dark:border-slate-800 hover:border-slate-300 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all min-w-0"
                 >
-                    <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">Valoare Totală (HT)</p>
-                        <span className="w-2.5 h-2.5 rounded-full bg-[color:var(--tenant-bg)]" />
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                        <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 truncate">{t('invoicing.kpi_total_volume', 'Volume Total')}</p>
+                        <span className="w-2.5 h-2.5 rounded-full bg-[color:var(--tenant-bg)] shrink-0" />
                     </div>
-                    <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2 whitespace-nowrap">
-                        {kpiStats.totalNet.toLocaleString('fr-FR')} <span className="text-[14px] font-bold text-slate-400">€</span>
+                    <p className="text-[24px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2 whitespace-nowrap">
+                        {kpiStats.totalNet.toLocaleString('de-DE')} <span className="text-[14px] font-bold text-slate-400">€</span>
                     </p>
-                    <div className="flex items-center justify-between text-[12px] font-bold text-slate-500 tabular-nums">
-                        <span>{kpiStats.totalCount} documente</span>
-                        <span className="text-[color:var(--tenant-bg)]">TTC: {kpiStats.totalGross.toLocaleString('fr-FR')} €</span>
+                    <div className="flex items-center justify-between gap-1 text-[11.5px] font-bold text-slate-500 tabular-nums">
+                        <span className="whitespace-nowrap">{kpiStats.totalCount} {t('invoicing.jobs_short', 'chantiers')}</span>
+                        <span className="text-[color:var(--tenant-bg)] whitespace-nowrap">TTC: {kpiStats.totalGross.toLocaleString('de-DE')} €</span>
                     </div>
                 </div>
 
-                {/* KPI 2: To Invoice / Proformas */}
+                {/* KPI 2: Surface, Average & Volume m³ */}
+                <div className="bg-white dark:bg-slate-900 p-4 rounded-[20px] border border-slate-200/90 dark:border-slate-800 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between min-w-0">
+                    <div className="flex items-center justify-between gap-1.5 mb-1">
+                        <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{t('invoicing.kpi_surface_avg', 'Surface')}</p>
+                        {kpiStats.avgThickness > 0 && (
+                            <span className="text-[11.5px] font-extrabold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                                Ø {kpiStats.avgThickness.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} cm
+                            </span>
+                        )}
+                    </div>
+                    <p className="text-[24px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2 whitespace-nowrap">
+                        {kpiStats.totalSurface.toLocaleString('de-DE')} <span className="text-[14px] font-bold text-slate-400">m²</span>
+                    </p>
+                    <div className="flex items-center justify-between gap-1.5 tabular-nums">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/25 whitespace-nowrap">
+                            Ø {kpiStats.avgSurface.toLocaleString('de-DE')} m²
+                        </span>
+                        {kpiStats.totalVolumeM3 > 0 && (
+                            <span className="text-[11.5px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                {kpiStats.totalVolumeM3.toLocaleString('de-DE')} m³
+                            </span>
+                        )}
+                    </div>
+                </div>
+
+                {/* KPI 3: Average Price per Job, €/m² & €/m³ */}
+                <div className="bg-white dark:bg-slate-900 p-4 rounded-[20px] border border-slate-200/90 dark:border-slate-800 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between min-w-0">
+                    <div className="flex items-center justify-between gap-1.5 mb-1">
+                        <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{t('invoicing.kpi_avg_price', 'Prix Moyen')}</p>
+                        <span className="text-[11.5px] font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                            / {t('invoicing.per_job', 'chantier')}
+                        </span>
+                    </div>
+                    <p className="text-[24px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2 whitespace-nowrap">
+                        {kpiStats.avgNet.toLocaleString('de-DE')} <span className="text-[14px] font-bold text-slate-400">€</span>
+                    </p>
+                    <div className="flex items-center justify-between gap-1.5 tabular-nums">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 whitespace-nowrap">
+                            {kpiStats.avgPricePerSqm.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} €/m²
+                        </span>
+                        {kpiStats.avgPricePerM3 > 0 && (
+                            <span className="text-[11.5px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                {kpiStats.avgPricePerM3.toLocaleString('de-DE')} €/m³
+                            </span>
+                        )}
+                    </div>
+                </div>
+
+                {/* KPI 4: Invoicing Progress (Invoiced vs To Invoice combined) */}
                 <div
                     onClick={() => setStatusFilter(statusFilter === 'unfactured' ? null : 'unfactured')}
-                    className={`bg-white dark:bg-slate-900 p-5 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all ${
+                    className={`bg-white dark:bg-slate-900 p-4 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all min-w-0 ${
                         statusFilter === 'unfactured'
                             ? 'border-[color:var(--tenant-bg)] ring-1 ring-sky-500/20'
                             : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300'
                     }`}
                 >
-                    <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">De Facturat</p>
-                        <span className="text-[12.5px] font-extrabold text-amber-600 tabular-nums">{kpiStats.toInvoiceNet.toLocaleString('fr-FR')} €</span>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                        <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 truncate">{t('invoicing.kpi_invoicing_progress', 'Facturation')}</p>
+                        <span className="text-[12px] font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">{kpiStats.invoicedPct}%</span>
                     </div>
-                    <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2">
-                        {kpiStats.toInvoiceCount} <span className="text-[14px] font-semibold text-slate-400">lucrări</span>
+                    <p className="text-[24px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2 whitespace-nowrap">
+                        {kpiStats.invoicedCount}<span className="text-[15px] font-bold text-slate-400">/{kpiStats.totalCount}</span> <span className="text-[12.5px] font-semibold text-slate-400">{t('invoicing.invoiced_short', 'facturés')}</span>
                     </p>
-                    <div>
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold bg-amber-500/15 text-amber-700 border border-amber-500/25">
-                            În așteptare factură
-                        </span>
+                    <div className="space-y-1.5">
+                        <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                            <div
+                                className="h-full rounded-full bg-emerald-500 transition-all"
+                                style={{ width: `${kpiStats.invoicedPct}%` }}
+                            />
+                        </div>
+                        <p className="text-[11.5px] font-bold text-amber-700 dark:text-amber-400 tabular-nums whitespace-nowrap truncate">
+                            {kpiStats.toInvoiceNet.toLocaleString('de-DE')} € {t('invoicing.to_invoice_short', 'à facturer')}
+                        </p>
                     </div>
                 </div>
 
-                {/* KPI 3: Invoiced */}
+                {/* KPI 5: Client Mix B2B / B2C */}
                 <div
-                    onClick={() => setStatusFilter(statusFilter === 'invoiced' ? null : 'invoiced')}
-                    className={`bg-white dark:bg-slate-900 p-5 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all ${
-                        statusFilter === 'invoiced'
+                    onClick={() => setPeppolFilter(peppolFilter === 'b2b' ? 'all' : 'b2b')}
+                    className={`bg-white dark:bg-slate-900 p-4 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all min-w-0 ${
+                        peppolFilter === 'b2b'
                             ? 'border-[color:var(--tenant-bg)] ring-1 ring-sky-500/20'
                             : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300'
                     }`}
                 >
-                    <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">Facturi Emise</p>
-                        <span className="text-[12.5px] font-extrabold text-emerald-600 tabular-nums">{kpiStats.invoicedNet.toLocaleString('fr-FR')} €</span>
-                    </div>
-                    <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2">
-                        {kpiStats.invoicedCount} <span className="text-[14px] font-semibold text-slate-400">facturi</span>
-                    </p>
-                    <div>
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
-                            Facturate fiscal
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                        <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 truncate">{t('invoicing.kpi_client_mix', 'Mix B2B / B2C')}</p>
+                        <span className="text-[11.5px] font-extrabold text-indigo-600 dark:text-indigo-400 tabular-nums whitespace-nowrap">
+                            {kpiStats.b2bCount} / {kpiStats.b2cCount}
                         </span>
+                    </div>
+                    <p className="text-[24px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2 whitespace-nowrap">
+                        {kpiStats.b2bPct}% <span className="text-[13px] font-bold text-indigo-500">B2B</span>
+                    </p>
+                    <div className="space-y-1.5">
+                        <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden flex">
+                            <div className="h-full bg-indigo-500 transition-all" style={{ width: `${kpiStats.b2bPct}%` }} />
+                        </div>
+                        <p className="text-[10.5px] font-bold text-slate-500 tabular-nums whitespace-nowrap truncate" title={`B2B ${kpiStats.b2bNet.toLocaleString('de-DE')} € · B2C ${kpiStats.b2cNet.toLocaleString('de-DE')} €`}>
+                            {kpiStats.b2bNet.toLocaleString('de-DE')} € / {kpiStats.b2cNet.toLocaleString('de-DE')} €
+                        </p>
                     </div>
                 </div>
 
-                {/* KPI 4: Peppol / Billtobox Sent */}
+                {/* KPI 6: VAT & Peppol Control */}
                 <div
-                    onClick={() => setPeppolFilter(peppolFilter === 'sent' ? 'all' : 'sent')}
-                    className={`bg-white dark:bg-slate-900 p-5 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all ${
-                        peppolFilter === 'sent'
+                    onClick={() => {
+                        const target = kpiStats.peppolErrorCount > 0 ? 'error' : (kpiStats.b2bMissingVatCount > 0 ? 'b2b_no_vat' : 'b2b')
+                        setPeppolFilter(peppolFilter === target ? 'all' : target)
+                    }}
+                    className={`bg-white dark:bg-slate-900 p-4 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all min-w-0 ${
+                        peppolFilter === 'error' || peppolFilter === 'b2b_no_vat'
                             ? 'border-[color:var(--tenant-bg)] ring-1 ring-sky-500/20'
                             : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300'
                     }`}
                 >
-                    <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">{t('invoicing.peppol_sent_title', 'Envoyées Peppol')}</p>
-                        <span className="text-[12.5px] font-extrabold text-emerald-600 tabular-nums whitespace-nowrap">{kpiStats.peppolSentNet.toLocaleString('fr-FR')} €</span>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                        <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 truncate">{t('invoicing.kpi_vat_peppol', 'Contrôle TVA & Peppol')}</p>
+                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                            kpiStats.peppolErrorCount > 0 ? 'bg-rose-500' : (kpiStats.b2bMissingVatCount > 0 ? 'bg-amber-500' : 'bg-emerald-500')
+                        }`} />
                     </div>
-                    <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2">
-                        {kpiStats.peppolSentCount} <span className="text-[14px] font-semibold text-slate-400">{t('invoicing.peppol_sent_unit', 'transmises')}</span>
+                    <p className="text-[24px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2 whitespace-nowrap">
+                        {kpiStats.peppolErrorCount > 0
+                            ? <>{kpiStats.peppolErrorCount} <span className="text-[13px] font-semibold text-rose-500">{t('invoicing.peppol_errors_unit', 'erreurs')}</span></>
+                            : kpiStats.b2bMissingVatCount > 0
+                                ? <>{kpiStats.b2bMissingVatCount} <span className="text-[12.5px] font-semibold text-amber-600">{t('invoicing.b2b_missing_vat', 'B2B sans TVA')}</span></>
+                                : <span className="text-[18px] text-emerald-600 dark:text-emerald-400">{t('invoicing.all_ok', 'Tout conforme')}</span>}
                     </p>
-                    <div>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
-                            <ShieldCheck className="w-3.5 h-3.5" /> Peppol BIS 3.0 OK
+                    <div className="flex items-center justify-between gap-1 text-[11.5px] font-bold tabular-nums">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 whitespace-nowrap">
+                            <ShieldCheck className="w-3 h-3 shrink-0" /> {kpiStats.peppolSentCount} {t('invoicing.peppol_sent_short', 'Peppol OK')}
                         </span>
-                    </div>
-                </div>
-
-                {/* KPI 5: Peppol Pending / Unsent */}
-                <div
-                    onClick={() => setPeppolFilter(peppolFilter === 'unsent' ? 'all' : 'unsent')}
-                    className={`bg-white dark:bg-slate-900 p-5 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all ${
-                        peppolFilter === 'unsent'
-                            ? 'border-[color:var(--tenant-bg)] ring-1 ring-sky-500/20'
-                            : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300'
-                    }`}
-                >
-                    <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">{t('invoicing.peppol_unsent_title', 'À envoyer Peppol')}</p>
-                        <span className="text-[12.5px] font-extrabold text-sky-600 tabular-nums whitespace-nowrap">{kpiStats.peppolUnsentNet.toLocaleString('fr-FR')} €</span>
-                    </div>
-                    <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2">
-                        {kpiStats.peppolUnsentCount} <span className="text-[14px] font-semibold text-slate-400">{t('invoicing.peppol_unsent_unit', 'en attente')}</span>
-                    </p>
-                    <div>
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold bg-sky-500/12 text-sky-700 border border-sky-500/25">
-                            {t('invoicing.peppol_ready_ubl', 'Prêtes UBL BIS 3.0')}
-                        </span>
-                    </div>
-                </div>
-
-                {/* KPI 6: Peppol Errors / B2B Check */}
-                <div
-                    onClick={() => setPeppolFilter(peppolFilter === 'error' ? 'all' : (kpiStats.peppolErrorCount > 0 ? 'error' : 'b2b'))}
-                    className={`bg-white dark:bg-slate-900 p-5 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all ${
-                        peppolFilter === 'error' || peppolFilter === 'b2b'
-                            ? 'border-[color:var(--tenant-bg)] ring-1 ring-sky-500/20'
-                            : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300'
-                    }`}
-                >
-                    <div className="flex items-center justify-between mb-1">
-                        <p className="text-[14px] font-bold text-slate-700 dark:text-slate-200">{t('invoicing.peppol_errors_title', 'Erreurs / Contrôle TVA')}</p>
-                        <span className={`w-2.5 h-2.5 rounded-full ${kpiStats.peppolErrorCount > 0 ? 'bg-rose-500' : 'bg-indigo-500'}`} />
-                    </div>
-                    <p className="text-[25px] font-black text-slate-950 dark:text-slate-100 leading-none tabular-nums my-2">
-                        {kpiStats.peppolErrorCount} <span className="text-[14px] font-semibold text-slate-400">{t('invoicing.peppol_errors_unit', 'erreurs')}</span>
-                    </p>
-                    <div>
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold bg-indigo-500/12 text-indigo-700 border border-indigo-500/25">
-                            {kpiStats.b2bMissingVatCount > 0
-                                ? `${kpiStats.b2bMissingVatCount} ${t('invoicing.b2b_missing_vat', 'B2B sans TVA')}`
-                                : t('invoicing.all_clients_validated', 'Tous les clients validés')}
+                        <span className="text-slate-400 whitespace-nowrap">
+                            {kpiStats.peppolErrorCount} {t('invoicing.peppol_errors_unit', 'erreurs')}
                         </span>
                     </div>
                 </div>
             </div>
 
-            {/* ── 4. UNIFIED TABLE CONTAINER WITH DOCUMENT & PEPPOL FILTER PILLS (identical p-1 + h-8 = 42px outer height) ───── */}
+            {/* ── 4. UNIFIED TABLE CONTAINER (Status Filters + Search merged on ONE single row) ───── */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col">
-                <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
-                    {/* Left: Document Status Pills */}
-                    <div className="inline-flex flex-nowrap overflow-x-auto hide-scrollbar items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700">
-                        <button
-                            type="button"
-                            onClick={() => setStatusFilter(null)}
-                            className={`h-8 px-3 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                                !statusFilter
-                                    ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
-                                    : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-white'
-                            }`}
-                        >
-                            <span>{t('common.all', 'Toate')}</span>
-                            <span className="opacity-85 tabular-nums">({periodOrders.length})</span>
-                        </button>
-                        {STATUS_FILTERS.map(sf => (
-                            <button
-                                key={sf.key}
-                                type="button"
-                                onClick={() => setStatusFilter(prev => prev === sf.key ? null : sf.key)}
-                                className={`h-8 px-3 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                                    statusFilter === sf.key
-                                        ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
-                                        : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-white'
-                                }`}
-                            >
-                                <span>{sf.label}</span>
-                                <span className="opacity-80 tabular-nums">{sf.count}</span>
-                            </button>
-                        ))}
-                    </div>
-
-                    {/* Right: Dedicated Peppol (SPV Belgia) Filter Pills — stylized Lucide vector icons, identical h-8 height */}
-                    <div className="inline-flex flex-nowrap overflow-x-auto hide-scrollbar items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700">
-                        {PEPPOL_FILTERS.map(pf => {
-                            const IconComp = pf.icon
-                            const isActive = peppolFilter === pf.key
-                            return (
-                                <button
-                                    key={pf.key}
-                                    type="button"
-                                    onClick={() => setPeppolFilter(pf.key)}
-                                    className={`h-8 px-3 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                                        isActive
-                                            ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
-                                            : 'text-slate-600 dark:text-slate-300 hover:bg-white'
-                                    }`}
-                                >
-                                    {IconComp && <IconComp className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : pf.iconClass}`} />}
-                                    <span>{pf.label}</span>
-                                </button>
-                            )
-                        })}
-                    </div>
-                </div>
-                <DataTable 
+                <DataTable
                     data={filteredOrders}
                     columns={columns}
                     loading={loading}
                     searchable
-                    searchPlaceholder={t('invoicing.search', 'Caută după factură, deviz, client, CUI/TVA sau adresă...')}
+                    compact
+                    searchPlaceholder={t('invoicing.search', 'Rechercher facture/client...')}
                     defaultSortKey="date"
                     defaultSortDir="desc"
+                    toolbarLeft={
+                        <div className="flex items-center gap-2 flex-nowrap overflow-x-auto hide-scrollbar">
+                            <div className="inline-flex flex-nowrap items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 h-[40px] shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => { setStatusFilter(null); setPeppolFilter('all') }}
+                                    className={`h-7.5 px-3 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                                        !statusFilter && peppolFilter === 'all'
+                                            ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                            : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-white'
+                                    }`}
+                                >
+                                    <span>{t('common.all', 'Tous')}</span>
+                                    <span className="opacity-85 tabular-nums">({teamPeriodOrders.length})</span>
+                                </button>
+                                {STATUS_FILTERS.map(sf => (
+                                    <button
+                                        key={sf.key}
+                                        type="button"
+                                        title={sf.title}
+                                        onClick={() => setStatusFilter(prev => prev === sf.key ? null : sf.key)}
+                                        className={`h-7.5 px-3 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                                            statusFilter === sf.key
+                                                ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                                : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-white'
+                                        }`}
+                                    >
+                                        <span>{sf.label}</span>
+                                        <span className="opacity-80 tabular-nums">{sf.count}</span>
+                                    </button>
+                                ))}
+                            </div>
+                            {peppolFilter !== 'all' && (
+                                <button
+                                    type="button"
+                                    onClick={() => setPeppolFilter('all')}
+                                    className="h-8 px-3 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                    <span>{PEPPOL_FILTERS.find(p => p.key === peppolFilter)?.label || peppolFilter}</span>
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            )}
+                        </div>
+                    }
                 />
             </div>
                 </>
+            )}
+
+            {/* CONFIRMATION MODAL FOR CRITICAL ACTIONS (Facturează / Peppol / Storno) */}
+            {confirmAction && createPortal(
+                <div
+                    className="fixed inset-0 z-[99999] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+                    onClick={() => !confirmBusy && setConfirmAction(null)}
+                >
+                    <div
+                        className="bg-white dark:bg-slate-900 rounded-[22px] max-w-md w-full p-6 shadow-2xl border border-slate-200/90 dark:border-slate-700 space-y-4"
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <div className="flex items-start gap-3">
+                            <span className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                                confirmAction.type === 'storno'
+                                    ? 'bg-rose-500/15 text-rose-600'
+                                    : confirmAction.type === 'peppol'
+                                        ? 'bg-sky-500/15 text-sky-600'
+                                        : 'bg-emerald-500/15 text-emerald-600'
+                            }`}>
+                                {confirmAction.type === 'storno'
+                                    ? <XCircle className="w-5 h-5" />
+                                    : confirmAction.type === 'peppol'
+                                        ? <Send className="w-5 h-5" />
+                                        : <CheckCircle2 className="w-5 h-5" />}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                                <h3 className="text-[17px] font-black text-slate-900 dark:text-white leading-snug">
+                                    {confirmAction.type === 'storno'
+                                        ? t('invoicing.confirm_storno_title', 'Confirmer l\'annulation (Storno)')
+                                        : confirmAction.type === 'peppol'
+                                            ? t('invoicing.confirm_peppol_title', 'Confirmer l\'envoi vers Peppol')
+                                            : t('invoicing.confirm_invoice_title', 'Confirmer l\'émission de la facture')}
+                                </h3>
+                                <p className="text-[13.5px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                                    {confirmAction.type === 'storno'
+                                        ? t('invoicing.confirm_storno_msg', 'La facture sera annulée (Storno) et reviendra au statut Proforma.')
+                                        : confirmAction.type === 'peppol'
+                                            ? t('invoicing.confirm_peppol_msg', 'Voulez-vous vraiment transmettre ce document vers Peppol / Billtobox ?')
+                                            : t('invoicing.confirm_invoice_msg', 'Voulez-vous vraiment marquer ce chantier comme facturé ?')}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="rounded-[14px] bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 px-4 py-3 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <p className="text-[14px] font-extrabold text-slate-900 dark:text-white truncate">
+                                    {confirmAction.wo?.client_name || '—'}
+                                </p>
+                                {(confirmAction.wo?.quote_number || confirmAction.wo?.invoice_number) && (
+                                    <p className="text-[12px] font-bold text-slate-500 tabular-nums mt-0.5">
+                                        #{confirmAction.wo.invoice_number || confirmAction.wo.quote_number}
+                                    </p>
+                                )}
+                            </div>
+                            {confirmAction.wo?._fin?.net > 0 && (
+                                <div className="text-right shrink-0 tabular-nums">
+                                    <p className="text-[15px] font-black text-slate-900 dark:text-white whitespace-nowrap">
+                                        {confirmAction.wo._fin.net.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                                    </p>
+                                    <p className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                                        TTC: {confirmAction.wo._fin.gross.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                                type="button"
+                                disabled={confirmBusy}
+                                onClick={() => setConfirmAction(null)}
+                                className="h-10 px-4 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[13.5px] font-bold transition-colors cursor-pointer"
+                            >
+                                {t('common.cancel', 'Annuler')}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={confirmBusy}
+                                onClick={async () => {
+                                    const { type, wo } = confirmAction
+                                    setConfirmBusy(true)
+                                    try {
+                                        if (type === 'invoice') await executeMarkInvoiced(wo.id)
+                                        else if (type === 'storno') await executeStornoInvoice(wo.id)
+                                        else if (type === 'peppol') await executeSendToBilltobox(wo.id)
+                                    } finally {
+                                        setConfirmBusy(false)
+                                        setConfirmAction(null)
+                                    }
+                                }}
+                                className={`h-10 px-5 rounded-full text-white text-[13.5px] font-extrabold inline-flex items-center gap-2 shadow-sm transition-all cursor-pointer disabled:opacity-60 ${
+                                    confirmAction.type === 'storno'
+                                        ? 'bg-rose-600 hover:bg-rose-700'
+                                        : confirmAction.type === 'peppol'
+                                            ? 'bg-[color:var(--tenant-bg)] hover:brightness-95'
+                                            : 'bg-emerald-600 hover:bg-emerald-700'
+                                }`}
+                            >
+                                {confirmBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                                {confirmAction.type === 'storno'
+                                    ? t('invoicing.confirm_storno_btn', 'Oui, annuler la facture')
+                                    : confirmAction.type === 'peppol'
+                                        ? t('invoicing.confirm_peppol_btn', 'Oui, transmettre')
+                                        : t('invoicing.confirm_invoice_btn', 'Oui, facturer')}
+                            </button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
             )}
 
             {/* TRUCK PHOTO PREVIEW MODAL (createPortal z-[99999]) */}

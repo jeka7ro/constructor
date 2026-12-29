@@ -1,5 +1,5 @@
 import MobileAgenda from "./MobileAgenda";
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, MapPin, Hand, Sun, CloudSun, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudSnow, CloudLightning, Loader2, AlertTriangle, Edit2, Trash2, Plus, CheckCircle2, Maximize2, Minimize2, Scan, Shrink, Truck, Building2, Star, Search, X, Move, Layers, MessageCircle, Send, Mail, Check, CheckCheck, Copy, Share2 } from 'lucide-react';
 import { format, addDays, startOfWeek, isSameDay, isSameWeek } from 'date-fns';
@@ -157,6 +157,9 @@ export default function ShortWorksCalendar({
     const [showScrollHint, setShowScrollHint] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
     const [draggedOrder, setDraggedOrder] = useState(null);
+    const draggedWoRef = useRef(null);
+    const edgeNavTimerRef = useRef(null);
+    const [dragEdgeHover, setDragEdgeHover] = useState(null); // -1 | 1 | null
     const [hoveredOrder, setHoveredOrder] = useState(null);
     const [hoveredDay, setHoveredDay] = useState(null);
     const [orderToDelete, setOrderToDelete] = useState(null);
@@ -667,6 +670,10 @@ export default function ShortWorksCalendar({
 
     const handleDropHeldOrder = async (date, timeStr) => {
         if (!heldOrder) return;
+        clearEdgeWeekNav();
+        draggedWoRef.current = null;
+        setIsDragging(false);
+        setDraggedOrder(null);
         
         // --- PREVENT DROPPING IN THE PAST ---
         const dropDateObj = new Date(date);
@@ -1031,12 +1038,46 @@ export default function ShortWorksCalendar({
     };
 
 
+    const clearEdgeWeekNav = useCallback(() => {
+        if (edgeNavTimerRef.current) {
+            clearTimeout(edgeNavTimerRef.current);
+            edgeNavTimerRef.current = null;
+        }
+        setDragEdgeHover(null);
+    }, []);
+
     const navigateWeek = (dir) => {
         setCurrentDate(prev => startOfWeek(addDays(prev, dir * 7), { weekStartsOn: 1 }));
         if (containerRef.current) {
             containerRef.current.scrollLeft = 0;
         }
     };
+
+    const startEdgeWeekNav = useCallback((dir) => {
+        setDragEdgeHover(dir);
+        if (edgeNavTimerRef.current) return;
+        edgeNavTimerRef.current = setTimeout(() => {
+            edgeNavTimerRef.current = null;
+            // Park in heldOrder as safety net in case browser cancels drag when source card unmounts
+            if (draggedWoRef.current) {
+                setHeldOrder(draggedWoRef.current);
+            }
+            navigateWeek(dir);
+        }, 450);
+    }, []);
+
+    useEffect(() => {
+        const handleGlobalDragEnd = () => {
+            clearEdgeWeekNav();
+            setIsDragging(false);
+            setDraggedOrder(null);
+        };
+        window.addEventListener('dragend', handleGlobalDragEnd);
+        return () => {
+            window.removeEventListener('dragend', handleGlobalDragEnd);
+            if (edgeNavTimerRef.current) clearTimeout(edgeNavTimerRef.current);
+        };
+    }, [clearEdgeWeekNav]);
 
     const totalsPerDay = useMemo(() => {
         const map = {};
@@ -1342,21 +1383,29 @@ export default function ShortWorksCalendar({
                             onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}
                             onDrop={(e) => {
                                 e.preventDefault();
-                                const draggedWoId = e.dataTransfer.getData("text/plain");
+                                clearEdgeWeekNav();
+                                const draggedWoId = e.dataTransfer.getData("text/plain") || (draggedWoRef.current ? String(draggedWoRef.current.id) : "");
                                 if (draggedWoId) {
-                                    const draggedWo = workOrders.find(o => String(o.id) === draggedWoId);
+                                    const draggedWo = workOrders.find(o => String(o.id) === draggedWoId) || (draggedWoRef.current && String(draggedWoRef.current.id) === draggedWoId ? draggedWoRef.current : null);
                                     if (draggedWo) setHeldOrder(draggedWo);
                                 }
                             }}
                             draggable={!!heldOrder}
                             onDragStart={(e) => {
                                 if (heldOrder) {
+                                    draggedWoRef.current = heldOrder;
                                     e.dataTransfer.setData("text/plain", String(heldOrder.id));
                                     e.dataTransfer.setData("type", "workOrder");
+                                    setIsDragging(true);
+                                    setDraggedOrder(heldOrder.id);
                                 }
                             }}
                             onDragEnd={(e) => {
+                                clearEdgeWeekNav();
+                                setIsDragging(false);
+                                setDraggedOrder(null);
                                 if (e.dataTransfer.dropEffect !== "none") {
+                                    draggedWoRef.current = null;
                                     setTimeout(() => setHeldOrder(null), 500);
                                 }
                             }}
@@ -1447,11 +1496,23 @@ export default function ShortWorksCalendar({
                         )}
 
                         <div className="flex items-center gap-1 h-9 bg-white/15 rounded-full px-1 border border-white/25 shadow-xs backdrop-blur-sm">
-                            <button onClick={() => navigateWeek(-1)} className="w-7 h-7 flex items-center justify-center hover:bg-white/20 rounded-full transition-colors text-white">
+                            <button
+                                onClick={() => navigateWeek(-1)}
+                                onDragOver={(e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "move"; startEdgeWeekNav(-1); }}
+                                onDragLeave={clearEdgeWeekNav}
+                                onDrop={(e) => { e.preventDefault(); clearEdgeWeekNav(); }}
+                                className={`w-7 h-7 flex items-center justify-center rounded-full transition-all text-white ${dragEdgeHover === -1 ? 'bg-yellow-400 text-slate-900 scale-110 ring-2 ring-white' : 'hover:bg-white/20'}`}
+                            >
                                 <ChevronLeft className="w-4 h-4" />
                             </button>
                             <span className="px-2.5 text-xs font-bold text-white min-w-[105px] text-center whitespace-nowrap">{weekLabel}</span>
-                            <button onClick={() => navigateWeek(1)} className="w-7 h-7 flex items-center justify-center hover:bg-white/20 rounded-full transition-colors text-white">
+                            <button
+                                onClick={() => navigateWeek(1)}
+                                onDragOver={(e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "move"; startEdgeWeekNav(1); }}
+                                onDragLeave={clearEdgeWeekNav}
+                                onDrop={(e) => { e.preventDefault(); clearEdgeWeekNav(); }}
+                                className={`w-7 h-7 flex items-center justify-center rounded-full transition-all text-white ${dragEdgeHover === 1 ? 'bg-yellow-400 text-slate-900 scale-110 ring-2 ring-white' : 'hover:bg-white/20'}`}
+                            >
                                 <ChevronRight className="w-4 h-4" />
                             </button>
                         </div>
@@ -1462,6 +1523,49 @@ export default function ShortWorksCalendar({
 
             {/* Calendar Swipe Animation Wrapper */}
             <div className="flex-1 min-h-0 relative overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950">
+                {/* Cross-week drag edge drop zones — appear automatically while dragging a work order */}
+                {isDragging && draggedWoRef.current && (
+                    <>
+                        <div
+                            data-edge-nav="prev"
+                            onDragOver={(e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "move"; startEdgeWeekNav(-1); }}
+                            onDragLeave={clearEdgeWeekNav}
+                            onDrop={(e) => { e.preventDefault(); clearEdgeWeekNav(); }}
+                            className={`absolute left-0 top-0 bottom-0 w-12 z-[70] flex items-center justify-center transition-all ${
+                                dragEdgeHover === -1
+                                    ? 'bg-sky-500/35 border-r-2 border-sky-500 text-sky-950 dark:text-white'
+                                    : 'bg-sky-500/12 border-r border-dashed border-sky-400/70 text-sky-700 dark:text-sky-300'
+                            }`}
+                            title={t('planning.prev_week_drag', 'Glisser ici pour la semaine précédente')}
+                        >
+                            <div className="flex flex-col items-center gap-1 pointer-events-none">
+                                <ChevronLeft className="w-6 h-6 animate-pulse" />
+                                <span className="text-[9px] font-black uppercase tracking-wider [writing-mode:vertical-rl] rotate-180">
+                                    {t('planning.prev_week_short', 'Sem. préc.')}
+                                </span>
+                            </div>
+                        </div>
+                        <div
+                            data-edge-nav="next"
+                            onDragOver={(e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "move"; startEdgeWeekNav(1); }}
+                            onDragLeave={clearEdgeWeekNav}
+                            onDrop={(e) => { e.preventDefault(); clearEdgeWeekNav(); }}
+                            className={`absolute right-0 top-0 bottom-0 w-12 z-[70] flex items-center justify-center transition-all ${
+                                dragEdgeHover === 1
+                                    ? 'bg-sky-500/35 border-l-2 border-sky-500 text-sky-950 dark:text-white'
+                                    : 'bg-sky-500/12 border-l border-dashed border-sky-400/70 text-sky-700 dark:text-sky-300'
+                            }`}
+                            title={t('planning.next_week_drag', 'Glisser ici pour la semaine suivante')}
+                        >
+                            <div className="flex flex-col items-center gap-1 pointer-events-none">
+                                <ChevronRight className="w-6 h-6 animate-pulse" />
+                                <span className="text-[9px] font-black uppercase tracking-wider [writing-mode:vertical-rl]">
+                                    {t('planning.next_week_short', 'Sem. suiv.')}
+                                </span>
+                            </div>
+                        </div>
+                    </>
+                )}
 
                 {/* Swipe Preloader — card glassmorphism fără fundal întunecat */}
                 <div
@@ -1640,7 +1744,8 @@ export default function ShortWorksCalendar({
                                     }}
                                     onDrop={async (e) => {
                                         e.preventDefault();
-                                        const type = e.dataTransfer.getData("type");
+                                        clearEdgeWeekNav();
+                                        const type = e.dataTransfer.getData("type") || (draggedWoRef.current ? "workOrder" : "");
                                         const targetDate = format(weekDays[dayIndex], "yyyy-MM-dd");
                                         const targetTime = `${(hourIndex + dynamicStartHour).toString().padStart(2, '0')}:00`;
                                         
@@ -1652,6 +1757,9 @@ export default function ShortWorksCalendar({
                                             todayObj.setHours(0, 0, 0, 0);
                                             
                                             if (dropDateObj < todayObj) {
+                                                draggedWoRef.current = null;
+                                                setIsDragging(false);
+                                                setDraggedOrder(null);
                                                 toast.error(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail dans le passé.'));
                                                 return;
                                             }
@@ -1688,11 +1796,15 @@ export default function ShortWorksCalendar({
                                             return;
                                         }
 
-                                        const woId = e.dataTransfer.getData("text/plain");
+                                        const woId = e.dataTransfer.getData("text/plain") || (draggedWoRef.current ? String(draggedWoRef.current.id) : "");
                                         if (!woId) return;
 
-                                        const wo = workOrders.find(o => String(o.id) === woId);
+                                        const wo = workOrders.find(o => String(o.id) === woId) || (draggedWoRef.current && String(draggedWoRef.current.id) === woId ? draggedWoRef.current : null);
                                         if (!wo) return;
+                                        draggedWoRef.current = null;
+                                        setIsDragging(false);
+                                        setDraggedOrder(null);
+                                        setHeldOrder(null);
                                         if (wo.start_date?.startsWith(targetDate) && wo.start_time === targetTime) return;
 
                                         const oldDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0];
@@ -1802,9 +1914,11 @@ export default function ShortWorksCalendar({
                                 return (
                                     <div 
                                         key={wo.id}
+                                        data-wo-card="true"
                                         draggable={!resizingOrder}
                                         onDragStart={(e) => {
                                             e.stopPropagation();
+                                            draggedWoRef.current = wo;
                                             e.dataTransfer.setData("text/plain", String(wo.id));
                                             e.dataTransfer.setData("type", "workOrder");
                                             e.dataTransfer.effectAllowed = "move";
@@ -1814,6 +1928,7 @@ export default function ShortWorksCalendar({
                                             }, 0);
                                         }}
                                         onDragEnd={() => {
+                                            clearEdgeWeekNav();
                                             setIsDragging(false);
                                             setDraggedOrder(null);
                                         }}
@@ -1921,11 +2036,16 @@ export default function ShortWorksCalendar({
                                             }
                                             
                                             // Handle Work Order Drop → reschedule dragged order to this card's time
-                                            const draggedWoId = e.dataTransfer.getData("text/plain");
+                                            clearEdgeWeekNav();
+                                            const draggedWoId = e.dataTransfer.getData("text/plain") || (draggedWoRef.current ? String(draggedWoRef.current.id) : "");
                                             if (!draggedWoId || draggedWoId === String(wo.id)) return;
                                             
-                                            const draggedWo = workOrders.find(o => String(o.id) === draggedWoId);
+                                            const draggedWo = workOrders.find(o => String(o.id) === draggedWoId) || (draggedWoRef.current && String(draggedWoRef.current.id) === draggedWoId ? draggedWoRef.current : null);
                                             if (!draggedWo) return;
+                                            draggedWoRef.current = null;
+                                            setIsDragging(false);
+                                            setDraggedOrder(null);
+                                            setHeldOrder(null);
 
                                             const targetDate = wo.start_date || wo.deadline_date;
                                             const targetTime = wo.start_time || '07:00';

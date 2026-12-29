@@ -318,10 +318,6 @@ export default function IsoflexHistory() {
                         <h1 className="text-[28px] font-black text-slate-900 dark:text-white tracking-tight">
                             {t('nav.isoflex_history', 'Historique Isoflex')}
                         </h1>
-                        <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Robaws
-                        </span>
                     </div>
                 </div>
                 <button

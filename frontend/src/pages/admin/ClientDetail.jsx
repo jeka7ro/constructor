@@ -312,10 +312,6 @@ export default function ClientDetail() {
                                 <Building className="w-6 h-6 text-[color:var(--tenant-bg)]" />
                                 Profil Client: {client.name}
                             </h1>
-                            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
-                                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                                Live
-                            </span>
                         </div>
                         <p className="text-[15px] font-semibold text-slate-500 mt-0.5">Toate documentele și istoricul centralizate</p>
                     </div>

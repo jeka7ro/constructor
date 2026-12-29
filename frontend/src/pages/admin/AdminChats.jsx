@@ -483,10 +483,6 @@ export default function AdminChats() {
                             <h2 className="text-[16px] md:text-[18px] font-black text-slate-900 dark:text-white tracking-tight truncate">
                                 {t('admin.client_messages', 'Messages Clients')}
                             </h2>
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 shrink-0">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                Live
-                            </span>
                         </div>
                         <span className="text-[11.5px] md:text-[12px] font-extrabold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-white/10 px-2.5 py-0.5 rounded-full tabular-nums">
                             {filteredChats.length}

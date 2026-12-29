@@ -1,5 +1,130 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 20:32 — Buline culoare echipe + Modal confirmare Facturează/Peppol/Storno + Watchdog anti-spam Deno (`InvoicingManagement.jsx`, `watchdog.py`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: adăugată bulina cu culoarea fiecărei echipe lângă `Badea`, `Petrea`, `Vitiok` în filtrul de echipe; adăugat modal de confirmare obligatoriu (`createPortal`, `z-[99999]`, cu nume client + număr document + sumă Net/TTC) pe toate 3 acțiunile critice (**Facturează**, **Trimite Peppol**, **Storno**), tradus în toate cele 5 limbi.
+  - `backend/app/services/watchdog.py`: filtrate alertele false `BUCLĂ DETECTATĂ` de la probe externe Netlify Edge (`Deno/`) cu trafic `< 0.5 MB/min` pe `/api/public/tenant-config`.
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/i18n/{fr,ro,en,nl,de}.json`, `backend/app/services/watchdog.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (pregătit pentru commit + push aprobat)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright verificare buline echipe & modal confirmare (0 apeluri PATCH la click simplu) PASS.
+
+### 2026-12-29 20:28 — Delimitator de mii cu punct (`.`) pe Facturare & Bază de Calcul (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: formatare numerică unificată cu punct delimitator de mii și virgulă la zecimale (`de-DE`, ex. `317.152 €`, `18.216 m²`, `44.880,00 €`, `1.200 m²`, `611.039 kg`) pe toate cardurile KPI și tabelele din Facturare și Bază de Calcul; cardurile **Suprafață** (m² total + `Ø m²` + `m³` total + `Ø cm`) și **Preț Mediu** (`Ø € / lucrare` + `€/m²` + `€/m³`) echilibrate fără text tăiat (`...`) și cu `p-4` uniform pe toate cele 6 carduri.
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 20:25 — Coloana Peppol ultra-curată pe 1 rând + zero overflow orizontal în tabelul Facturare (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: simplificată coloana `Peppol` la 1 singur rând compact (`Trimite` discret / `✓ Trimis` + `✈` / `! Eroare` + `✈`), eliminate pastila `Netrimis Peppol`, butonul mov `UBL` (rămâne în `⋮`) și textul repetat `Standard UBL BIS 3.0 (e-FFF)`; tradus `Confirmé client` / `Devis Planifié` în toate cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/i18n/{fr,ro,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `0` chei i18n lipsă pe toate cele 5 limbi + `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright `0px` overflow PASS.
+
+### 2026-12-29 20:22 — Facturare: eliminată bara Peppol/B2B din tabel + status și căutare pe un singur rând (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: eliminată bara redundantă de filtre Peppol/B2B de deasupra tabelului Facturare și mutate filtrele de status document (`Toate / Facturat / PDF / Nefacturat / Deviz Planificat`) în `toolbarLeft` pe exact același rând cu câmpul de căutare (identic cu Bază de Calcul).
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright verificare rând unic PASS.
+
+### 2026-12-29 20:19 — Bază de Calcul: filtrele și căutarea pe un singur rând (`DataTable.jsx`, `InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/DataTable.jsx`: adăugat prop opțional `toolbarLeft` în bara de căutare pentru a alinia filtrele stânga + inputul de căutare dreapta pe un singur rând (`h-[40px]`).
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: mutate filtrele `Toate / Închise / Neînchise / Fără poză camion` în `toolbarLeft` pe același rând cu câmpul de căutare în tabul Bază de Calcul.
+- **Fișiere:** `frontend/src/components/DataTable.jsx`, `frontend/src/pages/admin/InvoicingManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright verificare aliniere pe un singur rând PASS.
+
+### 2026-12-29 20:17 — Bară filtre Status + Peppol din tabel pe un singur rând (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: comasate filtrele de status document (`Toate`, `Facturat`, `PDF`, `Nefacturat`, `Deviz Planificat`) și filtrele Peppol (`Peppol`, `Trimise`, `Netrimise`, `Erori`, `B2B`, `B2B fără TVA`) pe un singur rând (`flex-nowrap`, `h-[40px]`), cu `0px` overflow la `1440px`.
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright verificare rând unic PASS.
+
+### 2026-12-29 20:14 — Curățare card confirmare client: fără badge `• Validée` și fără cutia verde duplicată (`WorkOrderConfirm.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/public/WorkOrderConfirm.jsx`: eliminat badge-ul hardcodat `• Validée`, eliminată cutia verde redundantă `Site readiness & date confirmed by you` (când data e deja confirmată) și simplificată secțiunea de dată la un layout curat, aerisit, cu buton simplu `Request another date` (+ `Confirm date` doar când nu e confirmată).
+- **Fișiere:** `frontend/src/pages/public/WorkOrderConfirm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 20:11 — Bară filtre Perioadă + Echipe + Interval pe un singur rând (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: comasate filtrele de perioadă, echipe (`Badea`, `Petrea`, `Vitiok`) și selectorul de interval de date pe un singur rând compact (`h-[40px]`), eliminând rândul secundar și spațiul gol din mijloc.
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright verificare rând unic PASS.
+
+### 2026-12-29 20:09 — Eliminare badge-uri decorative inutile din antetele paginilor admin (`Peppol BIS 3.0` mov + `• Live` false pe 36 pagini)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: eliminat badge-ul decorativ mov `Peppol BIS 3.0 / e-FFF (BE0785292895)` de lângă titlul `Facturare`.
+  - Eliminate badge-urile decorative `• Live` / `• Robaws` de lângă titlurile `<h1>` din toate cele 36 de pagini admin non-live (păstrat exclusiv unde există tracking GPS live real).
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx` + 36 pagini admin din `frontend/src/pages/admin/`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + verificare `0` badge-uri decorative rămase PASS.
+
+### 2026-12-29 20:06 — 6 Carduri KPI Smart pe Facturare + Medii pe Bază de Calcul + Traducere completă 5 limbi (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: înlocuite cele 6 carduri redundante de pe Facturare cu 6 indicatori executivi distincti și reactivi la filtrul de perioadă + echipă: **Volume Total** (Net/TTC + nr. lucrări), **Surface & Moyenne** (m² total + `Ø m² / chantier` + `Ø cm`), **Prix Moyen** (`Ø € / chantier` + `Ø €/m²`), **Facturation** (progres % facturate/total cu bară + sumă rămasă de facturat), **Mix B2B / B2C** (% + valori nete B2B/B2C), **Contrôle TVA & Peppol** (click filtrează direct `B2B sans TVA` sau erori Peppol).
+  - Pe **Bază de Calcul**: adăugat `Ø m²` + `Ø cm` sub *Surface réelle* și `Ø €/m²` lângă *Total*.
+  - Eliminate toate textele hardcodate în română de pe carduri, filtrele Peppol și butonul `Facturer`, traduse în toate cele 5 limbi (`fr.json`, `ro.json`, `en.json`, `nl.json`, `de.json`).
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/i18n/fr.json`, `frontend/src/i18n/ro.json`, `frontend/src/i18n/en.json`, `frontend/src/i18n/nl.json`, `frontend/src/i18n/de.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright E2E (6 carduri smart KPI, 0 texte RO în FR, medii pe Bază de Calcul, `0px` overflow, 0 erori) PASS.
+
+### 2026-12-29 20:02 — Buton activ sidebar restrâns: cerc perfect 40×40px centrat (`AdminDashboard.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/AdminDashboard.jsx`: în starea restrânsă (`!sidebarExpanded`), elementele `<NavLink>` din sidebar au acum `w-10 h-10 mx-auto justify-center p-0` (cerc perfect 40×40px cu iconița centrată și badge dot la `right-1.5 top-1.5`) în loc de pastilă ovală cu iconița lipită la stânga.
+- **Fișiere:** `frontend/src/pages/admin/AdminDashboard.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright verificare geometrie `40×40px` PASS.
+
+### 2026-12-29 19:57 — Facturare & Bază de Calcul: default Luna Curentă + salvare preferințe utilizator (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: default pe **Luna curentă** (`current_month`) pentru ambele taburi (`Facturation` și `Base de Calcul`) până când utilizatorul alege altceva; toate alegerile utilizatorului (tab activ, preset perioadă, interval personalizat, echipe selectate) se salvează automat în `localStorage` (`invoicing_user_prefs_v1`) și se restaurează la fiecare revenire/refresh (cu recalculare automată a lunii curente/trecute la trecerea într-o lună nouă).
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright E2E (default `2026-12-01`–`2026-12-31`, salvare + reload `Base de Calcul` + `Mois dernier`, `Facturation` + `Tout`, 0 erori) PASS.
+
+### 2026-12-29 19:57 — Facturare & Bază de Calcul: default Luna Curentă + salvare preferințe utilizator (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: default pe **Luna curentă** (`current_month`) pentru ambele taburi (`Facturation` și `Base de Calcul`) până când utilizatorul alege altceva; toate alegerile utilizatorului (tab activ, preset perioadă, interval personalizat, echipe selectate) se salvează automat în `localStorage` (`invoicing_user_prefs_v1`) și se restaurează la fiecare revenire/refresh (cu recalculare automată a lunii curente/trecute la trecerea într-o lună nouă).
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright E2E (default `2026-12-01`–`2026-12-31`, salvare + reload `Base de Calcul` + `Mois dernier`, `Facturation` + `Tout`, 0 erori) PASS.
+
+### 2026-12-29 19:50 — Drag & Drop între săptămâni în Planificare (`ShortWorksCalendar.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/ShortWorksCalendar.jsx`: adăugat navigare automată între săptămâni la tragerea unei lucrări peste săgețile `<` / `>` din header sau peste marginile stânga/dreapta ale calendarului (`← Sem. préc.` / `Sem. suiv. →`, 450ms hover), plus păstrarea lucrării trase în `draggedWoRef` + fallback automat în zona de păstrare (`heldOrder`) dacă browserul anulează drag-ul la schimbarea săptămânii (astfel se poate fie lăsa direct pe ziua dorită, fie apăsa cu 1 click pe ziua din noua săptămână).
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright E2E drag între săptămâni (`Semaine actu.` → `04 janv. - 10 janv.`, modal reprogramare deschis, 0 erori) PASS.
+
+### 2026-12-29 19:46 — Fix crash `Clock is not defined` la solicitarea altei date de către client (`WorkOrderConfirm.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/public/WorkOrderConfirm.jsx`: adăugat importul lipsă `Clock` din `lucide-react` (care provoca eroarea `Clock is not defined` când clientul solicita reprogramarea datei din linkul de confirmare).
+- **Fișiere:** `frontend/src/pages/public/WorkOrderConfirm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** audit importuri JSX (0 lipsă) + `npm run build` + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
 ### 2026-12-29 19:43 — Auto-moderare calmă pentru mesaje agresive / înjurături (`moderation_service.py`, chat web + WhatsApp)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

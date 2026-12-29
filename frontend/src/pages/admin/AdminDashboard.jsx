@@ -1175,7 +1175,9 @@ export default function AdminDashboard() {
                                                 if (item.path === '/admin/quotes') finalIsActive = true;
                                                 if (item.path === '/admin/work-orders') finalIsActive = false;
                                             }
-                                            return `relative flex items-center gap-3 px-3 py-2.5 rounded-full transition-all duration-200 ${finalIsActive
+                                            return `relative flex items-center rounded-full transition-all duration-200 ${
+                                                sidebarExpanded ? 'gap-3 px-3 py-2.5' : 'w-10 h-10 mx-auto justify-center p-0'
+                                            } ${finalIsActive
                                                 ? (darkMode
                                                     ? 'ui-segment-active font-bold'
                                                     : 'bg-white !text-[#111113] font-bold shadow-md')
@@ -1197,7 +1199,7 @@ export default function AdminDashboard() {
                                             </span>
                                         )}
                                         {!sidebarExpanded && item.badge > 0 && (
-                                            <span className="absolute left-7 top-1 w-2 h-2 bg-orange-500 rounded-full" />
+                                            <span className="absolute right-1.5 top-1.5 w-2 h-2 bg-orange-500 rounded-full" />
                                         )}
                                     </NavLink>
                                 ))}

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { FileText, CheckCircle2, ClipboardList, MapPin, Calendar, User, AlertCircle, Loader2, Pen, RotateCcw, Camera, Paperclip, X, ChevronLeft, ChevronRight, MessageSquare, Send, Trash2, Smile, Edit2, ShieldAlert, ExternalLink, Truck } from 'lucide-react'
+import { FileText, CheckCircle2, ClipboardList, MapPin, Calendar, Clock, User, AlertCircle, Loader2, Pen, RotateCcw, Camera, Paperclip, X, ChevronLeft, ChevronRight, MessageSquare, Send, Trash2, Smile, Edit2, ShieldAlert, ExternalLink, Truck } from 'lucide-react'
 import DocumentPreviewModal from '../../components/DocumentPreviewModal'
 import api from '../../lib/api'
 import MapView from '../../components/MapView'
@@ -1181,32 +1181,35 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                                     <Calendar className="w-4.5 h-4.5" />
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="text-[13px] font-semibold text-slate-500">
-                                            {order.reschedule_requested ? t.reschedulePending : dateConfirmed ? t.dateConfirmedMsg : t.proposedDate}
-                                        </span>
-                                        {dateConfirmed && !order.reschedule_requested && (
-                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/25 text-emerald-700 text-[10.5px] font-semibold">
-                                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                                Validée
-                                            </span>
-                                        )}
+                                    <div className="text-[12.5px] font-semibold text-slate-500 leading-tight">
+                                        {order.reschedule_requested ? t.reschedulePending : dateConfirmed ? t.dateConfirmedMsg : t.proposedDate}
                                     </div>
-                                    <div className="text-[16px] font-bold tracking-tight text-slate-900 tabular-nums mt-0.5">
+                                    <div className="text-[18px] font-black tracking-tight text-slate-900 tabular-nums mt-0.5">
                                         {new Date(order.start_date).toLocaleDateString(lang === 'fr' ? 'fr-BE' : lang === 'nl' ? 'nl-BE' : 'en-GB', { timeZone: orgTimezone })}
                                     </div>
-                                    {!dateConfirmed && !order.reschedule_requested && (
-                                        <p className="text-[11.5px] text-amber-800 bg-amber-500/10 border border-amber-500/20 rounded-[10px] px-2.5 py-1.5 mt-2 font-medium leading-snug">
-                                            ℹ️ {t.pendingValidationNotice}
-                                        </p>
-                                    )}
                                     {dateConfirmed && order?.date_confirmed_at && !order.reschedule_requested && (
-                                        <p className="text-emerald-600 text-[11.5px] font-medium mt-1 flex items-center gap-1 tabular-nums">
-                                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                        <p className="text-slate-500 text-[12px] mt-0.5 tabular-nums">
                                             {t.onDate} {new Date(order.date_confirmed_at).toLocaleString(lang === 'fr' ? 'fr-BE' : lang === 'nl' ? 'nl-BE' : 'en-GB', { timeZone: orgTimezone })}
                                         </p>
                                     )}
-                                    {!isSeller && !order.reschedule_requested && (() => {
+                                    {!dateConfirmed && !order.reschedule_requested && (
+                                        <p className="text-[11.5px] text-amber-800 bg-amber-500/10 border border-amber-500/20 rounded-[10px] px-2.5 py-1.5 mt-2 font-medium leading-snug">
+                                            {t.pendingValidationNotice}
+                                        </p>
+                                    )}
+                                    {!isSeller && order?.reschedule_requested && (
+                                        <p className="mt-2 inline-flex items-center gap-1.5 text-amber-700 text-[12px] font-semibold">
+                                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                                            <span>
+                                                {lang === 'nl'
+                                                    ? 'Wijzigingsverzoek ontvangen — in afwachting van bevestiging'
+                                                    : lang === 'en'
+                                                        ? 'Change request received — awaiting confirmation'
+                                                        : 'Demande de modification reçue — en attente de confirmation'}
+                                            </span>
+                                        </p>
+                                    )}
+                                    {!isSeller && (() => {
                                         const hist = Array.isArray(order?.date_history) ? order.date_history : [];
                                         let lastChangeIdx = -1;
                                         let lastChangeTs = null;
@@ -1223,73 +1226,48 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                                             return new Date(ts).getTime() >= new Date(lastChangeTs).getTime();
                                         };
                                         const clientConfirmedReady = Boolean(
+                                            dateConfirmed ||
                                             isTsValid(order?.reminder_confirmed_at) ||
                                             isTsValid(order?.prices?.reminder_confirmed_at) ||
                                             currentHist.some(h => h && ['confirmed_by_client', 'confirmed_by_client_message', 'confirmed_manually'].includes(h.action))
                                         );
-                                        if (clientConfirmedReady) {
-                                            return (
-                                                <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 text-xs font-bold">
-                                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                                    <span>
-                                                        {lang === 'nl'
-                                                            ? 'Werf en datum bevestigd door u'
-                                                            : lang === 'en'
-                                                                ? 'Site readiness & date confirmed by you'
-                                                                : 'Disponibilité du chantier confirmée par vous'}
-                                                    </span>
-                                                </div>
-                                            );
-                                        }
                                         return (
-                                            <div className="mt-2.5 flex flex-col gap-2">
+                                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                                                {!order.reschedule_requested && !clientConfirmedReady && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={confirmingDate}
+                                                        onClick={handleConfirmDate}
+                                                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
+                                                    >
+                                                        {confirmingDate ? (
+                                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                        ) : (
+                                                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                                        )}
+                                                        <span>
+                                                            {lang === 'nl'
+                                                                ? 'Datum bevestigen'
+                                                                : lang === 'en'
+                                                                    ? 'Confirm date'
+                                                                    : 'Confirmer la date'}
+                                                        </span>
+                                                    </button>
+                                                )}
                                                 <button
                                                     type="button"
-                                                    disabled={confirmingDate}
-                                                    onClick={handleConfirmDate}
-                                                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm shadow-emerald-600/20 transition-all cursor-pointer"
+                                                    onClick={() => {
+                                                        setRescheduleDate(order?.reschedule_requested_date ? String(order.reschedule_requested_date).split('T')[0] : '');
+                                                        setShowDateModal(true);
+                                                    }}
+                                                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-slate-100/90 hover:bg-slate-200/80 text-slate-700 text-xs font-bold transition-all cursor-pointer"
                                                 >
-                                                    {confirmingDate ? (
-                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                    ) : (
-                                                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                                    )}
-                                                    <span>
-                                                        {lang === 'nl'
-                                                            ? 'Bevestigen dat de werf klaar is op deze datum'
-                                                            : lang === 'en'
-                                                                ? 'Confirm that the site is ready for this date'
-                                                                : 'Confirmer que le chantier est prêt pour cette date'}
-                                                    </span>
+                                                    <Calendar className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+                                                    <span>{t.rescheduleTitle}</span>
                                                 </button>
                                             </div>
                                         );
                                     })()}
-                                    {!isSeller && order?.reschedule_requested && (
-                                        <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-800 text-xs font-bold">
-                                            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                                            <span>
-                                                {lang === 'nl'
-                                                    ? 'Uw verzoek tot wijziging is ontvangen — in afwachting van bevestiging door ons team'
-                                                    : lang === 'en'
-                                                        ? 'Your change request was received — awaiting confirmation from our team'
-                                                        : 'Votre demande de modification a été reçue — en attente de confirmation par notre équipe'}
-                                            </span>
-                                        </div>
-                                    )}
-                                    {!isSeller && (
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setRescheduleDate(order?.reschedule_requested_date ? String(order.reschedule_requested_date).split('T')[0] : '');
-                                                setShowDateModal(true);
-                                            }}
-                                            className="mt-2.5 w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-sky-50 text-sky-700 border border-sky-200/90 text-xs font-bold shadow-2xs transition-all cursor-pointer"
-                                        >
-                                            <Calendar className="w-3.5 h-3.5 shrink-0 text-sky-600" />
-                                            <span>{t.rescheduleTitle}</span>
-                                        </button>
-                                    )}
                                 </div>
                             </div>
                         )}

@@ -153,10 +153,6 @@ export default function BasesPage() {
                         <h1 className="text-[18px] md:text-[28px] font-black text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2 truncate">
                             <MapPin className="w-5 h-5 md:w-6 md:h-6 text-[color:var(--tenant-bg)] shrink-0" /> {t('logistics.bases_title', 'Bases de départ')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 md:px-3.5 md:py-1.5 rounded-full text-[11.5px] md:text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25 shrink-0">
-                            <span className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Live
-                        </span>
                     </div>
                     <p className="hidden md:block text-slate-500 text-[15px] font-semibold mt-0.5">{t('logistics.bases_desc', 'Gérez les garages et emplacements où les camions stationnent la nuit.')}</p>
                 </div>

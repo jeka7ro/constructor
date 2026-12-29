@@ -200,7 +200,14 @@ def record_request(request, status_code: int, response_bytes: int, duration_ms: 
         )
 
     # 2. Detect request loop (> LOOP_RPM_THRESHOLD req/min on same endpoint from same IP)
-    if rpm >= LOOP_RPM_THRESHOLD:
+    # Ignore benign edge/bot probes on /api/public/tenant-config with negligible traffic (< 0.5 MB/min)
+    ua = request.headers.get("user-agent", "")
+    is_benign_tenant_probe = (
+        norm_path == "/api/public/tenant-config"
+        and mb_in_min < 0.5
+        and ("deno/" in ua.lower() or "netlify" in ua.lower() or status_code == 404)
+    )
+    if rpm >= LOOP_RPM_THRESHOLD and not is_benign_tenant_probe:
         _dispatch_alert_async(
             alert_key=f"loop:{ip}:{norm_path}",
             subject=f"BUCLĂ DETECTATĂ: {rpm} req/min pe {norm_path}",

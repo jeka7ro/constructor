@@ -496,10 +496,6 @@ export default function LogisticsDashboard() {
                         <h1 className="text-[19px] md:text-[28px] font-black text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-1.5 md:gap-2 truncate">
                             <Truck className="w-5 h-5 md:w-7 md:h-7 text-[color:var(--tenant-bg)] shrink-0" /> {t('logistics.title', 'Logistique')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 md:px-3.5 md:py-1.5 rounded-full text-[11.5px] md:text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25 shrink-0">
-                            <span className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Live
-                        </span>
                     </div>
 
                     {/* Mobile Date Stepper with 38x38px circular Apple HIG touch targets (md:hidden) */}

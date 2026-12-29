@@ -199,10 +199,6 @@ export default function LogisticsReport() {
                             <BarChart3 className="w-5 h-5 md:w-7 md:h-7 text-[color:var(--tenant-bg)] shrink-0" />
                             {t('logistics.report_title', 'Rapport Logistique')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 md:px-3.5 md:py-1.5 rounded-full text-[11.5px] md:text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25 shrink-0">
-                            <span className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Live
-                        </span>
                     </div>
                     <p className="hidden md:block text-slate-500 dark:text-slate-400 text-[15px] font-semibold mt-0.5">
                         {t('logistics.report_subtitle', 'Itinéraires, volumes et matériaux par période')}
