@@ -183,6 +183,7 @@ def build_planning_summary_message(db, org_id: str, target_date: date, is_monday
         job = {
             "client": cname.strip(),
             "city": city,
+            "start_time": (str(r.start_time or "").strip()[:5]) if getattr(r, "start_time", None) else "",
             "m2": surf,
             "th": avg_th,
             "tons": sand_t,
@@ -208,6 +209,7 @@ def build_planning_summary_message(db, org_id: str, target_date: date, is_monday
     ]
 
     def _fmt_job_line(idx: int, j: dict) -> str:
+        time_part = f"⏰ {j['start_time']} · " if j.get("start_time") else ""
         loc_part = f" · {j['city']}" if j["city"] else ""
         spec_parts = []
         if j["m2"] > 0:
@@ -216,7 +218,7 @@ def build_planning_summary_message(db, org_id: str, target_date: date, is_monday
         if j["tons"] > 0:
             spec_parts.append(f"*{_fmt_num(j['tons'])} t*")
         spec_str = f" — {' · '.join(spec_parts)}" if spec_parts else ""
-        return f"  {idx}. *{j['client']}*{loc_part}{spec_str}"
+        return f"  {idx}. {time_part}*{j['client']}*{loc_part}{spec_str}"
 
     for tkey in teams_order:
         tname, tcolor = teams_meta[tkey]
@@ -225,7 +227,7 @@ def build_planning_summary_message(db, org_id: str, target_date: date, is_monday
         ttons = sum(j["tons"] for j in tjobs)
         dot = _hex_to_circle_emoji(tcolor)
         lines.append("")
-        lines.append(f"{dot} *{tname}* ({_fmt_num(tm2)} m² · *{_fmt_num(ttons)} t*)")
+        lines.append(f"{dot} 👷 *{tname}* ({len(tjobs)} {'șantier' if len(tjobs) == 1 else 'șantiere'} · {_fmt_num(tm2)} m² · *{_fmt_num(ttons)} t*)")
         for idx, j in enumerate(tjobs, start=1):
             lines.append(_fmt_job_line(idx, j))
 
@@ -233,7 +235,7 @@ def build_planning_summary_message(db, org_id: str, target_date: date, is_monday
         um2 = sum(j["m2"] for j in unassigned_jobs)
         utons = sum(j["tons"] for j in unassigned_jobs)
         lines.append("")
-        lines.append(f"⚠️ *Nealocate* ({_fmt_num(um2)} m² · *{_fmt_num(utons)} t*)")
+        lines.append(f"🔴 *FĂRĂ ECHIPĂ ALOCATĂ* ({len(unassigned_jobs)} · {_fmt_num(um2)} m² · *{_fmt_num(utons)} t*) — de atribuit în Planificare")
         for idx, j in enumerate(unassigned_jobs, start=1):
             lines.append(_fmt_job_line(idx, j))
 

@@ -1,5 +1,28 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 18:16 — Fix suprapunere mobil (`FORFAIT` peste preț `P.U.`) în `DevisView` și `ProformaView`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/DevisView.jsx` & `frontend/src/pages/admin/ProformaView.jsx`: pe mobil (`< 640px`, exclus la printare `print:hidden`), rândul de item afișează curat descrierea + `QTÉ UNITÉ × P.U. €` în stânga și `TOTAL €` bold în dreapta (zero suprapunere `FORFAIT` peste preț); pe desktop/tablet și la printare (`sm:` / `print:`), coloana `UNITÉ` are acum `col-span-2` (în loc de `col-span-1`), eliminând definitiv coliziunea.
+- **Fișiere:** `frontend/src/pages/admin/DevisView.jsx`, `frontend/src/pages/admin/ProformaView.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright iPhone `390px` & `@media print` PASS.
+
+### 2026-12-29 18:10 — Tab `Base de Calcul` în Facturare + Fix `#INV` fals + Curățare Pagina Șef Echipă + Alerte WhatsApp `🔴` & Eliminare `• Live` static
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx` & `backend/app/api/admin_work_orders.py`:
+    - Adăugat tab-ul **Base de Calcul** (producție reală: `Date`, `Client & Lieu`, `Réel m²/cm`, `Sable/Ciment kg`, `Métallique/Plastique m²`, `Prix calculé HT/TTC` conform tarifului preferențial/global, `Clôture & Photos camion` cu modal preview poze camion + bandă de Totaluri + Export CSV).
+    - Fix bug `#INV` fals pe lucrări nefacturate: lucrările noi primesc `DEV...` la creare, iar `INV...` se generează exclusiv la `is_invoiced = True`; `_serialize_invoice_mode` returnează `invoice_number` doar dacă `is_invoiced=True` și include în 2 query-uri batched pozele de camion/finalizare și tarifele preferențiale ale clienților.
+  - `frontend/src/pages/employee/WorkerOrdersPage.jsx` & `backend/app/api/worker_orders.py`:
+    - Scos cuvântul `Fibre` de la *Métallique* / *Plastique*, eliminată secțiunea inutilă „Autres matériaux consommés”, adăugate 2 toggle-uri rotunjite (`OUI / NON`) pentru **Métallique** și **Plastique** (cu suprafața din calculul real) și salvare explicită `actual_cement_kg`, `actual_has_mesh`, `actual_has_foil` la `/close`.
+  - `backend/app/services/gps_site_presence.py`, `backend/app/services/whatsapp_service.py`, `backend/app/services/daily_planning_summary.py`:
+    - Alertă cu roșu `🔴` pe grupul de lucrări la plecare GPS fără date reale (`m²/cm/nisip`) și/sau poze șantier/display camion; clarificare vizuală alocare echipe (`👷` + oră) și `🔴 FĂRĂ ECHIPĂ ALOCATĂ` în mesajul zilnic `PLANIFICARE MÂINE`.
+  - Eliminat badge-ul inutil `• Live` de pe paginile statice (`InvoicingManagement`, `ClientsManagement`, `QuotesManagement`, `ScreedsReports`, `UsersManagement`, `TeamsManagement`).
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `backend/app/api/worker_orders.py`, `backend/app/services/gps_site_presence.py`, `backend/app/services/whatsapp_service.py`, `backend/app/services/daily_planning_summary.py`, `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/pages/admin/ClientsManagement.jsx`, `frontend/src/pages/admin/QuotesManagement.jsx`, `frontend/src/pages/admin/ScreedsReports.jsx`, `frontend/src/pages/admin/UsersManagement.jsx`, `frontend/src/pages/admin/TeamsManagement.jsx`, `frontend/src/pages/employee/WorkerOrdersPage.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright E2E + raport read-only matching Badea Dec 2026 PASS.
+
 ### 2026-12-29 17:03 — Segmented Control rotunjit (`rounded-full`) pentru `Type de travail` pe `PublicCalculator` și `DevisOnline`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

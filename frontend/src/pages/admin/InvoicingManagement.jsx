@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
     FileText, Search, ExternalLink, FileOutput, CheckCircle2, CircleDot, AlertTriangle,
     Loader2, X, User, Copy, Clock, Pencil, MoreVertical, XCircle, CalendarDays, Send,
-    RefreshCw, FileSpreadsheet, ShieldCheck, Building2, Download, FileCode, Euro, Users
+    RefreshCw, FileSpreadsheet, ShieldCheck, Building2, Download, FileCode, Euro, Users, Camera, Calculator
 } from 'lucide-react'
 import api from '../../lib/api'
 import DataTable from '../../components/DataTable'
@@ -295,6 +295,9 @@ export default function InvoicingManagement() {
     const [copiedToken, setCopiedToken] = useState(null)
     const [pdfPreviewUrl, setPdfPreviewUrl] = useState(null)
     const [isSearchingVies, setIsSearchingVies] = useState(false)
+    const [activeTab, setActiveTab] = useState('invoicing')   // 'invoicing' | 'base_calcul'
+    const [baseCalculFilter, setBaseCalculFilter] = useState('all') // 'all' | 'closed' | 'open' | 'missing_photo'
+    const [photoModalWo, setPhotoModalWo] = useState(null)
     const [selectedTeams, setSelectedTeams] = useState([])   // array de team names
     const [statusFilter, setStatusFilter] = useState(null)    // null | 'unfactured' | 'proforma' | 'invoiced' | 'quote'
     const [peppolFilter, setPeppolFilter] = useState('all')   // 'all' | 'sent' | 'unsent' | 'error' | 'b2b'
@@ -632,7 +635,7 @@ export default function InvoicingManagement() {
     const handleDownloadPeppolXml = async (wo) => {
         try {
             const res = await api.get(`/admin/work-orders/${wo.id}/peppol-xml`, { responseType: 'blob' })
-            const docNum = wo.invoice_number || wo.quote_number || String(wo.id || '').slice(0, 8).toUpperCase()
+            const docNum = (wo.is_invoiced && wo.invoice_number) ? wo.invoice_number : (wo.quote_number || String(wo.id || '').slice(0, 8).toUpperCase())
             const blob = new Blob([res.data], { type: 'application/xml' })
             const url = window.URL.createObjectURL(blob)
             const link = document.createElement('a')
@@ -774,9 +777,13 @@ export default function InvoicingManagement() {
     }, [periodOrders, selectedTeams, statusFilter, peppolFilter])
 
     const handleExportCSV = () => {
+        if (activeTab === 'base_calcul') {
+            handleExportBaseCalculCSV()
+            return
+        }
         const headers = ['Nr Document', 'Data', 'Client', 'Tip Client', 'Cod TVA / BCE', 'Peppol Endpoint', 'Adresa', 'Echipa', 'Valoare HT (EUR)', 'TVA (%)', 'Total TTC (EUR)', 'Status Factura', 'Status Peppol / Billtobox', 'Data Transmiterii Peppol']
         const rows = filteredOrders.map(wo => [
-            wo.invoice_number || wo.quote_number || `#${String(wo.id || '').slice(0, 6).toUpperCase()}`,
+            (wo.is_invoiced && wo.invoice_number) ? wo.invoice_number : (wo.quote_number || '—'),
             wo._effectiveDate || '',
             `"${String(wo.client_name || '').replace(/"/g, '""')}"`,
             wo._fin.isB2B ? 'B2B' : 'B2C',
@@ -798,6 +805,360 @@ export default function InvoicingManagement() {
         a.click()
     }
 
+    // ── BASE DE CALCUL (PRODUCTION RÉELLE) — date reale de la șefii de echipă + tarife reale (preferențiale/global) ──
+    const baseCalculRows = useMemo(() => {
+        const list = periodOrders.filter(wo => {
+            if (selectedTeams.length > 0 && !selectedTeams.includes(wo.assigned_team_name)) return false
+            return true
+        })
+
+        return list.map(wo => {
+            const vols = Array.isArray(wo.volumes) ? wo.volumes : []
+            const estSurface = vols.reduce((s, v) => s + (parseFloat(v?.quantity || 0) || 0), 0)
+            const estThickness = vols.length > 0 ? (parseFloat(vols[0]?.thickness || 0) || 0) : 0
+
+            const realSurface = parseFloat(wo.actual_surface_m2 || 0) || 0
+            const realThickness = parseFloat(wo.actual_thickness_cm || 0) || 0
+            const sandKg = parseFloat(wo.actual_sand_quantity || 0) || parseFloat(wo.ai_sand_kg || 0) || 0
+
+            let cementKg = parseFloat(wo.ai_cement_kg || 0) || 0
+            if (cementKg <= 0 && Array.isArray(wo.materials_consumed)) {
+                const cemItem = wo.materials_consumed.find(m => String(m?.name || '').toLowerCase().includes('ciment'))
+                if (cemItem) cementKg = parseFloat(cemItem.quantity || 0) || 0
+            }
+
+            const invPrices = wo.prices?.invoice || {}
+            const hasMesh = invPrices.has_mesh !== undefined
+                ? Boolean(invPrices.has_mesh)
+                : Boolean(wo.actual_has_mesh || vols.some(v => v?.has_mesh))
+            const hasFoil = invPrices.has_foil !== undefined
+                ? Boolean(invPrices.has_foil)
+                : Boolean(wo.actual_has_foil || vols.some(v => v?.has_foil))
+
+            const effectiveSurfForPrice = realSurface > 0 ? realSurface : estSurface
+            const metalicM2 = invPrices.mesh_m2 !== undefined && invPrices.mesh_m2 !== null
+                ? (parseFloat(invPrices.mesh_m2) || 0)
+                : (hasMesh ? effectiveSurfForPrice : 0)
+            const plasticM2 = invPrices.foil_m2 !== undefined && invPrices.foil_m2 !== null
+                ? (parseFloat(invPrices.foil_m2) || 0)
+                : (hasFoil ? effectiveSurfForPrice : 0)
+
+            const isClosed = wo.status === 'completed' || (realSurface > 0 && sandKg > 0)
+            const machinePhotosCount = parseInt(wo.machine_photos_count || 0, 10)
+            const completionPhotosCount = parseInt(wo.completion_photos_count || 0, 10)
+            const hasMachinePhoto = machinePhotosCount > 0
+
+            // Compute exact price on REAL data using client's preferential pricing (if any) or global pricingSettings
+            const ps = wo.effective_pricing || pricingSettings
+            let realNet = wo._fin.net || 0
+            let realVatRate = wo._fin.vatRate ?? (wo._fin.isB2B ? 0 : (wo.work_type === 'repair' ? 6 : 21))
+            let realGross = wo._fin.gross || 0
+
+            if (ps && effectiveSurfForPrice > 0) {
+                try {
+                    const effectiveThickForPrice = realThickness > 0 ? realThickness : (estThickness || 5)
+                    const woForCalc = {
+                        ...wo,
+                        actual_surface_m2: effectiveSurfForPrice,
+                        actual_thickness_cm: effectiveThickForPrice,
+                        prices: {
+                            ...(wo.prices || {}),
+                            invoice: {
+                                ...(invPrices || {}),
+                                has_mesh: hasMesh,
+                                has_foil: hasFoil,
+                                has_duramint: invPrices.has_duramint !== undefined ? invPrices.has_duramint : true,
+                            }
+                        }
+                    }
+                    const calc = buildQuoteItems(woForCalc, ps, {
+                        isInvoice: true,
+                        useInvoiceData: true,
+                        surface: effectiveSurfForPrice,
+                        thickness: effectiveThickForPrice,
+                    })
+                    if (calc && Number.isFinite(calc.net)) {
+                        let netVal = parseFloat(calc.net) || 0
+                        // Adjust if partial mesh/foil m² differs from full surface
+                        if (invPrices.mesh_m2 !== undefined && invPrices.mesh_m2 !== null) {
+                            const meshRate = parseFloat(ps.metal_mesh_price_sqm ?? wo.prices?.mesh ?? 2.5) || 0
+                            const fullMesh = hasMesh ? effectiveSurfForPrice * meshRate : 0
+                            netVal = netVal - fullMesh + (metalicM2 * meshRate)
+                        }
+                        if (invPrices.foil_m2 !== undefined && invPrices.foil_m2 !== null) {
+                            const foilRate = parseFloat(ps.plastic_foil_price_sqm ?? wo.prices?.foil ?? 1.2) || 0
+                            const fullFoil = hasFoil ? effectiveSurfForPrice * foilRate : 0
+                            netVal = netVal - fullFoil + (plasticM2 * foilRate)
+                        }
+                        realNet = Math.max(0, Number(netVal.toFixed(2)))
+                        realVatRate = wo._fin.isB2B
+                            ? (parseFloat(ps.vat_legal_entity ?? 0) || 0)
+                            : (wo.work_type === 'repair'
+                                ? (parseFloat(ps.vat_physical_repair ?? 6) || 6)
+                                : (parseFloat(ps.vat_physical_new ?? 21) || 21))
+                        realGross = Number((realNet * (1 + realVatRate / 100)).toFixed(2))
+                    }
+                } catch {
+                    // keep fallback from _fin
+                }
+            } else if (realSurface === 0 && sandKg > 0 && isClosed) {
+                // Multi-day job day 1 (0 m² billed, sand/cement only)
+                realNet = 0
+                realGross = 0
+            }
+
+            const shortLoc = String(wo.site_address || wo.site_name || '—')
+                .replace(/,\s*(Belgi[eë]|Belgique|Belgium)\s*$/i, '')
+                .trim()
+
+            return {
+                ...wo,
+                _bc: {
+                    shortLoc,
+                    estSurface,
+                    estThickness,
+                    realSurface,
+                    realThickness,
+                    sandKg,
+                    cementKg,
+                    hasMesh,
+                    hasFoil,
+                    metalicM2,
+                    plasticM2,
+                    isClosed,
+                    machinePhotosCount,
+                    completionPhotosCount,
+                    hasMachinePhoto,
+                    hasPreferentialPricing: Boolean(wo.effective_pricing),
+                    realNet,
+                    realVatRate,
+                    realGross,
+                }
+            }
+        })
+    }, [periodOrders, selectedTeams, pricingSettings])
+
+    const filteredBaseCalculRows = useMemo(() => {
+        return baseCalculRows.filter(r => {
+            if (baseCalculFilter === 'closed' && !r._bc.isClosed) return false
+            if (baseCalculFilter === 'open' && r._bc.isClosed) return false
+            if (baseCalculFilter === 'missing_photo' && r._bc.hasMachinePhoto) return false
+            return true
+        })
+    }, [baseCalculRows, baseCalculFilter])
+
+    const baseCalculTotals = useMemo(() => {
+        return filteredBaseCalculRows.reduce((acc, r) => {
+            acc.count += 1
+            if (r._bc.isClosed) acc.closedCount += 1
+            else acc.openCount += 1
+            if (!r._bc.hasMachinePhoto) acc.missingPhotoCount += 1
+            acc.surface += r._bc.realSurface
+            acc.sandKg += r._bc.sandKg
+            acc.cementKg += r._bc.cementKg
+            acc.metalicM2 += r._bc.metalicM2
+            acc.plasticM2 += r._bc.plasticM2
+            acc.net += r._bc.realNet
+            acc.gross += r._bc.realGross
+            return acc
+        }, { count: 0, closedCount: 0, openCount: 0, missingPhotoCount: 0, surface: 0, sandKg: 0, cementKg: 0, metalicM2: 0, plasticM2: 0, net: 0, gross: 0 })
+    }, [filteredBaseCalculRows])
+
+    const handleExportBaseCalculCSV = () => {
+        const headers = ['DATA', 'Client', 'Tip', 'Loc', 'Echipa', 'CM', 'Suprafata reala (m2)', 'NISIP (kg)', 'CIMENT (kg)', 'Metalic (m2)', 'Plastic (m2)', 'Pret HT (EUR)', 'TVA (%)', 'Pret TTC (EUR)', 'Stare', 'Poze Camion']
+        const rows = filteredBaseCalculRows.map(r => {
+            const bc = r._bc
+            return [
+                r._effectiveDate || '',
+                `"${String(r.client_name || '').replace(/"/g, '""')}"`,
+                r._fin.isB2B ? 'B2B' : 'B2C',
+                `"${String(bc.shortLoc || '').replace(/"/g, '""')}"`,
+                `"${String(r.assigned_team_name || '').replace(/"/g, '""')}"`,
+                bc.realThickness > 0 ? bc.realThickness : '',
+                bc.realSurface > 0 ? bc.realSurface : 0,
+                bc.sandKg > 0 ? Math.round(bc.sandKg) : 0,
+                bc.cementKg > 0 ? Math.round(bc.cementKg) : 0,
+                bc.metalicM2 > 0 ? bc.metalicM2 : 0,
+                bc.plasticM2 > 0 ? bc.plasticM2 : 0,
+                bc.realNet.toFixed(2),
+                bc.realVatRate,
+                bc.realGross.toFixed(2),
+                bc.isClosed ? 'INCHISA' : 'NEINCHISA',
+                bc.machinePhotosCount
+            ]
+        })
+        rows.push([
+            'TOTAL',
+            `${baseCalculTotals.count} lucrari`,
+            '', '', '', '',
+            baseCalculTotals.surface.toFixed(1),
+            Math.round(baseCalculTotals.sandKg),
+            Math.round(baseCalculTotals.cementKg),
+            baseCalculTotals.metalicM2.toFixed(1),
+            baseCalculTotals.plasticM2.toFixed(1),
+            baseCalculTotals.net.toFixed(2),
+            '',
+            baseCalculTotals.gross.toFixed(2),
+            '', ''
+        ])
+        const csv = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n')
+        const a = document.createElement('a')
+        a.href = encodeURI(csv)
+        a.download = `base_calcul_${dateFrom || 'toate'}_${dateTo || 'toate'}.csv`
+        a.click()
+    }
+
+    const baseCalculColumns = [
+        {
+            key: 'date',
+            label: t('base_calcul.col_date', 'Date'),
+            sortable: true,
+            sortValue: (r) => r._effectiveDate || '',
+            render: (r) => (
+                <div className="flex flex-col gap-0.5 whitespace-nowrap">
+                    <span className="font-extrabold text-[13.5px] text-slate-900 dark:text-white tabular-nums">
+                        {r._effectiveDate ? new Date(r._effectiveDate).toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'}
+                    </span>
+                    {r.assigned_team_name && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: r.assigned_team_color || '#2563EB' }} />
+                            {r.assigned_team_name}
+                        </span>
+                    )}
+                </div>
+            )
+        },
+        {
+            key: 'client',
+            label: t('base_calcul.col_client_loc', 'Client & Lieu'),
+            sortable: true,
+            sortValue: (r) => (r.client_name || '').toLowerCase(),
+            render: (r) => (
+                <div className="min-w-0 max-w-[230px]">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                            type="button"
+                            onClick={() => navigate(`/admin/work-orders/${r.id}`)}
+                            className="font-extrabold text-[13.5px] text-slate-900 dark:text-white hover:text-[color:var(--tenant-bg)] text-left truncate cursor-pointer"
+                        >
+                            {r.client_name || '—'}
+                        </button>
+                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${r._fin.isB2B ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                            {r._fin.isB2B ? 'B2B' : 'B2C'}
+                        </span>
+                    </div>
+                    <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate" title={r._bc.shortLoc}>
+                        {r._bc.shortLoc}
+                    </div>
+                </div>
+            )
+        },
+        {
+            key: 'cm_m2',
+            label: t('base_calcul.col_surface_cm', 'Réel (m² / cm)'),
+            sortable: true,
+            sortValue: (r) => r._bc.realSurface,
+            render: (r) => (
+                <div className="flex flex-col whitespace-nowrap tabular-nums">
+                    {r._bc.realSurface > 0 ? (
+                        <span className="font-black text-[14px] text-slate-900 dark:text-white">
+                            {r._bc.realSurface} m² · <span className="text-slate-600 dark:text-slate-300 font-bold">{r._bc.realThickness || '—'} cm</span>
+                        </span>
+                    ) : (
+                        <span className="text-[12.5px] font-bold text-amber-600 dark:text-amber-400">
+                            0 m² <span className="text-[11px] font-semibold text-slate-400">(est. {r._bc.estSurface || 0} m² · {r._bc.estThickness || 0} cm)</span>
+                        </span>
+                    )}
+                </div>
+            )
+        },
+        {
+            key: 'sand_cement',
+            label: t('base_calcul.col_sand_cement', 'Sable / Ciment (kg)'),
+            sortable: true,
+            sortValue: (r) => r._bc.sandKg,
+            render: (r) => (
+                <div className="flex flex-col whitespace-nowrap tabular-nums text-[12.5px]">
+                    <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                        {r._bc.sandKg > 0 ? `${Math.round(r._bc.sandKg).toLocaleString('fr-FR')} kg` : <span className="text-slate-400">—</span>}
+                        <span className="text-[10.5px] font-semibold text-slate-400 ml-1">sable</span>
+                    </span>
+                    <span className="font-bold text-slate-600 dark:text-slate-300">
+                        {r._bc.cementKg > 0 ? `${Math.round(r._bc.cementKg).toLocaleString('fr-FR')} kg` : <span className="text-slate-400">—</span>}
+                        <span className="text-[10.5px] font-semibold text-slate-400 ml-1">ciment</span>
+                    </span>
+                </div>
+            )
+        },
+        {
+            key: 'options_m2',
+            label: t('base_calcul.col_mesh_foil', 'Métallique / Plastique'),
+            sortable: false,
+            render: (r) => (
+                <div className="flex flex-col gap-0.5 whitespace-nowrap tabular-nums text-[12px]">
+                    <span className={r._bc.metalicM2 > 0 ? 'font-extrabold text-indigo-700 dark:text-indigo-300' : 'text-slate-400'}>
+                        Métallique: {r._bc.metalicM2 > 0 ? `${r._bc.metalicM2} m²` : '—'}
+                    </span>
+                    <span className={r._bc.plasticM2 > 0 ? 'font-extrabold text-amber-700 dark:text-amber-300' : 'text-slate-400'}>
+                        Plastique: {r._bc.plasticM2 > 0 ? `${r._bc.plasticM2} m²` : '—'}
+                    </span>
+                </div>
+            )
+        },
+        {
+            key: 'price',
+            label: t('base_calcul.col_price', 'Prix calculé'),
+            sortable: true,
+            sortValue: (r) => r._bc.realNet,
+            render: (r) => (
+                <div className="flex flex-col whitespace-nowrap tabular-nums">
+                    <span className="font-black text-[14.5px] text-slate-900 dark:text-white">
+                        {r._bc.realNet.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € <span className="text-[11px] font-bold text-slate-400">HT</span>
+                    </span>
+                    <span className="text-[11.5px] font-bold text-slate-500 dark:text-slate-400">
+                        TTC ({r._bc.realVatRate}%): {r._bc.realGross.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                    </span>
+                </div>
+            )
+        },
+        {
+            key: 'control',
+            label: t('base_calcul.col_status_photos', 'Clôture & Photos camion'),
+            sortable: true,
+            sortValue: (r) => (r._bc.isClosed ? 2 : 0) + (r._bc.hasMachinePhoto ? 1 : 0),
+            render: (r) => (
+                <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+                    {r._bc.isClosed ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            {t('base_calcul.closed', 'Clôturé')}
+                        </span>
+                    ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/25">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            {t('base_calcul.not_closed', 'Non clôturé')}
+                        </span>
+                    )}
+                    {r._bc.hasMachinePhoto ? (
+                        <button
+                            type="button"
+                            onClick={() => setPhotoModalWo(r)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25 hover:bg-sky-500/25 cursor-pointer"
+                        >
+                            <Camera className="w-3 h-3 shrink-0" />
+                            {r._bc.machinePhotosCount} {t('base_calcul.truck_photo_ok', 'photo camion')}
+                        </button>
+                    ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/25">
+                            <Camera className="w-3 h-3 shrink-0" />
+                            {t('base_calcul.missing_truck_photo', 'Photo camion manquante')}
+                        </span>
+                    )}
+                </div>
+            )
+        }
+    ]
+
     const columns = [
         {
             key: 'date',
@@ -805,14 +1166,16 @@ export default function InvoicingManagement() {
             sortable: true,
             sortValue: (wo) => wo._effectiveDate || '',
             render: (wo) => {
-                const docNum = wo.invoice_number || wo.quote_number || `#${String(wo.id || '').slice(0, 6).toUpperCase()}`
+                const docNum = (wo.is_invoiced && wo.invoice_number)
+                    ? wo.invoice_number
+                    : (wo.quote_number || t('invoicing.no_doc_num', 'Chantier'))
                 return (
                     <div className="flex flex-col gap-0.5 whitespace-nowrap">
                         <button
                             onClick={() => navigate(`/admin/invoices/${wo.id}`)}
                             className="font-black text-[14.5px] text-slate-900 dark:text-white hover:text-[color:var(--tenant-bg)] text-left tabular-nums tracking-tight cursor-pointer"
                         >
-                            #{docNum.replace(/^#/, '')}
+                            {docNum === t('invoicing.no_doc_num', 'Chantier') ? docNum : `#${docNum.replace(/^#/, '')}`}
                         </button>
                         <span className="text-[12.5px] text-slate-500 dark:text-slate-400 font-semibold tabular-nums">
                             {wo._effectiveDate ? new Date(wo._effectiveDate).toLocaleDateString('ro-RO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'}
@@ -1123,10 +1486,6 @@ export default function InvoicingManagement() {
                         <h1 className="text-[24px] font-black text-slate-900 dark:text-slate-100 tracking-tight leading-none">
                             {t('nav.invoicing', 'Facturation, Proformas & Peppol (Belgique)')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[13px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                            Live
-                        </span>
                         <span className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[12.5px] font-extrabold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
                             <ShieldCheck className="w-3.5 h-3.5" />
                             Peppol BIS 3.0 / e-FFF (BE0785292895)
@@ -1138,18 +1497,43 @@ export default function InvoicingManagement() {
                 </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap">
-                    {lastUpdated && (
-                        <span className="text-[13px] font-semibold text-slate-400 mr-1 tabular-nums">
-                            Actualizat: {lastUpdated}
-                        </span>
-                    )}
+                    <div role="tablist" className="inline-flex items-center p-1 bg-slate-200/80 dark:bg-slate-800 rounded-full border border-slate-200/80 dark:border-slate-700 shadow-inner">
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'invoicing'}
+                            onClick={() => setActiveTab('invoicing')}
+                            className={`h-8 px-3.5 rounded-full text-[13px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                                activeTab === 'invoicing'
+                                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                            }`}
+                        >
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t('invoicing.tab_invoicing', 'Facturation')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'base_calcul'}
+                            onClick={() => setActiveTab('base_calcul')}
+                            className={`h-8 px-3.5 rounded-full text-[13px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                                activeTab === 'base_calcul'
+                                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                            }`}
+                        >
+                            <Calculator className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t('invoicing.tab_base_calcul', 'Base de Calcul')}</span>
+                        </button>
+                    </div>
                     <button
                         type="button"
                         onClick={fetchOrdersAndClients}
                         className="h-10 px-4 rounded-full bg-white hover:bg-slate-50 dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[13.5px] font-bold inline-flex items-center justify-center gap-2 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
                     >
                         <RefreshCw className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`} />
-                        <span>Reîncarcă</span>
+                        <span>{t('common.refresh', 'Actualiser')}</span>
                     </button>
                     <button
                         type="button"
@@ -1157,7 +1541,7 @@ export default function InvoicingManagement() {
                         className="h-10 px-4 rounded-full bg-[color:var(--tenant-bg)] hover:brightness-95 text-white text-[13.5px] font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer whitespace-nowrap"
                     >
                         <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                        <span>Export CSV & Peppol</span>
+                        <span>{activeTab === 'base_calcul' ? t('base_calcul.export_csv', 'Exporter Base de Calcul') : t('invoicing.export_csv', 'Export CSV & Peppol')}</span>
                     </button>
                 </div>
             </div>
@@ -1257,8 +1641,86 @@ export default function InvoicingManagement() {
                 )}
             </div>
 
-            {/* ── 3. 6 INTERACTIVE FINANCIAL & PEPPOL KPI CARDS (p-5 rounded-[20px], zero default selection border) ── */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+            {activeTab === 'base_calcul' ? (
+                <>
+                    {/* ── BASE DE CALCUL: TOTALS SUMMARY STRIP (aligned with Badea monthly Excel) ── */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_surface', 'Surface réelle')}</p>
+                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{baseCalculTotals.surface.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} m²</p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{baseCalculTotals.count} {t('base_calcul.jobs', 'chantiers')}</p>
+                        </div>
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_sand', 'Sable total')}</p>
+                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{Math.round(baseCalculTotals.sandKg).toLocaleString('fr-FR')} kg</p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{(baseCalculTotals.sandKg / 1000).toFixed(1)} t</p>
+                        </div>
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_cement', 'Ciment total')}</p>
+                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{Math.round(baseCalculTotals.cementKg).toLocaleString('fr-FR')} kg</p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{(baseCalculTotals.cementKg / 1000).toFixed(1)} t</p>
+                        </div>
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_mesh', 'Métallique')}</p>
+                            <p className="text-[20px] font-black text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">{baseCalculTotals.metalicM2.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} m²</p>
+                        </div>
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_foil', 'Plastique')}</p>
+                            <p className="text-[20px] font-black text-amber-700 dark:text-amber-300 tabular-nums mt-0.5">{baseCalculTotals.plasticM2.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} m²</p>
+                        </div>
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_ht', 'Total HT')}</p>
+                            <p className="text-[20px] font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.net.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums whitespace-nowrap">TTC: {baseCalculTotals.gross.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
+                        </div>
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.control', 'Contrôle')}</p>
+                            <p className="text-[15px] font-black text-rose-600 dark:text-rose-400 tabular-nums mt-1">{baseCalculTotals.openCount} {t('base_calcul.open_short', 'non clôturés')}</p>
+                            <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 mt-0.5 tabular-nums">{baseCalculTotals.missingPhotoCount} {t('base_calcul.no_photo_short', 'sans photo camion')}</p>
+                        </div>
+                    </div>
+
+                    {/* ── BASE DE CALCUL DATATABLE ── */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col">
+                        <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+                            <div className="inline-flex flex-nowrap overflow-x-auto hide-scrollbar items-center gap-1 bg-slate-100/90 dark:bg-slate-800 p-1 rounded-full border border-slate-200/80 dark:border-slate-700">
+                                {[
+                                    { key: 'all', label: `${t('common.all', 'Tous')} (${baseCalculRows.length})` },
+                                    { key: 'closed', label: `${t('base_calcul.closed_plural', 'Clôturés')} (${baseCalculRows.filter(r => r._bc.isClosed).length})` },
+                                    { key: 'open', label: `${t('base_calcul.not_closed_plural', 'Non clôturés')} (${baseCalculRows.filter(r => !r._bc.isClosed).length})` },
+                                    { key: 'missing_photo', label: `${t('base_calcul.missing_truck_photo_plural', 'Sans photo camion')} (${baseCalculRows.filter(r => !r._bc.hasMachinePhoto).length})` },
+                                ].map(f => (
+                                    <button
+                                        key={f.key}
+                                        type="button"
+                                        onClick={() => setBaseCalculFilter(f.key)}
+                                        className={`h-8 px-3 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap ${
+                                            baseCalculFilter === f.key
+                                                ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                                : 'text-slate-600 dark:text-slate-300 hover:bg-white'
+                                        }`}
+                                    >
+                                        {f.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <DataTable
+                            data={filteredBaseCalculRows}
+                            columns={baseCalculColumns}
+                            loading={loading}
+                            searchable
+                            compact
+                            searchPlaceholder={t('base_calcul.search', 'Rechercher par client, lieu, équipe...')}
+                            defaultSortKey="date"
+                            defaultSortDir="desc"
+                        />
+                    </div>
+                </>
+            ) : (
+                <>
+                    {/* ── 3. 6 INTERACTIVE FINANCIAL & PEPPOL KPI CARDS (p-5 rounded-[20px], zero default selection border) ── */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
                 {/* KPI 1: Total Value & Documents — Neutral border like all other cards */}
                 <div
                     onClick={() => { setStatusFilter(null); setPeppolFilter('all') }}
@@ -1462,6 +1924,55 @@ export default function InvoicingManagement() {
                     defaultSortDir="desc"
                 />
             </div>
+                </>
+            )}
+
+            {/* TRUCK PHOTO PREVIEW MODAL (createPortal z-[99999]) */}
+            {photoModalWo && createPortal(
+                <div
+                    className="fixed inset-0 z-[99999] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                    onClick={() => setPhotoModalWo(null)}
+                >
+                    <div
+                        className="bg-white dark:bg-slate-900 rounded-2xl max-w-3xl w-full max-h-[85vh] overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col"
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                            <div>
+                                <h3 className="text-[16px] font-black text-slate-900 dark:text-white">
+                                    {t('base_calcul.truck_photos_title', 'Photos compteur camion')} — {photoModalWo.client_name}
+                                </h3>
+                                <p className="text-[12px] font-semibold text-slate-500">{photoModalWo._bc?.shortLoc}</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setPhotoModalWo(null)}
+                                className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+                        <div className="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {(photoModalWo.machine_photo_urls || []).map((url, idx) => (
+                                <a
+                                    key={idx}
+                                    href={url.startsWith('http') ? url : `${API_BASE}${url}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="block rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50"
+                                >
+                                    <img
+                                        src={url.startsWith('http') ? url : `${API_BASE}${url}`}
+                                        alt={`Camion ${idx + 1}`}
+                                        className="w-full h-64 object-contain bg-slate-950"
+                                    />
+                                </a>
+                            ))}
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
 
             {/* FULL PAGE PREVIEW MODAL */}
             {previewWo && createPortal(

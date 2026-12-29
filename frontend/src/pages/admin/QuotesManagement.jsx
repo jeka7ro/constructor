@@ -1247,10 +1247,6 @@ export default function QuotesManagement() {
                             <h2 className="text-[17px] sm:text-[24px] font-black text-slate-900 dark:text-white tracking-tight truncate">
                                 {t('quotes.title_main', 'Devize / Oferte')}
                             </h2>
-                            <span className="inline-flex items-center gap-1.5 h-5.5 sm:h-7 px-2 sm:px-3 rounded-full text-[11px] sm:text-[13px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 shrink-0">
-                                <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 animate-pulse" />
-                                Live
-                            </span>
                         </div>
                         <p className="hidden sm:block text-slate-500 dark:text-slate-400 text-[13.5px] font-semibold mt-0.5">
                             {t('quotes.subtitle', 'Gérer les demandes de devis avant la planification')}

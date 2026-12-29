@@ -545,9 +545,10 @@ def _serialize_slim(wo: WorkOrder, partner_colors: dict = None) -> dict:
     }
 
 
-def _serialize_invoice_mode(wo: WorkOrder, partner_colors: dict = None) -> dict:
+def _serialize_invoice_mode(wo: WorkOrder, partner_colors: dict = None, photo_meta: dict = None, client_pricing: dict = None) -> dict:
     partner_colors = partner_colors or {}
-    """Versiune optimizată pentru pagina de facturare — include proforma_data, Peppol/Billtobox și date client, exclude poze/documente grele."""
+    pm = (photo_meta or {}).get(wo.id, {})
+    """Versiune optimizată pentru pagina de facturare — include proforma_data, Peppol/Billtobox, date reale șef echipă, poze camion și tarife client."""
     site_name = wo.site.name if wo.site else None
     client_display = wo.client_name or (wo.client.name if wo.client else None)
     reminder_sent_at, reminder_confirmed_at = _extract_reminder_timestamps(wo)
@@ -593,9 +594,15 @@ def _serialize_invoice_mode(wo: WorkOrder, partner_colors: dict = None) -> dict:
         "thickness_cm": getattr(wo, "thickness_cm", None),
         "actual_thickness_cm": wo.actual_thickness_cm,
         "actual_sand_quantity": getattr(wo, "actual_sand_quantity", None),
+        "ai_sand_kg": getattr(wo, "ai_sand_kg", None),
+        "ai_cement_kg": getattr(wo, "ai_cement_kg", None),
         "route_distance_km": getattr(wo, "route_distance_km", None),
         "route_sand_kg": getattr(wo, "route_sand_kg", None),
         "materials_consumed": getattr(wo, "materials_consumed", None) or [],
+        "machine_photos_count": pm.get("machine_count", 0),
+        "completion_photos_count": pm.get("completion_count", 0),
+        "machine_photo_urls": pm.get("machine_urls", []),
+        "effective_pricing": client_pricing,
         "is_invoiced": bool(wo.is_invoiced),
         "invoiced_at": wo.invoiced_at.isoformat() if getattr(wo, "invoiced_at", None) else None,
         "proforma_path": getattr(wo, "proforma_path", None),
@@ -608,7 +615,7 @@ def _serialize_invoice_mode(wo: WorkOrder, partner_colors: dict = None) -> dict:
         "reminder_sent_at": reminder_sent_at,
         "reminder_confirmed_at": reminder_confirmed_at,
         "quote_number": wo.quote_number,
-        "invoice_number": wo.invoice_number,
+        "invoice_number": wo.invoice_number if wo.is_invoiced else None,
         "estimated_price": wo.estimated_price,
         "computed_total": None,
         "documents": [],
@@ -1167,7 +1174,52 @@ def list_work_orders(
         _reconcile_pending_reminders(wos, db)
         return [_serialize_slim(wo, partner_colors) for wo in wos]
     if invoice_mode:
-        return [_serialize_invoice_mode(wo, partner_colors) for wo in wos]
+        # 1 batched query for machine_computer & completion photos (zero N+1)
+        wo_ids = [wo.id for wo in wos]
+        photo_meta = {}
+        if wo_ids:
+            from app.models import WorkOrderPhoto
+            photo_rows = db.query(
+                WorkOrderPhoto.work_order_id,
+                WorkOrderPhoto.photo_type,
+                WorkOrderPhoto.file_path,
+            ).filter(
+                WorkOrderPhoto.work_order_id.in_(wo_ids),
+                WorkOrderPhoto.photo_type.in_(["machine_computer", "completion"])
+            ).all()
+            for p_wo_id, p_type, p_path in photo_rows:
+                entry = photo_meta.setdefault(p_wo_id, {"machine_count": 0, "completion_count": 0, "machine_urls": []})
+                if p_type == "machine_computer":
+                    entry["machine_count"] += 1
+                    if p_path:
+                        entry["machine_urls"].append(p_path)
+                elif p_type == "completion":
+                    entry["completion_count"] += 1
+
+        # 1 batched query for preferential client PricingSetting rows (zero N+1)
+        all_pricings = db.query(PricingSetting).filter(
+            PricingSetting.organization_id == current_admin.organization_id,
+            PricingSetting.client_id != None
+        ).all()
+        client_pricing_dicts = {}
+        for ps in all_pricings:
+            d = {}
+            for col in ps.__table__.columns:
+                val = getattr(ps, col.name)
+                if hasattr(val, "isoformat"):
+                    val = val.isoformat()
+                d[col.name] = val
+            client_pricing_dicts[ps.client_id] = d
+
+        return [
+            _serialize_invoice_mode(
+                wo,
+                partner_colors,
+                photo_meta=photo_meta,
+                client_pricing=client_pricing_dicts.get(wo.client_id) if wo.client_id else None,
+            )
+            for wo in wos
+        ]
     if audit_mode:
         wos = [wo for wo in wos if wo.source_system != 'we-r']
         return [_serialize_audit_mode(wo) for wo in wos]
@@ -1346,12 +1398,9 @@ def create_work_order(
     db.add(wo)
     db.flush()  # obtine ID-ul
 
-    # Auto-generate quote_number (DEV1001...) sau invoice_number (INV001...)
-    from app.services.sequence_service import get_next_quote_number, get_next_invoice_number
-    if wo.is_quote:
-        wo.quote_number = get_next_quote_number(db, current_admin.organization_id, "DEV")
-    else:
-        wo.invoice_number = get_next_invoice_number(db, current_admin.organization_id, "INV")
+    # Auto-generate quote_number (DEV1001...) — invoice_number (INV...) se generează EXCLUSIV la facturare (is_invoiced = True)
+    from app.services.sequence_service import get_next_quote_number
+    wo.quote_number = get_next_quote_number(db, current_admin.organization_id, "DEV")
 
     if payload.materials:
         sync_work_order_reservations(db, current_admin.organization_id, [], payload.materials)
@@ -2731,6 +2780,9 @@ async def update_invoice_status(
     wo.invoiced_at = datetime.utcnow() if payload.is_invoiced and not wo.invoiced_at else (None if not payload.is_invoiced else wo.invoiced_at)
     if payload.invoice_number is not None:
         wo.invoice_number = payload.invoice_number or None
+    elif payload.is_invoiced and not wo.invoice_number:
+        from app.services.sequence_service import get_next_invoice_number
+        wo.invoice_number = get_next_invoice_number(db, current_admin.organization_id, "INV")
     if payload.invoice_notes is not None:
         wo.invoice_notes = payload.invoice_notes or None
 

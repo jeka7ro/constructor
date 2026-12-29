@@ -814,66 +814,47 @@ function TabInfo({ order, photos, documents, onAcknowledge, acknowledging, onPho
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB: MATERIALE
 // ─────────────────────────────────────────────────────────────────────────────
-function TabMatériaux({ order, onSaveConsumed, actualSurface, setActualSurface, actualThickness, setActualThickness, actualSand, setActualSand }) {
-    let hasSapa = false;
-    let totalSapaM2 = 0;
-    (order.volumes || []).forEach(vol => {
-        const surface = parseFloat(vol.quantity) || 0;
-        const labelSafe = (vol.label ?? '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-        if (surface > 0 && labelSafe.includes('sapa')) {
-            hasSapa = true;
-            totalSapaM2 += surface;
-        }
-    });
-    
-    // REGULĂ STRICTĂ: Citim tonajul pre-calculat din DB
+function TabMatériaux({
+    order,
+    actualSurface,
+    setActualSurface,
+    actualThickness,
+    setActualThickness,
+    actualSand,
+    setActualSand,
+    actualCement,
+    setActualCement,
+    actualHasMesh,
+    setActualHasMesh,
+    actualHasFoil,
+    setActualHasFoil,
+}) {
     const sandTons = (parseFloat(order.route_sand_kg) || 0) / 1000;
 
-    const estMaterials = [...(order.materials || [])].filter(m => 
-        !m.name.toLowerCase().includes('duramit') && 
-        !m.name.toLowerCase().includes('fibre') && 
-        !m.name.toLowerCase().includes('metalic') && 
+    const estMaterials = [...(order.materials || [])].filter(m =>
+        !m.name.toLowerCase().includes('duramit') &&
+        !m.name.toLowerCase().includes('fibre') &&
+        !m.name.toLowerCase().includes('metalic') &&
         !m.name.toLowerCase().includes('plastic')
     );
-    
-    // Inseram statusul clar pentru materiale speciale, imediat sub nisip
+
     const specialMats = [
-        { name: 'Duramit', quantity: order.has_duramit ? 'OUI' : 'NON', unit: '' },
-        { name: 'Fibre métallique', quantity: order.has_mesh ? 'OUI' : 'NON', unit: '' },
-        { name: 'Fibre plastique', quantity: order.has_fiber ? 'OUI' : 'NON', unit: '' }
+        { name: 'Métallique', quantity: (actualHasMesh ?? order.has_mesh) ? 'OUI' : 'NON', unit: '' },
+        { name: 'Plastique', quantity: (actualHasFoil ?? order.has_foil) ? 'OUI' : 'NON', unit: '' },
     ];
-    
+
     if (sandTons > 0 && !estMaterials.find(m => m.name.toLowerCase().includes('nisip') || m.name.toLowerCase().includes('sable'))) {
-        estMaterials.unshift({ name: 'Sable (Nécessaire calculé)', quantity: sandTons.toFixed(1), unit: 'T' });
+        estMaterials.unshift({ name: 'Sable (Estimé)', quantity: sandTons.toFixed(1), unit: 'T' });
         estMaterials.splice(1, 0, ...specialMats);
     } else {
         estMaterials.push(...specialMats);
     }
 
-    const [rows, setRows] = useState(
-        order.materials_consumed?.length > 0
-            ? order.materials_consumed.map(m => ({ ...m }))
-            : (sandTons > 0 ? [{ name: 'Sable', quantity: '', unit: 'T', note: '' }] : [{ name: '', quantity: '', unit: '', note: '' }])
-    )
-    const [showOtherMaterials, setShowOtherMaterials] = useState(false)
-    const [saving, setSaving] = useState(false)
-    const [saved, setSaved] = useState(false)
-
-    const save = async () => {
-        setSaving(true)
-        try {
-            await onSaveConsumed(rows.filter(r => r.name?.trim()))
-            setSaved(true)
-            setTimeout(() => setSaved(false), 2000)
-        } finally {
-            setSaving(false)
-        }
-    }
+    const parsedSurf = parseFloat(actualSurface) || 0;
 
     return (
         <div className="pb-28 px-4 pt-4 space-y-4">
-
-            {/* Matériaux estimate (admin) */}
+            {/* Matériaux estimés */}
             {estMaterials.length > 0 && (
                 <Section label="Matériaux (Estimé)">
                     <div className="space-y-2">
@@ -889,113 +870,100 @@ function TabMatériaux({ order, onSaveConsumed, actualSurface, setActualSurface,
                 </Section>
             )}
 
-            {/* Date Reale - Completeate de Sef */}
+            {/* Date reale + toggle-uri rapide Métallique / Plastique */}
             <Section label="Données réelles du chantier (Chef d'équipe)">
-                <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4 mb-4">
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Surface coulée réelle (m²)</label>
-                        <input 
-                            type="number" min="0" step="0.01" value={actualSurface} onChange={(e) => setActualSurface(e.target.value)}
-                            placeholder="Ex: 120.5"
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                        />
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4">
+                    <div className="grid grid-cols-2 gap-3">
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Surface réelle (m²)</label>
+                            <input
+                                type="number" min="0" step="0.01" value={actualSurface} onChange={(e) => setActualSurface(e.target.value)}
+                                placeholder="Ex: 120"
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Épaisseur réelle (cm)</label>
+                            <input
+                                type="number" min="0" step="0.1" value={actualThickness} onChange={(e) => setActualThickness(e.target.value)}
+                                placeholder="Ex: 6.5"
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                            />
+                        </div>
                     </div>
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Épaisseur réelle (cm)</label>
-                        <input 
-                            type="number" min="0" step="0.01" value={actualThickness} onChange={(e) => setActualThickness(e.target.value)}
-                            placeholder="Ex: 5"
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                        />
+                    <div className="grid grid-cols-2 gap-3">
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Sable réel (kg)</label>
+                            <input
+                                type="number" min="0" step="1" value={actualSand} onChange={(e) => setActualSand(e.target.value)}
+                                placeholder="Ex: 8500"
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Ciment réel (kg)</label>
+                            <input
+                                type="number" min="0" step="1" value={actualCement} onChange={(e) => setActualCement(e.target.value)}
+                                placeholder="Ex: 1200"
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                            />
+                        </div>
                     </div>
-                    <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Quantité de sable réelle (kg)</label>
-                        <input 
-                            type="number" min="0" step="0.01" value={actualSand} onChange={(e) => setActualSand(e.target.value)}
-                            placeholder="Ex: 8500"
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                        />
+
+                    {/* 2 Toggle-uri rotunjite OUI / NON (Métallique & Plastique) — suprafața din calculul real */}
+                    <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                        <div className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-3.5 py-2.5">
+                            <div className="flex flex-col">
+                                <span className="text-sm font-bold text-slate-900">Métallique</span>
+                                <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                    {actualHasMesh ? `${parsedSurf > 0 ? parsedSurf : 0} m² (surface réelle)` : 'Non utilisé'}
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={Boolean(actualHasMesh)}
+                                onClick={() => setActualHasMesh(!actualHasMesh)}
+                                className={`relative inline-flex h-8 w-16 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                    actualHasMesh ? 'bg-emerald-500' : 'bg-slate-300'
+                                }`}
+                            >
+                                <span className={`text-[10px] font-black uppercase text-white absolute ${actualHasMesh ? 'left-2' : 'right-2'}`}>
+                                    {actualHasMesh ? 'OUI' : 'NON'}
+                                </span>
+                                <span className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                                    actualHasMesh ? 'translate-x-9' : 'translate-x-1'
+                                }`} />
+                            </button>
+                        </div>
+
+                        <div className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-3.5 py-2.5">
+                            <div className="flex flex-col">
+                                <span className="text-sm font-bold text-slate-900">Plastique</span>
+                                <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                    {actualHasFoil ? `${parsedSurf > 0 ? parsedSurf : 0} m² (surface réelle)` : 'Non utilisé'}
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={Boolean(actualHasFoil)}
+                                onClick={() => setActualHasFoil(!actualHasFoil)}
+                                className={`relative inline-flex h-8 w-16 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                    actualHasFoil ? 'bg-emerald-500' : 'bg-slate-300'
+                                }`}
+                            >
+                                <span className={`text-[10px] font-black uppercase text-white absolute ${actualHasFoil ? 'left-2' : 'right-2'}`}>
+                                    {actualHasFoil ? 'OUI' : 'NON'}
+                                </span>
+                                <span className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                                    actualHasFoil ? 'translate-x-9' : 'translate-x-1'
+                                }`} />
+                            </button>
+                        </div>
                     </div>
                 </div>
             </Section>
-
-            {/* Matériaux suplimentare */}
-            <Section label="Autres matériaux consommés">
-                <div className="mb-3 mt-2">
-                    <button 
-                        onClick={() => setShowOtherMaterials(!showOtherMaterials)}
-                        className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors uppercase tracking-wider"
-                    >
-                        {showOtherMaterials ? "Masquer les autres matériaux" : "Ajouter d'autres matériaux consommés"}
-                    </button>
-                </div>
-                {showOtherMaterials && (
-                    <div className="w-full animate-in slide-in-from-top-2 duration-200">
-                        
-                <div className="space-y-2">
-                    {rows.map((row, i) => (
-                        <div key={i} className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
-                            <div className="flex gap-2">
-                                <input
-                                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-sm focus:border-green-400 focus:outline-none focus:ring-1 focus:ring-green-200"
-                                    placeholder="Nom du matériau"
-                                    value={row.name}
-                                    onChange={e => setRows(r => r.map((x, j) => j === i ? { ...x, name: e.target.value } : x))}
-                                />
-                                <button
-                                    onClick={() => setRows(r => r.filter((_, j) => j !== i))}
-                                    className="w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors"
-                                >
-                                    <Trash2 className="w-4 h-4" />
-                                </button>
-                            </div>
-                            <div className="flex gap-2">
-                                <input
-                                    className="w-1/3 px-3 py-2 rounded-lg border border-slate-200 text-sm text-center focus:border-green-400 focus:outline-none"
-                                    placeholder="Qté"
-                                    value={row.quantity}
-                                    onChange={e => setRows(r => r.map((x, j) => j === i ? { ...x, quantity: e.target.value } : x))}
-                                />
-                                <input
-                                    className="w-1/3 px-3 py-2 rounded-lg border border-slate-200 text-sm text-center focus:border-green-400 focus:outline-none"
-                                    placeholder="UM"
-                                    value={row.unit}
-                                    onChange={e => setRows(r => r.map((x, j) => j === i ? { ...x, unit: e.target.value } : x))}
-                                />
-                            </div>
-                            <input
-                                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm focus:border-green-400 focus:outline-none"
-                                placeholder="Note (optionnel)"
-                                value={row.note || ''}
-                                onChange={e => setRows(r => r.map((x, j) => j === i ? { ...x, note: e.target.value } : x))}
-                            />
-                        </div>
-                    ))}
-                </div>
-
-                <button
-                    onClick={() => setRows(r => [...r, { name: '', quantity: '', unit: '', note: '' }])}
-                    className="w-full mt-2 py-3 border-2 border-dashed border-green-200 rounded-xl text-sm text-green-600 font-semibold hover:bg-green-50 flex items-center justify-center gap-2 transition-colors"
-                >
-                    <Plus className="w-4 h-4" />
-                    Ajouter du matériel
-                </button>
-
-                <button
-                    disabled={saving}
-                    onClick={save}
-                    className={`mt-2 w-full py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
-                        saved
-                            ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
-                            : 'bg-blue-600 hover:bg-blue-700 text-white shadow-md'
-                    } disabled:opacity-60`}
-                >
-                    {saved ? <><Check className="w-4 h-4" /> Enregistré</> : saving ? 'Enregistrement...' : <><Check className="w-4 h-4" /> Enregistrer la consommation</>}
-                </button>
-            
-                    </div>
-                )}
-</Section>
 
             {/* Cantitati executate (mp2, cm etc.) */}
             {order.volumes?.length > 0 && (
@@ -1288,7 +1256,7 @@ function TabPhotos({ order, completionPhotos, machinePhotos, onUploadCompletion,
 // ─────────────────────────────────────────────────────────────────────────────
 // TAB: TRIMITE (inchidere comanda)
 // ─────────────────────────────────────────────────────────────────────────────
-function TabTrimite({ order, completionPhotos, machinePhotos, actualSurface, setActualSurface, actualThickness, setActualThickness, actualChapes, setActualChapes, actualSand, setActualSand, actualSandM3, setActualSandM3, actualCement, setActualCement, onReopen, isReanalyzing, onReanalyze }) {
+function TabTrimite({ order, completionPhotos, machinePhotos, actualSurface, setActualSurface, actualThickness, setActualThickness, actualChapes, setActualChapes, actualSand, setActualSand, actualSandM3, setActualSandM3, actualCement, setActualCement, actualHasMesh, setActualHasMesh, actualHasFoil, setActualHasFoil, onReopen, isReanalyzing, onReanalyze }) {
     const isCompleted = order.status === 'completed'
     const hasMultipleChapes = Array.isArray(actualChapes) && actualChapes.length > 1
 
@@ -1469,6 +1437,57 @@ function TabTrimite({ order, completionPhotos, machinePhotos, actualSurface, set
                                     className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                                 />
                             </div>
+                            {/* Toggle-uri rapide Métallique & Plastique (suprafața din calculul real) */}
+                            <div className="pt-2 space-y-2.5">
+                                <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl px-4 py-3">
+                                    <div className="flex flex-col">
+                                        <span className="text-sm font-bold text-slate-900">Métallique</span>
+                                        <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                            {actualHasMesh ? `${parseFloat(actualSurface) || 0} m² (surface réelle)` : 'Non utilisé'}
+                                        </span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={Boolean(actualHasMesh)}
+                                        onClick={() => setActualHasMesh(!actualHasMesh)}
+                                        className={`relative inline-flex h-8 w-16 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                            actualHasMesh ? 'bg-emerald-500' : 'bg-slate-300'
+                                        }`}
+                                    >
+                                        <span className={`text-[10px] font-black uppercase text-white absolute ${actualHasMesh ? 'left-2' : 'right-2'}`}>
+                                            {actualHasMesh ? 'OUI' : 'NON'}
+                                        </span>
+                                        <span className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                                            actualHasMesh ? 'translate-x-9' : 'translate-x-1'
+                                        }`} />
+                                    </button>
+                                </div>
+                                <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl px-4 py-3">
+                                    <div className="flex flex-col">
+                                        <span className="text-sm font-bold text-slate-900">Plastique</span>
+                                        <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                            {actualHasFoil ? `${parseFloat(actualSurface) || 0} m² (surface réelle)` : 'Non utilisé'}
+                                        </span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={Boolean(actualHasFoil)}
+                                        onClick={() => setActualHasFoil(!actualHasFoil)}
+                                        className={`relative inline-flex h-8 w-16 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                            actualHasFoil ? 'bg-emerald-500' : 'bg-slate-300'
+                                        }`}
+                                    >
+                                        <span className={`text-[10px] font-black uppercase text-white absolute ${actualHasFoil ? 'left-2' : 'right-2'}`}>
+                                            {actualHasFoil ? 'OUI' : 'NON'}
+                                        </span>
+                                        <span className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                                            actualHasFoil ? 'translate-x-9' : 'translate-x-1'
+                                        }`} />
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </Section>
                 </>
@@ -1545,6 +1564,8 @@ export default function WorkerOrdersPage({ isHistory = false }) {
     const [actualSand, setActualSand] = useState('')
     const [actualSandM3, setActualSandM3] = useState('')
     const [actualCement, setActualCement] = useState('')
+    const [actualHasMesh, setActualHasMesh] = useState(false)
+    const [actualHasFoil, setActualHasFoil] = useState(false)
     const [ocrData, setOcrData]       = useState(null)
     const [sandStations, setSandStations] = useState([])
 
@@ -1688,6 +1709,15 @@ export default function WorkerOrdersPage({ isHistory = false }) {
                 : (order.ai_sand_kg ? String(Math.round((parseFloat(order.ai_sand_kg) / 1500) * 100) / 100) : '')
         )
         setActualCement(order.ai_cement_kg ? String(order.ai_cement_kg) : '')
+        const invFlags = order.prices?.invoice || {}
+        const initMesh = invFlags.has_mesh !== undefined
+            ? Boolean(invFlags.has_mesh)
+            : Boolean(order.has_mesh || (order.volumes || []).some(v => v?.has_mesh))
+        const initFoil = invFlags.has_foil !== undefined
+            ? Boolean(invFlags.has_foil)
+            : Boolean(order.has_foil || (order.volumes || []).some(v => v?.has_foil))
+        setActualHasMesh(initMesh)
+        setActualHasFoil(initFoil)
         if (order.ai_sand_kg || order.ai_cement_kg) {
             setOcrData({
                 status: 'success',
@@ -1871,6 +1901,9 @@ export default function WorkerOrdersPage({ isHistory = false }) {
                 actual_surface_m2: parseFloat(actualSurface) || null,
                 actual_thickness_cm: parseFloat(actualThickness) || null,
                 actual_sand_quantity: parseFloat(actualSand) || null,
+                actual_cement_kg: parseFloat(actualCement) || null,
+                actual_has_mesh: Boolean(actualHasMesh),
+                actual_has_foil: Boolean(actualHasFoil),
             })
             showToast(res.data?.message || 'Comanda finalizata.', 'success')
             setSelected(null) // inchide modalul
@@ -2117,7 +2150,18 @@ export default function WorkerOrdersPage({ isHistory = false }) {
                 {activeTab === 'materiale' && (
                     <TabMatériaux
                         order={selected}
-                        onSaveConsumed={handleSaveConsumed}
+                        actualSurface={actualSurface}
+                        setActualSurface={setActualSurface}
+                        actualThickness={actualThickness}
+                        setActualThickness={setActualThickness}
+                        actualSand={actualSand}
+                        setActualSand={setActualSand}
+                        actualCement={actualCement}
+                        setActualCement={setActualCement}
+                        actualHasMesh={actualHasMesh}
+                        setActualHasMesh={setActualHasMesh}
+                        actualHasFoil={actualHasFoil}
+                        setActualHasFoil={setActualHasFoil}
                     />
                 )}
                 {activeTab === 'extra' && (
@@ -2163,6 +2207,10 @@ export default function WorkerOrdersPage({ isHistory = false }) {
                         setActualSandM3={setActualSandM3}
                         actualCement={actualCement}
                         setActualCement={setActualCement}
+                        actualHasMesh={actualHasMesh}
+                        setActualHasMesh={setActualHasMesh}
+                        actualHasFoil={actualHasFoil}
+                        setActualHasFoil={setActualHasFoil}
                         onReopen={handleReopen}
                         isReanalyzing={isReanalyzing}
                         onReanalyze={handleReanalyzeOCR}

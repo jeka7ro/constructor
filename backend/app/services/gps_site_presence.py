@@ -347,6 +347,8 @@ def _dispatch_group_whatsapp_async(
     next_est_km: Optional[float] = None,
     next_drive_minutes: Optional[int] = None,
     next_eta_hhmm: str = "",
+    missing_real_data: bool = False,
+    missing_site_photos: bool = False,
 ):
     if not _is_prod_whatsapp_allowed():
         logger.info(f"[GPS WA] Skipped non-production auto-alert ({event_type}, crane={is_crane}) for {client_name}")
@@ -390,6 +392,8 @@ def _dispatch_group_whatsapp_async(
                 next_est_km=next_est_km,
                 next_drive_minutes=next_drive_minutes,
                 next_eta_hhmm=next_eta_hhmm,
+                missing_real_data=missing_real_data,
+                missing_site_photos=missing_site_photos,
             )
         except Exception as exc:
             logger.warning(f"Async GPS WhatsApp dispatch error: {exc}")
@@ -1112,6 +1116,34 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                         raw_drv = raw_drv / ratio
                     next_drv_min = max(5, int(round(raw_drv)))
                     next_eta = _hm_from_ts(now_ts + next_drv_min * 60.0)
+            # Check if team leader left the site without entering real data or site/truck photos
+            missing_real_data = False
+            missing_site_photos = False
+            if event_type == "departed" and not is_crane_evt:
+                try:
+                    has_real_m2 = float(getattr(wo, "actual_surface_m2", 0) or 0) > 0
+                    has_real_cm = float(getattr(wo, "actual_thickness_cm", 0) or 0) > 0
+                    has_real_sand = (
+                        float(getattr(wo, "actual_sand_quantity", 0) or 0) > 0
+                        or float(getattr(wo, "ai_sand_kg", 0) or 0) > 0
+                    )
+                    missing_real_data = not (has_real_m2 and has_real_cm and has_real_sand)
+                    photo_row = db.execute(
+                        sqlt("""
+                            SELECT
+                                COUNT(*) FILTER (WHERE photo_type = 'completion') AS comp_cnt,
+                                COUNT(*) FILTER (WHERE photo_type = 'machine_computer') AS mach_cnt
+                            FROM saas_app.work_order_photos
+                            WHERE work_order_id = :wid
+                        """),
+                        {"wid": str(wo.id)},
+                    ).fetchone()
+                    comp_cnt = int(photo_row[0] or 0) if photo_row else 0
+                    mach_cnt = int(photo_row[1] or 0) if photo_row else 0
+                    missing_site_photos = (comp_cnt < 1) or (mach_cnt < 1)
+                except Exception as _chk_exc:
+                    logger.warning(f"Missing real data/photo check error for {wo.id}: {_chk_exc}")
+
             _dispatch_group_whatsapp_async(
                 target_id=target_group,
                 event_type=event_type,
@@ -1147,6 +1179,8 @@ def evaluate_today_site_presence(db, live_telemetry: Optional[dict] = None, allo
                 next_est_km=next_km,
                 next_drive_minutes=next_drv_min,
                 next_eta_hhmm=next_eta,
+                missing_real_data=missing_real_data,
+                missing_site_photos=missing_site_photos,
             )
 
     return get_today_presence_snapshot()

@@ -706,6 +706,9 @@ class CloseOrderPayload(BaseModel):
     actual_surface_m2: Optional[float] = None
     actual_thickness_cm: Optional[float] = None
     actual_sand_quantity: Optional[float] = None
+    actual_cement_kg: Optional[float] = None
+    actual_has_mesh: Optional[bool] = None
+    actual_has_foil: Optional[bool] = None
 
 
 @router.post("/{order_id}/close")
@@ -751,6 +754,30 @@ def close_order(
         wo.actual_thickness_cm = payload.actual_thickness_cm
     if payload.actual_sand_quantity is not None:
         wo.actual_sand_quantity = payload.actual_sand_quantity
+    if payload.actual_cement_kg is not None:
+        wo.ai_cement_kg = payload.actual_cement_kg
+    if payload.actual_has_mesh is not None or payload.actual_has_foil is not None:
+        prices_copy = dict(wo.prices or {})
+        inv_copy = dict(prices_copy.get("invoice") or {})
+        if payload.actual_has_mesh is not None:
+            inv_copy["has_mesh"] = bool(payload.actual_has_mesh)
+        if payload.actual_has_foil is not None:
+            inv_copy["has_foil"] = bool(payload.actual_has_foil)
+        if "has_duramint" not in inv_copy:
+            inv_copy["has_duramint"] = True
+        prices_copy["invoice"] = inv_copy
+        wo.prices = prices_copy
+        if isinstance(wo.volumes, list) and wo.volumes:
+            new_vols = []
+            for v in wo.volumes:
+                v_copy = dict(v) if isinstance(v, dict) else v
+                if isinstance(v_copy, dict):
+                    if payload.actual_has_mesh is not None:
+                        v_copy["has_mesh"] = bool(payload.actual_has_mesh)
+                    if payload.actual_has_foil is not None:
+                        v_copy["has_foil"] = bool(payload.actual_has_foil)
+                new_vols.append(v_copy)
+            wo.volumes = new_vols
     wo.status = "completed"
     wo.updated_at = datetime.utcnow()
 

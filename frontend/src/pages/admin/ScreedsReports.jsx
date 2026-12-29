@@ -1630,10 +1630,6 @@ export default function ScreedsReports() {
                         <h1 className="text-[24px] font-black text-slate-900 dark:text-slate-100 tracking-tight leading-none">
                             {t('reports.company_analysis', 'Rapoarte & Analitică Inteligentă')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[13px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                            Live
-                        </span>
                     </div>
                     <p className="text-[13.5px] font-semibold text-slate-500 dark:text-slate-400 mt-1">
                         {t('reports.company_analysis_desc', 'Monitorizare centralizată, evoluție cumulată, hartă termică pe echipe și analiză comparativă')}

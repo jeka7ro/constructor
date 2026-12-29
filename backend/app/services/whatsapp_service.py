@@ -1302,6 +1302,8 @@ def send_gps_site_presence_whatsapp(
     next_est_km=None,
     next_drive_minutes=None,
     next_eta_hhmm: str = "",
+    missing_real_data: bool = False,
+    missing_site_photos: bool = False,
 ) -> bool:
     """
     Sends a compact Romanian WhatsApp notification to the internal group when a chape team
@@ -1506,12 +1508,24 @@ def send_gps_site_presence_whatsapp(
             elif est_m2_str:
                 surf_line = f"\n📐 *{est_m2_str} m² est.*"
 
-            dep_prefix = f"{team_dot}✅" if team_color else "✅"
+            missing_parts = []
+            if missing_real_data:
+                missing_parts.append("datele reale (m² / cm / nisip)")
+            if missing_site_photos:
+                missing_parts.append("pozele de pe șantier / display camion")
+            missing_warning_line = (
+                f"\n🔴 *ATENȚIE ȘEF ECHIPĂ: Nu ați introdus {' și '.join(missing_parts)}!*"
+                if missing_parts
+                else ""
+            )
+
+            dep_prefix = f"{team_dot}🔴" if missing_parts else (f"{team_dot}✅" if team_color else "✅")
             body = (
                 f"{dep_prefix} *{team_headline} a plecat de pe șantier*{seq_suffix}\n"
                 f"{client_addr_line}"
                 f"{surf_line}"
                 f"{time_line}"
+                f"{missing_warning_line}"
                 f"{phone_line}"
                 f"{links_block}"
                 f"{next_client_block}"

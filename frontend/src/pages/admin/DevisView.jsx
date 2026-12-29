@@ -656,10 +656,16 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
                     <div className="pb-5 sm:pb-7 print:px-8">
                         <div className="w-full">
                             <div className="px-3 sm:px-8 space-y-1.5 pb-1.5 print:px-0">
-                                <div className="grid grid-cols-12 gap-2 sm:gap-4 px-2 sm:px-4 py-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                {/* Mobile header (< sm, hidden in print) */}
+                                <div className="flex sm:hidden print:hidden items-center justify-between px-2.5 py-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                    <span>{T.desc}</span>
+                                    <span>{T.total}</span>
+                                </div>
+                                {/* Desktop & Print 5-column header */}
+                                <div className="hidden sm:grid print:grid grid-cols-12 gap-3 sm:gap-4 px-2 sm:px-4 py-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
                                     <div className="col-span-5">{T.desc}</div>
-                                    <div className="col-span-2 text-center">{T.qty}</div>
-                                    <div className="col-span-1 text-center">{T.unit}</div>
+                                    <div className="col-span-1 text-center">{T.qty}</div>
+                                    <div className="col-span-2 text-center">{T.unit}</div>
                                     <div className="col-span-2 text-right">{T.pu}</div>
                                     <div className="col-span-2 text-right">{T.total}</div>
                                 </div>
@@ -670,20 +676,35 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
                                          </div>
                                      ) : item.isSubtotal ? (
                                         <div key={i} className="grid grid-cols-12 gap-2 sm:gap-4 px-3 sm:px-5 py-2 bg-slate-100/80 rounded-xl border border-slate-200/80 items-center break-inside-avoid pdf-avoid-break my-1 font-bold">
-                                            <div className="col-span-9 sm:col-span-10 text-right pr-2 text-slate-600 text-xs sm:text-sm font-semibold uppercase tracking-wider">
+                                            <div className="col-span-8 sm:col-span-10 text-right pr-2 text-slate-600 text-xs sm:text-sm font-semibold uppercase tracking-wider">
                                                 {item.subtotalLabel} :
                                             </div>
-                                            <div className="col-span-3 sm:col-span-2 text-right text-slate-900 text-xs sm:text-sm font-black whitespace-nowrap">
+                                            <div className="col-span-4 sm:col-span-2 text-right text-slate-900 text-xs sm:text-sm font-black whitespace-nowrap tabular-nums">
                                                 {(item.subtotalAmount || 0).toFixed(2)} €
                                             </div>
                                         </div>
                                     ) : (
-                                    <div key={i} className="grid grid-cols-12 gap-2 sm:gap-4 px-2.5 sm:px-4 py-2.5 sm:py-3 bg-slate-50 rounded-xl border border-slate-100 items-center break-inside-avoid pdf-avoid-break">
-                                        <div className="col-span-5 text-slate-700 font-medium text-xs sm:text-sm">{item.desc}</div>
-                                        <div className="col-span-2 text-center text-slate-600 font-medium text-xs sm:text-sm tabular-nums">{item.qty}</div>
-                                        <div className="col-span-1 text-center text-slate-500 font-bold text-[9px] sm:text-[10px] uppercase">{item.unit}</div>
-                                        <div className="col-span-2 text-right text-slate-600 text-xs sm:text-sm tabular-nums whitespace-nowrap">{item.price.toFixed(2)}</div>
-                                        <div className="col-span-2 text-right font-bold text-slate-800 text-xs sm:text-sm tabular-nums whitespace-nowrap">{(item.qty * item.price).toFixed(2)}</div>
+                                    <div key={i} className="bg-slate-50 rounded-xl border border-slate-100 break-inside-avoid pdf-avoid-break">
+                                        {/* Mobile stacked card row (< sm, hidden in print) — zero overlap on FORFAIT / large prices */}
+                                        <div className="flex sm:hidden print:hidden items-center justify-between gap-3 px-3 py-2.5">
+                                            <div className="min-w-0 flex-1">
+                                                <div className="text-slate-800 font-semibold text-[13px] leading-snug break-words">{item.desc}</div>
+                                                <div className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">
+                                                    {item.qty} <span className="uppercase">{item.unit}</span> × {item.price.toFixed(2)} €
+                                                </div>
+                                            </div>
+                                            <div className="shrink-0 text-right font-black text-slate-900 text-[13.5px] tabular-nums whitespace-nowrap">
+                                                {(item.qty * item.price).toFixed(2)} €
+                                            </div>
+                                        </div>
+                                        {/* Desktop & Print 5-column row */}
+                                        <div className="hidden sm:grid print:grid grid-cols-12 gap-3 sm:gap-4 px-2.5 sm:px-4 py-2.5 sm:py-3 items-center">
+                                            <div className="col-span-5 text-slate-700 font-medium text-xs sm:text-sm min-w-0 break-words">{item.desc}</div>
+                                            <div className="col-span-1 text-center text-slate-600 font-medium text-xs sm:text-sm tabular-nums whitespace-nowrap">{item.qty}</div>
+                                            <div className="col-span-2 text-center text-slate-500 font-bold text-[10px] uppercase whitespace-nowrap">{item.unit}</div>
+                                            <div className="col-span-2 text-right text-slate-600 text-xs sm:text-sm tabular-nums whitespace-nowrap">{item.price.toFixed(2)}</div>
+                                            <div className="col-span-2 text-right font-bold text-slate-800 text-xs sm:text-sm tabular-nums whitespace-nowrap">{(item.qty * item.price).toFixed(2)}</div>
+                                        </div>
                                     </div>
                                     )
                                 ))}

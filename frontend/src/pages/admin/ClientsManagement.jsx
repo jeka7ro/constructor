@@ -537,10 +537,6 @@ export default function ClientsManagement() {
                         <h1 className="text-[26px] font-black text-slate-900 dark:text-white tracking-tight">
                             {t('nav.clients', 'Clients')}
                         </h1>
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[13.5px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                            Live
-                        </span>
                         <span className="px-3 py-1 rounded-full text-[13.5px] font-extrabold bg-sky-500/15 text-[color:var(--tenant-bg)] border border-sky-500/25 tabular-nums">
                             {filteredClients.length}
                         </span>

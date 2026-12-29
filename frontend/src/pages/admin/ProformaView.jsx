@@ -292,10 +292,14 @@ export default function ProformaView({ workOrderData = null, config = null, work
                 </div>
 
                 <div className="space-y-2 mb-12">
-                    <div className="grid grid-cols-12 gap-4 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                        <div className="col-span-5">{tL('desc')}</div>
-                        <div className={isInvoiceView ? "col-span-1 text-center" : "col-span-2 text-center"}>{tL('qty')}</div>
-                        <div className="col-span-1 text-center">{tL('unit', 'UNITÉ')}</div>
+                    <div className="flex sm:hidden print:hidden items-center justify-between px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                        <span>{tL('desc')}</span>
+                        <span>{isInvoiceView ? tL('subtotal_eur', 'Sous-total (EUR)') : tL('amount', 'Montant')}</span>
+                    </div>
+                    <div className="hidden sm:grid print:grid grid-cols-12 gap-3 sm:gap-4 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                        <div className={isInvoiceView ? "col-span-4" : "col-span-5"}>{tL('desc')}</div>
+                        <div className="col-span-1 text-center">{tL('qty')}</div>
+                        <div className="col-span-2 text-center">{tL('unit', 'UNITÉ')}</div>
                         <div className="col-span-2 text-right">{tL('price')}</div>
                         {isInvoiceView && <div className="col-span-1 text-right">TVA</div>}
                         <div className="col-span-2 text-right">{isInvoiceView ? tL('subtotal_eur', 'Sous-total (EUR)') : tL('amount', 'Montant')}</div>
@@ -307,31 +311,46 @@ export default function ProformaView({ workOrderData = null, config = null, work
                             </div>
                         ) : item.isSubtotal ? (
                             <div key={item.id || idx} className="grid grid-cols-12 gap-2 sm:gap-4 px-3 sm:px-5 py-2.5 bg-slate-100/80 rounded-xl border border-slate-200/80 items-center break-inside-avoid my-1.5 font-bold">
-                                <div className="col-span-9 sm:col-span-10 text-right pr-2 text-slate-600 text-xs sm:text-sm font-semibold uppercase tracking-wider">
+                                <div className="col-span-8 sm:col-span-10 text-right pr-2 text-slate-600 text-xs sm:text-sm font-semibold uppercase tracking-wider">
                                     {item.subtotalLabel} :
                                 </div>
-                                <div className="col-span-3 sm:col-span-2 text-right text-slate-900 text-xs sm:text-sm font-black whitespace-nowrap">
+                                <div className="col-span-4 sm:col-span-2 text-right text-slate-900 text-xs sm:text-sm font-black whitespace-nowrap tabular-nums">
                                     {Number(item.subtotalAmount || 0).toFixed(2)} EUR
                                 </div>
                             </div>
                         ) : (
-                        <div key={item.id || idx} className="grid grid-cols-12 gap-4 px-5 py-4 bg-slate-50 rounded-2xl border border-slate-100 items-center break-inside-avoid mt-1">
-                            <div className="col-span-5">
-                                <p className="font-medium text-slate-800 text-sm">{item.desc}</p>
-                                {idx === 0 && (wo.site_name || wo.site_address) && (
-                                    <div className="mt-2 text-xs text-slate-500">
-                                        <span className="font-semibold">{tL('address')} (Chantier):</span>{' '}
-                                        {wo.site_name && <span>{wo.site_name}</span>}
-                                        {wo.site_name && wo.site_address && <span> - </span>}
-                                        {wo.site_address && <span>{wo.site_address}</span>}
-                                    </div>
-                                )}
+                        <div key={item.id || idx} className="bg-slate-50 rounded-2xl border border-slate-100 break-inside-avoid mt-1">
+                            {/* Mobile stacked row (< sm, hidden in print) */}
+                            <div className="flex sm:hidden print:hidden items-center justify-between gap-3 px-3.5 py-3">
+                                <div className="min-w-0 flex-1">
+                                    <p className="font-semibold text-slate-800 text-[13px] leading-snug break-words">{item.desc}</p>
+                                    <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">
+                                        {item.qty} <span className="uppercase">{item.unit || 'm²'}</span> × {Number(item.price).toFixed(2)} €{isInvoiceView ? ` · TVA ${vatRate > 0 ? `${vatRate}%` : '0%'}` : ''}
+                                    </p>
+                                </div>
+                                <div className="shrink-0 text-right font-black text-slate-900 text-[13.5px] tabular-nums whitespace-nowrap">
+                                    {(item.qty * item.price).toFixed(2)} €
+                                </div>
                             </div>
-                            <div className={isInvoiceView ? "col-span-1 text-center text-slate-600 font-medium text-sm" : "col-span-2 text-center text-slate-600 font-medium text-sm"}>{item.qty}</div>
-                            <div className="col-span-1 text-center text-slate-500 font-bold text-[10px] uppercase">{item.unit || 'm²'}</div>
-                            <div className="col-span-2 text-right text-slate-600 text-sm">{Number(item.price).toFixed(2)}</div>
-                            {isInvoiceView && <div className="col-span-1 text-right text-slate-600 text-sm">{vatRate > 0 ? `${vatRate}%` : '0,0%'}</div>}
-                            <div className="col-span-2 text-right font-bold text-slate-800 text-sm">{(item.qty * item.price).toFixed(2)}</div>
+                            {/* Desktop & Print row */}
+                            <div className="hidden sm:grid print:grid grid-cols-12 gap-3 sm:gap-4 px-5 py-4 items-center">
+                                <div className={isInvoiceView ? "col-span-4 min-w-0" : "col-span-5 min-w-0"}>
+                                    <p className="font-medium text-slate-800 text-sm break-words">{item.desc}</p>
+                                    {idx === 0 && (wo.site_name || wo.site_address) && (
+                                        <div className="mt-2 text-xs text-slate-500">
+                                            <span className="font-semibold">{tL('address')} (Chantier):</span>{' '}
+                                            {wo.site_name && <span>{wo.site_name}</span>}
+                                            {wo.site_name && wo.site_address && <span> - </span>}
+                                            {wo.site_address && <span>{wo.site_address}</span>}
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="col-span-1 text-center text-slate-600 font-medium text-sm tabular-nums whitespace-nowrap">{item.qty}</div>
+                                <div className="col-span-2 text-center text-slate-500 font-bold text-[10px] uppercase whitespace-nowrap">{item.unit || 'm²'}</div>
+                                <div className="col-span-2 text-right text-slate-600 text-sm tabular-nums whitespace-nowrap">{Number(item.price).toFixed(2)}</div>
+                                {isInvoiceView && <div className="col-span-1 text-right text-slate-600 text-sm tabular-nums whitespace-nowrap">{vatRate > 0 ? `${vatRate}%` : '0,0%'}</div>}
+                                <div className="col-span-2 text-right font-bold text-slate-800 text-sm tabular-nums whitespace-nowrap">{(item.qty * item.price).toFixed(2)}</div>
+                            </div>
                         </div>
                         )
                     ))}
