@@ -976,13 +976,13 @@ def send_admin_date_confirmed_whatsapp(
     client_reply_text: str = None
 ) -> bool:
     """
-    Sends a clear notification to the company WhatsApp group when a client confirms
+    Sends a clear notification to the dedicated Devis/Clients WhatsApp group when a client confirms
     the scheduled work date (either via the confirmation link or via an affirmative reply to a reminder).
     Never uses UUID fallbacks.
     """
     instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
     api_token = os.getenv("ULTRAMSG_API_TOKEN")
-    target_id = os.getenv("WHATSAPP_ADMIN_GROUP_ID", "120363427568793073@g.us")
+    target_id = os.getenv("WHATSAPP_DEVIS_GROUP_ID", "120363413844142419@g.us")
 
     if not instance_id or not api_token or not target_id or not wo:
         return False
@@ -1076,12 +1076,12 @@ def send_admin_reminder_issue_whatsapp(
     source: str = "whatsapp"
 ) -> bool:
     """
-    Sends a clear alert to the company WhatsApp group when a client requests
+    Sends a clear alert to the dedicated Devis/Clients WhatsApp group when a client requests
     a reschedule (with desired date) or cancellation in response to a reminder.
     """
     instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
     api_token = os.getenv("ULTRAMSG_API_TOKEN")
-    target_id = os.getenv("WHATSAPP_ADMIN_GROUP_ID", "120363427568793073@g.us")
+    target_id = os.getenv("WHATSAPP_DEVIS_GROUP_ID", "120363413844142419@g.us")
 
     if not instance_id or not api_token or not target_id or not wo:
         return False

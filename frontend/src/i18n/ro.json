@@ -2432,6 +2432,7 @@
     "cui": "număr de TVA",
     "vies_hint": "Introduceți numărul de completat automat.",
     "email_invalid": "Vă rugăm să introduceți o adresă de e-mail validă (ex: contact@domaine.com)",
+    "phone_invalid": "Vă rugăm să introduceți un număr de telefon valid (8–15 cifre, ex: +32 470 12 34 56).",
     "name": "Nume Client",
     "search_vies": "Cauta firma in VIES",
     "search_kbo": "Caută în BCE (Belgia)",

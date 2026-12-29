@@ -576,11 +576,11 @@ def confirm_work_order(
         except Exception as e:
             print(f"Eroare scheduling order confirmation email: {e}")
 
-    # Send instant confirmation alert to company WhatsApp group (Davide Chape APP)
+    # Send instant confirmation alert to dedicated Devis/Clients WhatsApp group (Devize Davide Chape)
     try:
         import os
-        admin_group_id = os.getenv("WHATSAPP_ADMIN_GROUP_ID", "120363427568793073@g.us")
-        if admin_group_id:
+        devis_group_id = os.getenv("WHATSAPP_DEVIS_GROUP_ID", "120363413844142419@g.us")
+        if devis_group_id:
             from app.services.whatsapp_service import send_admin_quote_confirmed_whatsapp
             site_addr = getattr(wo, 'site_address', '') or ''
             date_str = wo.start_date.strftime("%d/%m/%Y") if wo.start_date else None
@@ -608,7 +608,7 @@ def confirm_work_order(
 
             background_tasks.add_task(
                 send_admin_quote_confirmed_whatsapp,
-                target_id=admin_group_id,
+                target_id=devis_group_id,
                 client_name=wo.client_name or "Client",
                 client_phone=wo.client_phone or "",
                 quote_number=wo.quote_number or f"DEV-{wo.id}",
@@ -919,16 +919,16 @@ def post_public_work_order_message(
     except Exception as e:
         logger.warning(f"Auto-confirmation/issue check on client chat message failed: {e}")
     
-    # Forward notification to company WhatsApp group ONLY if it wasn't already handled as a date confirmation or reschedule/cancel alert
+    # Forward notification to dedicated Devis/Clients WhatsApp group ONLY if it wasn't already handled as a date confirmation or reschedule/cancel alert
     if not handled_reminder_action:
         try:
-            admin_group_id = os.getenv("WHATSAPP_ADMIN_GROUP_ID", "120363427568793073@g.us")
-            if admin_group_id:
+            devis_group_id = os.getenv("WHATSAPP_DEVIS_GROUP_ID", "120363413844142419@g.us")
+            if devis_group_id:
                 from app.services.whatsapp_service import send_admin_client_message_whatsapp
                 client_phone = getattr(wo, 'client_phone', None) or (wo.client.phone if getattr(wo, 'client', None) else "")
                 client_lang = getattr(wo, 'client_language', None) or 'fr'
                 send_admin_client_message_whatsapp(
-                    target_id=admin_group_id,
+                    target_id=devis_group_id,
                     client_name=wo.client_name or (wo.client.name if getattr(wo, 'client', None) else "Client"),
                     client_phone=client_phone,
                     message_text=payload.message,

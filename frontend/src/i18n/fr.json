@@ -2447,6 +2447,7 @@
     "cui": "Numéro de TVA",
     "vies_not_found": "L'entreprise n'a pas été trouvée. Vérifiez le code TVA.",
     "email_invalid": "Veuillez entrer une adresse email valide (ex: contact@domaine.com)",
+    "phone_invalid": "Veuillez entrer un numéro de téléphone valide (8 à 15 chiffres, ex: +32 470 12 34 56).",
     "name": "Nom du Client",
     "search_vies": "Rechercher entreprise dans VIES",
     "search_kbo": "Rechercher dans BCE (Belgique)",

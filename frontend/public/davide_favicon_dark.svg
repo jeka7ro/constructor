@@ -1,0 +1,30 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgDark" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A1A1E" />
+      <stop offset="50%" stop-color="#0D0D10" />
+      <stop offset="100%" stop-color="#050507" />
+    </linearGradient>
+    <radialGradient id="subtleGlow" cx="50%" cy="46%" r="50%">
+      <stop offset="0%" stop-color="#F7CA31" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#F7CA31" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="dcGold" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE680" />
+      <stop offset="45%" stop-color="#F7CA31" />
+      <stop offset="100%" stop-color="#D9A112" />
+    </linearGradient>
+    <filter id="goldShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#F7CA31" flood-opacity="0.22" />
+    </filter>
+  </defs>
+
+  <!-- Full-bleed sleek black canvas (masks cleanly to iOS squircle, Android circle, or browser tab square) -->
+  <rect width="512" height="512" fill="url(#bgDark)" />
+  <rect width="512" height="512" fill="url(#subtleGlow)" />
+
+  <!-- Exact official Davide Chape DC monogram (35.77 x 34.64 -> scaled 9.6x = 343.4 x 332.5, centered cleanly) -->
+  <g transform="translate(84.3, 81.7) scale(9.6)" filter="url(#goldShadow)">
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M0 35.4037C0.544438 35.4528 1.096 35.4779 1.65356 35.4779C9.96432 35.4779 16.9414 29.9075 18.8752 22.3854C20.7346 29.8857 27.4604 35.3908 35.7692 35.3908V31.6486C35.1493 31.6486 34.5392 31.6068 33.9416 31.5258V31.5485C27.2715 30.7332 22.1055 25.0495 22.1055 18.1592C22.1055 11.2689 27.2715 5.5852 33.9416 4.76993V4.79216C34.5392 4.71121 35.1493 4.66939 35.7692 4.66939V0.8403C27.4594 0.8403 20.7331 6.40932 18.8745 13.9301C16.9398 6.40922 9.96341 0.840088 1.65356 0.840088C1.096 0.840088 0.544438 0.86516 0 0.914212V35.4037ZM3.8293 31.5482C10.4994 30.733 15.6653 25.0493 15.6653 18.159C15.6653 11.2687 10.4994 5.58498 3.8293 4.76972V31.5482Z" fill="url(#dcGold)"/>
+  </g>
+</svg>

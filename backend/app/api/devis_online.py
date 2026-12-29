@@ -578,11 +578,12 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
     # Notificari pentru Admin
     def send_alerts_to_admins():
         # 1. Send instant notification to company WhatsApp group (Davide Chape APP) FIRST
-        admin_group_id = os.getenv("WHATSAPP_ADMIN_GROUP_ID", "120363427568793073@g.us")
-        if admin_group_id:
+        # Send to dedicated Devis/Clients WhatsApp group ("Devize Davide Chape")
+        devis_group_id = os.getenv("WHATSAPP_DEVIS_GROUP_ID", "120363413844142419@g.us")
+        if devis_group_id:
             try:
                 send_admin_new_quote_whatsapp(
-                    target_id=admin_group_id,
+                    target_id=devis_group_id,
                     client_name=saved_client_name,
                     client_phone=saved_client_phone,
                     proforma_url=proforma_url,

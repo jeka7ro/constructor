@@ -1,5 +1,14 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 16:15 — Separare grup WhatsApp `Devize Davide Chape` + Traduceri `phone_invalid` / `email_invalid` în 5 limbi (FR/NL/EN/RO/DE)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/devis_online.py`, `backend/app/api/public_work_orders.py`, `backend/app/services/whatsapp_service.py`: rutat toate alertele de devize noi online, confirmări deviz/dată, reprogramări/anulări și mesaje chat clienți pe noul grup dedicat **`Devize Davide Chape`** (`WHATSAPP_DEVIS_GROUP_ID`, default `120363413844142419@g.us`). Grupul vechi **`Davide Chape APP`** (`120363427568793073@g.us`) păstrează exclusiv GPS echipe, logistică/nisip, pontaje și rezumatul zilnic de la 16:00.
+  - `frontend/src/i18n/{nl,en,fr,ro,de}.json`: adăugat cheia `clients.phone_invalid` și corectat `clients.email_invalid` în toate cele 5 limbi (pentru validarea din `PublicCalculator.jsx` semnalată de Jordi pe NL).
+- **Fișiere:** `backend/app/api/devis_online.py`, `backend/app/api/public_work_orders.py`, `backend/app/services/whatsapp_service.py`, `frontend/src/i18n/{nl,en,fr,ro,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + verificare grep separare grupuri PASS.
+
 ### 2026-12-29 15:54 — 3 corecții raportate de Jordi (`PublicCalculator` + Printare `WorkOrderConfirm`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
