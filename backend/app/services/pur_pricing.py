@@ -28,7 +28,7 @@ _PUR_COL_LOCK = threading.Lock()
 
 
 def ensure_pur_matrix_column(db) -> None:
-    """Idempotently ensure saas_app.pricing_settings.pur_price_matrix JSONB exists."""
+    """Idempotently ensure saas_app.pricing_settings.pur_price_matrix JSONB exists (zero-lock check first)."""
     global _PUR_COL_ENSURED
     if _PUR_COL_ENSURED:
         return
@@ -36,6 +36,16 @@ def ensure_pur_matrix_column(db) -> None:
         if _PUR_COL_ENSURED:
             return
         try:
+            exists = db.execute(
+                sqlt(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_schema = 'saas_app' AND table_name = 'pricing_settings' "
+                    "AND column_name = 'pur_price_matrix' LIMIT 1"
+                )
+            ).fetchone()
+            if exists:
+                _PUR_COL_ENSURED = True
+                return
             db.execute(
                 sqlt("ALTER TABLE saas_app.pricing_settings ADD COLUMN IF NOT EXISTS pur_price_matrix JSONB")
             )

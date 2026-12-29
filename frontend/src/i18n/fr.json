@@ -1359,7 +1359,9 @@
     "thickness_min": "L'épaisseur minimale est de 5 cm.",
     "surface_required": "La surface est obligatoire.",
     "address_required": "L'adresse du chantier est obligatoire.",
-    "generic": "Une erreur est survenue. Veuillez réessayer."
+    "generic": "Une erreur est survenue. Veuillez réessayer.",
+    "isolation_type_required": "Veuillez choisir un type d'isolation.",
+    "thickness_required": "L'épaisseur est obligatoire."
   },
   "admin": {
     "chat_with_client": "Chat avec le client",
@@ -3361,7 +3363,18 @@
     "duramint_always_included": "Toujours inclus",
     "pur_desc": "Mousse polyuréthane projetée",
     "eps_desc": "Polystyrène expansé",
-    "add_surface": "Ajouter une autre surface"
+    "add_surface": "Ajouter une autre surface",
+    "choose_service_sub": "La chape et l’isolation étant exécutées à des dates différentes, choisissez la prestation pour ce devis.",
+    "service_type_label": "Prestation",
+    "isolation_choose": "Type d'isolation",
+    "add_isolation": "Ajouter une autre isolation",
+    "isolation_n": "Isolation {{n}}",
+    "chape_n": "Chape {{n}}",
+    "step_details": "Détails",
+    "step_address": "Adresse",
+    "step_date": "Date",
+    "step_contact": "Contact",
+    "step_photos": "Photos"
   },
   "planning": {
     "cannot_complete_future": "Vous ne pouvez pas terminer un travail dans le futur.",

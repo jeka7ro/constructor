@@ -25,6 +25,14 @@ class IsolationItem(BaseModel):
     type: str = "pur"
     surface: float
     thickness: float
+    isolation_pur_aspiration: bool = False
+    isolation_pur_niveller: bool = False
+    isolation_pur_poncage: bool = False
+    isolation_pur_protection: bool = False
+    pur_aspiration: Optional[bool] = None
+    pur_niveller: Optional[bool] = None
+    pur_poncage: Optional[bool] = None
+    pur_protection: Optional[bool] = None
 
 class CalculatorSubmitRequest(BaseModel):
     domain: Optional[str] = None
@@ -67,6 +75,16 @@ class CalculatorSubmitRequest(BaseModel):
     # Custom source override (e.g. 'we-r' for Jordi)
     source: Optional[str] = None
 
+    # ── Legacy Isolation (PUR / EPS) ──
+    needs_isolation: bool = False
+    isolation_type: Optional[str] = None  # 'pur' or 'eps'
+    isolation_surface: Optional[float] = None
+    isolation_thickness: Optional[float] = None
+    isolation_pur_aspiration: bool = False
+    isolation_pur_niveller: bool = False
+    isolation_pur_poncage: bool = False
+    isolation_pur_protection: bool = False
+
 @router.get("/config")
 def get_calculator_config(domain: Optional[str] = None, slug: Optional[str] = None, db: Session = Depends(get_db)):
     """Fetch public pricing and UI config for the calculator."""
@@ -76,11 +94,15 @@ def get_calculator_config(domain: Optional[str] = None, slug: Optional[str] = No
     
     pricing_data = {}
     if pricing:
+        from app.services.pur_pricing import normalize_pur_matrix, read_setting_pur_matrix
+        _saved_pur_matrix = read_setting_pur_matrix(db, pricing.id)
         pricing_data = {
             "base_price_sqm": pricing.base_price_sqm,
             "base_price_sqm_large": pricing.base_price_sqm_large,
             "base_large_threshold_sqm": pricing.base_large_threshold_sqm,
             "extra_thickness_price_per_cm": pricing.extra_thickness_price_per_cm,
+            "extra_thickness_price_per_cm_large": pricing.extra_thickness_price_per_cm_large,
+            "extra_thickness_large_threshold_sqm": pricing.extra_thickness_large_threshold_sqm,
             "standard_thickness_cm": pricing.standard_thickness_cm,
             "plastic_foil_price_sqm": pricing.plastic_foil_price_sqm,
             "metal_mesh_price_sqm": pricing.metal_mesh_price_sqm,
@@ -91,6 +113,23 @@ def get_calculator_config(domain: Optional[str] = None, slug: Optional[str] = No
             "vat_legal_entity": pricing.vat_legal_entity,
             "vat_physical_new": pricing.vat_physical_new,
             "vat_physical_repair": pricing.vat_physical_repair,
+            # ── PUR pricing ──
+            "pur_base_price_3cm": pricing.pur_base_price_3cm,
+            "pur_step_price_up_to_10cm": pricing.pur_step_price_up_to_10cm,
+            "pur_extra_price_above_10cm": pricing.pur_extra_price_above_10cm,
+            "pur_minimum_execution_price": pricing.pur_minimum_execution_price,
+            "pur_surface_discount_step": pricing.pur_surface_discount_step,
+            "pur_opt_aspiration": pricing.pur_opt_aspiration if _saved_pur_matrix is not None else 1.45,
+            "pur_opt_niveller": pricing.pur_opt_niveller if _saved_pur_matrix is not None else 2.00,
+            "pur_opt_poncage": pricing.pur_opt_poncage if _saved_pur_matrix is not None else 1.00,
+            "pur_opt_protection": pricing.pur_opt_protection,
+            "pur_price_matrix": normalize_pur_matrix(_saved_pur_matrix),
+            "is_pur_aspiration_mandatory": pricing.is_pur_aspiration_mandatory,
+            "is_pur_niveller_mandatory": pricing.is_pur_niveller_mandatory,
+            "is_pur_poncage_mandatory": pricing.is_pur_poncage_mandatory,
+            "is_pur_protection_mandatory": pricing.is_pur_protection_mandatory,
+            # ── EPS pricing ──
+            "eps_volume_thresholds": pricing.eps_volume_thresholds or [],
         }
 
     return {
@@ -175,6 +214,89 @@ def get_driving_distance_km(origin: str, destination: str) -> float:
         print(f"Error calculating distance: {e}")
     return 0.0
 
+def _build_volumes(payload: CalculatorSubmitRequest) -> list:
+    """Build volumes array: Chape OR Isolation PUR/EPS (never dummy 0 m² rows)."""
+    volumes = []
+
+    valid_surfaces = [s for s in (payload.surfaces or []) if float(s.surface or 0) > 0]
+    if valid_surfaces:
+        has_multiple_chape = len(valid_surfaces) > 1
+        for idx, surf in enumerate(valid_surfaces):
+            label = surf.label
+            if not label or label in ["1", "2", "3", "4", "5", "Chape", "Șapă", "sapa"] or label.lower().startswith("chape") or label.lower().startswith("șapă") or label.lower().startswith("sapa"):
+                label = f"Chape {idx + 1}" if has_multiple_chape else "Chape"
+            volumes.append({
+                "label": label,
+                "quantity": surf.surface,
+                "unit": "m²",
+                "thickness": surf.thickness,
+                "has_foil": surf.has_foil,
+                "has_mesh": surf.has_mesh,
+                "has_duramint": surf.has_duramint
+            })
+    elif payload.surface and float(payload.surface or 0) > 0:
+        volumes.append({
+            "label": "Chape",
+            "quantity": payload.surface,
+            "unit": "m²",
+            "thickness": payload.thickness,
+            "has_foil": payload.has_foil,
+            "has_mesh": payload.has_mesh,
+            "has_duramint": payload.has_duramint
+        })
+
+    valid_isolations = [i for i in (payload.isolations or []) if float(i.surface or 0) > 0]
+    if valid_isolations:
+        pur_count = sum(1 for i in valid_isolations if i.type == "pur")
+        eps_count = sum(1 for i in valid_isolations if i.type == "eps")
+        total_iso = len(valid_isolations)
+        pur_idx = 0
+        eps_idx = 0
+        for idx, iso in enumerate(valid_isolations):
+            iso_vol = {
+                "quantity": iso.surface,
+                "thickness": iso.thickness or 3,
+            }
+            if iso.type == "pur":
+                pur_idx += 1
+                lbl = f"Isolation PUR {pur_idx}" if pur_count > 1 else ("Isolation PUR 1" if total_iso > 1 else "Isolation PUR")
+                iso_vol["label"] = lbl
+                iso_vol["unit"] = "m²"
+                iso_vol["pur_aspiration"] = bool(iso.isolation_pur_aspiration or iso.pur_aspiration)
+                iso_vol["pur_niveller"] = bool(iso.isolation_pur_niveller or iso.pur_niveller)
+                iso_vol["pur_poncage"] = bool(iso.isolation_pur_poncage or iso.pur_poncage)
+                iso_vol["pur_protection"] = bool(iso.isolation_pur_protection or iso.pur_protection)
+            elif iso.type == "eps":
+                eps_idx += 1
+                lbl = f"Isolation EPS {eps_idx}" if eps_count > 1 else ("Isolation EPS 1" if total_iso > 1 else "Isolation EPS")
+                iso_vol["label"] = lbl
+                iso_vol["unit"] = "m³"
+                iso_vol["volume_m3"] = round(iso.surface * (iso.thickness or 1) / 100, 2)
+            else:
+                lbl = f"Isolation {idx + 1}" if total_iso > 1 else "Isolation"
+                iso_vol["label"] = lbl
+                iso_vol["unit"] = "m²"
+            volumes.append(iso_vol)
+    elif payload.needs_isolation and payload.isolation_type and payload.isolation_surface and float(payload.isolation_surface or 0) > 0:
+        iso_vol = {
+            "quantity": payload.isolation_surface,
+            "thickness": payload.isolation_thickness or 3,
+        }
+        if payload.isolation_type == "pur":
+            iso_vol["label"] = "Isolation PUR"
+            iso_vol["unit"] = "m²"
+            iso_vol["pur_aspiration"] = payload.isolation_pur_aspiration
+            iso_vol["pur_niveller"] = payload.isolation_pur_niveller
+            iso_vol["pur_poncage"] = payload.isolation_pur_poncage
+            iso_vol["pur_protection"] = payload.isolation_pur_protection
+        elif payload.isolation_type == "eps":
+            iso_vol["label"] = "Isolation EPS"
+            iso_vol["unit"] = "m³"
+            iso_vol["volume_m3"] = round(payload.isolation_surface * (payload.isolation_thickness or 1) / 100, 2)
+        volumes.append(iso_vol)
+
+    return volumes
+
 @router.post("/submit")
 def submit_calculator(request: Request, payload: CalculatorSubmitRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Handles the public quote submission."""
@@ -245,11 +367,17 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
         
     # 3. Calculate estimated price
     pricing = db.query(PricingSetting).filter(PricingSetting.organization_id == org.id, PricingSetting.client_id == None).first()
+    total_chape_surface = sum(float(s.surface or 0) for s in (payload.surfaces or []))
+    if total_chape_surface <= 0 and payload.surface:
+        total_chape_surface = float(payload.surface or 0)
+    valid_isolations = [i for i in (payload.isolations or []) if float(i.surface or 0) > 0]
+    has_any_isolation = bool(valid_isolations) or bool(payload.needs_isolation and payload.isolation_surface and float(payload.isolation_surface or 0) > 0)
+
     estimated_price = 0
-    if pricing and payload.surface > 0:
+    distance_km = 0.0
+    truck_cost = 0.0
+    if pricing and (total_chape_surface > 0 or has_any_isolation):
         # Truck transportation distance cost
-        distance_km = 0.0
-        
         if payload.site_address:
             from app.models import LogisticBase
             bases = db.query(LogisticBase).filter(LogisticBase.organization_id == org.id).all()
@@ -286,29 +414,63 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
             vat_rate = pricing.vat_legal_entity
         else:
             vat_rate = pricing.vat_physical_repair if payload.work_type == "repair" else pricing.vat_physical_new
-            
+
+    base_thresh = getattr(pricing, 'base_large_threshold_sqm', 200) if pricing else 200
+    extra_thresh = getattr(pricing, 'extra_thickness_large_threshold_sqm', 200) if pricing else 200
+    fiber_thresh = getattr(pricing, 'fiber_large_threshold_sqm', 200) if pricing else 200
+    from app.services.pur_pricing import normalize_pur_matrix, read_setting_pur_matrix
+    _saved_pur_matrix_submit = read_setting_pur_matrix(db, pricing.id) if pricing else None
+
     prices_dict = {
-        "base": getattr(pricing, 'base_price_sqm_large', 12.5) if pricing and payload.surface > getattr(pricing, 'base_large_threshold_sqm', 200) else (pricing.base_price_sqm if pricing else 12.5),
+        "base": getattr(pricing, 'base_price_sqm_large', 12.0) if (pricing and total_chape_surface > base_thresh) else (pricing.base_price_sqm if pricing else 12.5),
+        "base_price_sqm": pricing.base_price_sqm if pricing else 12.5,
+        "base_large": getattr(pricing, 'base_price_sqm_large', 12.0) if pricing else 12.0,
+        "base_threshold": base_thresh,
+        "extra": getattr(pricing, 'extra_thickness_price_per_cm_large', 1.2) if (pricing and total_chape_surface > extra_thresh) else (pricing.extra_thickness_price_per_cm if pricing else 1.25),
         "extra_thickness_price_per_cm": pricing.extra_thickness_price_per_cm if pricing else 1.25,
+        "extra_large": getattr(pricing, 'extra_thickness_price_per_cm_large', 1.2) if pricing else 1.2,
+        "extra_threshold": extra_thresh,
         "standard_thickness": pricing.standard_thickness_cm if pricing else 5.0,
         "foil": pricing.plastic_foil_price_sqm if pricing else 1.2,
         "mesh": pricing.metal_mesh_price_sqm if pricing else 2.5,
-        "fiber": (pricing.fiber_price_sqm if pricing else 2.5) if payload.surface <= (pricing.fiber_large_threshold_sqm if pricing else 200) else (pricing.fiber_price_sqm_large if pricing else 2.0),
-        "truck_cost": truck_cost if 'truck_cost' in locals() else 0,
-        "distance_km": distance_km if 'distance_km' in locals() else 0,
+        "fiber": (pricing.fiber_price_sqm if pricing else 2.5) if total_chape_surface <= fiber_thresh else (pricing.fiber_price_sqm_large if pricing else 2.0),
+        "fiber_price_sqm": pricing.fiber_price_sqm if pricing else 2.5,
+        "fiber_large": pricing.fiber_price_sqm_large if pricing else 2.0,
+        "fiber_threshold": fiber_thresh,
+        "truck_cost": truck_cost,
+        "distance_km": distance_km,
         "useVat": use_vat,
         "vat_type": vat_rate,
         "vat_legal_entity": pricing.vat_legal_entity if pricing else 0,
         "vat_physical_new": pricing.vat_physical_new if pricing else 21,
         "vat_physical_repair": pricing.vat_physical_repair if pricing else 6,
-        "surface_thresholds": pricing.surface_thresholds if pricing else []
+        "surface_thresholds": pricing.surface_thresholds if pricing else [],
+        "min_invoice_threshold_sqm": getattr(pricing, 'min_invoice_threshold_sqm', 0) if pricing else 0,
+        "min_invoice_fixed_price_under": getattr(pricing, 'min_invoice_fixed_price_under', 0) if pricing else 0,
+        "min_invoice_min_price_over": getattr(pricing, 'min_invoice_min_price_over', 0) if pricing else 0,
+        # PUR prices
+        "pur_base_price_3cm": getattr(pricing, 'pur_base_price_3cm', 14.70) if pricing else 14.70,
+        "pur_step_price_up_to_10cm": getattr(pricing, 'pur_step_price_up_to_10cm', 1.65) if pricing else 1.65,
+        "pur_extra_price_above_10cm": getattr(pricing, 'pur_extra_price_above_10cm', 1.80) if pricing else 1.80,
+        "pur_surface_discount_step": getattr(pricing, 'pur_surface_discount_step', -0.50) if pricing else -0.50,
+        "pur_minimum_execution_price": getattr(pricing, 'pur_minimum_execution_price', 1495.0) if pricing else 1495.0,
+        "pur_opt_aspiration": getattr(pricing, 'pur_opt_aspiration', 1.45) if _saved_pur_matrix_submit is not None else 1.45,
+        "pur_opt_niveller": getattr(pricing, 'pur_opt_niveller', 2.00) if _saved_pur_matrix_submit is not None else 2.00,
+        "pur_opt_poncage": getattr(pricing, 'pur_opt_poncage', 1.00) if _saved_pur_matrix_submit is not None else 1.00,
+        "pur_opt_protection": getattr(pricing, 'pur_opt_protection', 1.50) if pricing else 1.50,
+        "pur_price_matrix": normalize_pur_matrix(_saved_pur_matrix_submit),
+        # EPS tiers
+        "eps_volume_thresholds": getattr(pricing, 'eps_volume_thresholds', []) if pricing else [],
     }
+
+    is_isolation_only = (total_chape_surface <= 0 and has_any_isolation)
+    quote_title_prefix = "Demande de devis Isolation" if is_isolation_only else "Demande de devis"
 
     # 4. Create WorkOrder
     wo = WorkOrder(
         organization_id=org.id,
         token=secrets.token_urlsafe(32),
-        title=f"Demande de devis - {client_name}",
+        title=f"{quote_title_prefix} - {client_name}",
         is_quote=True,
         status="draft",
         work_type=payload.work_type,
@@ -319,15 +481,7 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
         client_email=client.email,
         client_phone=client.phone,
         client_language=effective_lang,
-        volumes=[{
-            "label": "Chape",
-            "quantity": payload.surface,
-            "unit": "m²",
-            "thickness": payload.thickness,
-            "has_foil": payload.has_foil,
-            "has_mesh": payload.has_mesh,
-            "has_duramint": payload.has_duramint
-        }],
+        volumes=_build_volumes(payload),
         estimated_price=str(estimated_price) if estimated_price > 0 else None,
         prices=prices_dict,
         proforma_issued_at=datetime.utcnow(),
@@ -361,13 +515,15 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
         import requests
         webhook_url = "https://n8n-uk6n.onrender.com/webhook/davide-chape-form"
         webhook_payload = {
-            "first_name": payload.client_first_name or payload.client_name,
+            "first_name": payload.client_first_name or client_name,
             "last_name": payload.client_last_name or "",
             "email": payload.client_email,
             "phone": payload.client_phone,
             "client_language": effective_lang,
             "company_name": payload.client_company_name or "",
             "client_type": payload.client_type,
+            "surfaces": [s.dict() for s in (payload.surfaces or [])],
+            "isolations": [i.dict() for i in (payload.isolations or [])],
             "surface": payload.surface,
             "thickness": payload.thickness,
             "work_type": payload.work_type,
@@ -375,6 +531,10 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
             "approximate_date": payload.approximate_date,
             "has_foil": payload.has_foil,
             "has_mesh": payload.has_mesh,
+            "needs_isolation": has_any_isolation,
+            "isolation_type": valid_isolations[0].type if valid_isolations else payload.isolation_type,
+            "isolation_surface": valid_isolations[0].surface if valid_isolations else payload.isolation_surface,
+            "isolation_thickness": valid_isolations[0].thickness if valid_isolations else payload.isolation_thickness,
             "source_domain": payload.domain or "davidechape.pontaj.app",
             "is_iframe": payload.is_iframe,
             "submitted_at": datetime.utcnow().isoformat(),

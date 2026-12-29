@@ -1,5 +1,16 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 16:55 — Aliniere calculator Jordi (`PublicCalculator`) cu `DevisOnline` (Izolație PUR/EPS + eliminare câmp `Nom`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/PublicCalculator.jsx`: Step 1 identic cu `DevisOnline.jsx` — adăugat selectorul **Chape** vs **Isolation (PUR / EPS)** cu opțiuni PUR (`Aspiration`, `Nivellement au laser`, `Ponçage`, `Protection`) și EPS, multiple suprafețe/izolații, eliminat câmpul inutil `Nom (ex: Rez-de-chaussée)`, actualizat `handleSubmit` + `calculateEstimatedPrice` și păstrat intact stilul iframe, validarea telefonului și redirect-ul `davidechape.be/confirmation-contact`.
+  - `backend/app/api/public_calculator.py`: adăugat suport complet și backward-compatible pentru `isolations` (PUR cu opțiuni + EPS cu `m³`), `_build_volumes`, snapshot `pur_price_matrix` + `eps_volume_thresholds` în `/config` și `/submit`, și calcul preț și când devizul este exclusiv Izolație (`surface == 0`).
+  - `backend/app/services/pur_pricing.py`: optimizat `ensure_pur_matrix_column` să verifice `information_schema.columns` fără lock înainte de `ALTER TABLE`.
+  - `frontend/src/i18n/{fr,nl,en,ro,de}.json`: adăugate cheile lipsă pentru tab-urile și validările de izolație (`choose_service_sub`, `add_isolation`, `isolation_n`, `chape_n`, `step_*`, `errors.isolation_type_required`, `errors.thickness_required`).
+- **Fișiere:** `frontend/src/pages/PublicCalculator.jsx`, `backend/app/api/public_calculator.py`, `backend/app/services/pur_pricing.py`, `frontend/src/i18n/{fr,nl,en,ro,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + unit checks (PUR/EPS/Chape) + Playwright E2E (FR/NL/EN/iframe/390px) PASS.
+
 ### 2026-12-29 16:15 — Separare grup WhatsApp `Devize Davide Chape` + Traduceri `phone_invalid` / `email_invalid` în 5 limbi (FR/NL/EN/RO/DE)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

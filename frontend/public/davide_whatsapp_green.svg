@@ -1,0 +1,40 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bgGreen" cx="50%" cy="40%" r="68%">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="52%" stop-color="#057A55" />
+      <stop offset="100%" stop-color="#023E2B" />
+    </radialGradient>
+    <radialGradient id="subtleGlow" cx="50%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#FFE88A" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#F7CA31" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="dcGold" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF0A6" />
+      <stop offset="45%" stop-color="#F7CA31" />
+      <stop offset="100%" stop-color="#D49B0E" />
+    </linearGradient>
+    <linearGradient id="ringGold" x1="40" y1="40" x2="472" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2B2" />
+      <stop offset="35%" stop-color="#F7CA31" />
+      <stop offset="70%" stop-color="#C9920D" />
+      <stop offset="100%" stop-color="#FFE57F" />
+    </linearGradient>
+    <filter id="goldShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#012E1F" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  <!-- Full-bleed luxury emerald green canvas -->
+  <rect width="512" height="512" fill="url(#bgGreen)" />
+  <rect width="512" height="512" fill="url(#subtleGlow)" />
+
+  <!-- Outer metallic gold circular border (calibrated for WhatsApp circular avatar crop) -->
+  <circle cx="256" cy="256" r="236" stroke="url(#ringGold)" stroke-width="14" fill="none" />
+  <circle cx="256" cy="256" r="222" stroke="#FFE88A" stroke-opacity="0.32" stroke-width="2" fill="none" />
+
+  <!-- Exact official Davide Chape DC monogram -->
+  <g transform="translate(127.2, 125.2) scale(7.2)" filter="url(#goldShadow)">
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M0 35.4037C0.544438 35.4528 1.096 35.4779 1.65356 35.4779C9.96432 35.4779 16.9414 29.9075 18.8752 22.3854C20.7346 29.8857 27.4604 35.3908 35.7692 35.3908V31.6486C35.1493 31.6486 34.5392 31.6068 33.9416 31.5258V31.5485C27.2715 30.7332 22.1055 25.0495 22.1055 18.1592C22.1055 11.2689 27.2715 5.5852 33.9416 4.76993V4.79216C34.5392 4.71121 35.1493 4.66939 35.7692 4.66939V0.8403C27.4594 0.8403 20.7331 6.40932 18.8745 13.9301C16.9398 6.40922 9.96341 0.840088 1.65356 0.840088C1.096 0.840088 0.544438 0.86516 0 0.914212V35.4037ZM3.8293 31.5482C10.4994 30.733 15.6653 25.0493 15.6653 18.159C15.6653 11.2687 10.4994 5.58498 3.8293 4.76972V31.5482Z" fill="url(#dcGold)"/>
+  </g>
+</svg>

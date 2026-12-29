@@ -1329,7 +1329,9 @@
     "generic": "A apărut o eroare. Vă rugăm să încercați din nou.",
     "surface_required": "Suprafața este obligatorie.",
     "thickness_min": "Grosimea minimă este de 5 cm.",
-    "address_required": "Adresa este obligatorie."
+    "address_required": "Adresa este obligatorie.",
+    "isolation_type_required": "Vă rugăm să alegeți un tip de izolație.",
+    "thickness_required": "Grosimea este obligatorie."
   },
   "admin": {
     "logout": "Deconectare",
@@ -3270,7 +3272,18 @@
     "pur_poncage_sub": "obligatoire pour chauffage au sol",
     "pur_protection": "Protection au-dessus 1M",
     "eps_selected": "Isolation EPS sélectionnée",
-    "add_surface": "Adaugă o altă suprafață"
+    "add_surface": "Adaugă o altă suprafață",
+    "choose_service_sub": "Deoarece șapa și izolația se execută la date diferite, alegeți serviciul pentru acest deviz.",
+    "service_type_label": "Serviciu",
+    "isolation_choose": "Tip de izolație",
+    "add_isolation": "Adaugă altă izolație",
+    "isolation_n": "Izolație {{n}}",
+    "chape_n": "Șapă {{n}}",
+    "step_details": "Detalii",
+    "step_address": "Adresă",
+    "step_date": "Dată",
+    "step_contact": "Contact",
+    "step_photos": "Poze"
   },
   "materials": {
     "foil": "Film",

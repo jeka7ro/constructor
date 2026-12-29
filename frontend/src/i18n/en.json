@@ -1285,7 +1285,9 @@
     "thickness_min": "The minimum thickness is 5 cm.",
     "surface_required": "The surface is required.",
     "address_required": "The site address is required.",
-    "generic": "An error occurred. Please try again."
+    "generic": "An error occurred. Please try again.",
+    "isolation_type_required": "Please choose an insulation type.",
+    "thickness_required": "Thickness is required."
   },
   "admin": {
     "logout": "Log Out",
@@ -3252,7 +3254,12 @@
     "step_date": "Date",
     "step_contact": "Contact",
     "step_photos": "Photos",
-    "add_surface": "Add another surface"
+    "add_surface": "Add another surface",
+    "choose_service_sub": "As screed and insulation are carried out on different dates, please choose the service for this quote.",
+    "service_type_label": "Service",
+    "add_isolation": "Add another insulation",
+    "isolation_n": "Insulation {{n}}",
+    "chape_n": "Screed {{n}}"
   },
   "planning": {
     "cannot_complete_future": "You cannot complete a future work order.",

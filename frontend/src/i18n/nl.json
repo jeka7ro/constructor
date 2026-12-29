@@ -1285,7 +1285,9 @@
     "thickness_min": "De minimale dikte is 5 cm.",
     "surface_required": "De oppervlakte is verplicht.",
     "address_required": "Het werfadres is verplicht.",
-    "generic": "Er is een fout opgetreden. Probeer het opnieuw."
+    "generic": "Er is een fout opgetreden. Probeer het opnieuw.",
+    "isolation_type_required": "Kies een type isolatie.",
+    "thickness_required": "De dikte is verplicht."
   },
   "admin": {
     "chat_with_client": "Chat met klant",
@@ -3125,7 +3127,12 @@
     "step_date": "Datum",
     "step_contact": "Contact",
     "step_photos": "Foto's",
-    "add_surface": "Nog een oppervlakte toevoegen"
+    "add_surface": "Nog een oppervlakte toevoegen",
+    "choose_service_sub": "Omdat chape en isolatie op verschillende data worden uitgevoerd, kiest u de dienst voor deze offerte.",
+    "service_type_label": "Dienst",
+    "add_isolation": "Nog een isolatie toevoegen",
+    "isolation_n": "Isolatie {{n}}",
+    "chape_n": "Chape {{n}}"
   },
   "planning": {
     "cannot_complete_future": "U kunt een toekomstige werkorder niet voltooien.",

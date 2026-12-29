@@ -1284,7 +1284,9 @@
     "thickness_min": "Die Mindestdicke beträgt 5 cm.",
     "surface_required": "Die Fläche ist erforderlich.",
     "address_required": "Die Baustellenadresse ist erforderlich.",
-    "generic": "Une erreur est survenue. Veuillez réessayer."
+    "generic": "Une erreur est survenue. Veuillez réessayer.",
+    "isolation_type_required": "Bitte wählen Sie eine Dämmungsart.",
+    "thickness_required": "Die Dicke ist erforderlich."
   },
   "admin": {
     "chat_with_client": "Chat mit dem Kunden",
@@ -3226,7 +3228,18 @@
     "pur_poncage_sub": "obligatoire pour chauffage au sol",
     "pur_protection": "Protection au-dessus 1M",
     "eps_selected": "Isolation EPS sélectionnée",
-    "add_surface": "Weitere Fläche hinzufügen"
+    "add_surface": "Weitere Fläche hinzufügen",
+    "choose_service_sub": "Da Estrich und Dämmung an unterschiedlichen Terminen ausgeführt werden, wählen Sie bitte die gewünschte Leistung.",
+    "service_type_label": "Leistung",
+    "isolation_choose": "Dämmungsart",
+    "add_isolation": "Weitere Dämmung hinzufügen",
+    "isolation_n": "Dämmung {{n}}",
+    "chape_n": "Estrich {{n}}",
+    "step_details": "Details",
+    "step_address": "Adresse",
+    "step_date": "Datum",
+    "step_contact": "Kontakt",
+    "step_photos": "Fotos"
   },
   "link": "link",
   "meta": "meta",
