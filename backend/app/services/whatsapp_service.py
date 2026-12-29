@@ -280,9 +280,9 @@ def _send_quote_followup_question_whatsapp(phone_number: str, client_language: s
         lang_clean = "fr"
 
     followup_texts = {
-        "fr": "💬 Avez-vous une question ou pouvons-nous vous aider avec quoi que ce soit concernant votre devis ? N'hésitez pas à nous écrire directement ici, notre équipe vous répondra dans les plus brefs délais.",
-        "nl": "💬 Heeft u een vraag of kunnen wij u ergens mee helpen rond uw offerte? Stuur ons gerust hier een berichtje, ons team reageert zo snel mogelijk.",
-        "en": "💬 Do you have any questions or is there anything we can help you with regarding your quote? Feel free to reply directly here and our team will get back to you as soon as possible.",
+        "fr": "💬 Avez-vous une question ou pouvons-nous vous aider avec quoi que ce soit concernant votre devis ? N'hésitez pas à nous écrire directement ici, notre équipe vous répondra dans les plus brefs délais.\n\nL'équipe Davide Chape",
+        "nl": "💬 Heeft u een vraag of kunnen wij u ergens mee helpen rond uw offerte? Stuur ons gerust hier een berichtje, ons team reageert zo snel mogelijk.\n\nHet Davide Chape Team",
+        "en": "💬 Do you have any questions or is there anything we can help you with regarding your quote? Feel free to reply directly here and our team will get back to you as soon as possible.\n\nThe Davide Chape Team",
     }
     body_text = followup_texts[lang_clean]
     formatted_phone = str(phone_number).replace("+", "").replace(" ", "").replace("-", "")

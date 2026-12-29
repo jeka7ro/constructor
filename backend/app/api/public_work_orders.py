@@ -919,6 +919,34 @@ def post_public_work_order_message(
     except Exception as e:
         logger.warning(f"Auto-confirmation/issue check on client chat message failed: {e}")
     
+    # Auto-moderation: if client sends aggressive / profane message, auto-reply calmly in web chat + WhatsApp
+    is_abusive_msg = False
+    try:
+        from app.services.moderation_service import detect_abusive_message, get_calm_moderation_reply
+        is_abusive_msg, detected_abuse_lang = detect_abusive_message(payload.message)
+        if is_abusive_msg:
+            client_lang = getattr(wo, 'client_language', None) or 'fr'
+            calm_reply = get_calm_moderation_reply(detected_abuse_lang, fallback_lang=client_lang)
+            auto_reply_msg = WorkOrderMessage(
+                work_order_id=wo.id,
+                sender="admin",
+                sender_name="Davide Chape",
+                message=calm_reply,
+                is_read_by_admin=True,
+                translations={"_auto_moderation": True}
+            )
+            db.add(auto_reply_msg)
+            db.commit()
+            client_phone = getattr(wo, 'client_phone', None) or (wo.client.phone if getattr(wo, 'client', None) else "")
+            if client_phone:
+                try:
+                    from app.services.whatsapp_service import send_chat_text_whatsapp
+                    send_chat_text_whatsapp(client_phone, calm_reply)
+                except Exception as wa_err:
+                    logger.warning(f"Failed sending calm moderation reply on WhatsApp: {wa_err}")
+    except Exception as mod_err:
+        logger.warning(f"Auto-moderation check failed on web chat: {mod_err}")
+
     # Forward chat text messages to dedicated "Chat - Davide Chape" WhatsApp group ONLY if not already handled as date confirmation/reschedule/cancel
     if not handled_reminder_action:
         try:
@@ -936,6 +964,7 @@ def post_public_work_order_message(
                     wo_id=wo.id,
                     token=wo.token,
                     client_language=client_lang,
+                    sender_label="🛡️ Mesaj agresiv — răspuns calm trimis automat" if is_abusive_msg else None,
                     translated_ro=(msg.translations or {}).get('ro') if isinstance(msg.translations, dict) else None
                 )
         except Exception as e:

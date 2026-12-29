@@ -1,5 +1,38 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 19:43 — Auto-moderare calmă pentru mesaje agresive / înjurături (`moderation_service.py`, chat web + WhatsApp)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Creat `backend/app/services/moderation_service.py`: detector multilingv (RO, RU chirilic & latin, FR, NL, EN, DE/IT/ES/PL, cu word boundaries pentru 0 false pozitive) + răspuns automat calm și politicos semnat Davide Chape (că nu răspundem la provocări și invităm clientul să revină respectuos când chiar are nevoie de serviciile noastre).
+  - Integrat în `backend/app/api/public_work_orders.py` (chat web) și `backend/app/api/webhooks.py` (WhatsApp UltraMsg + Meta Cloud API, inclusiv numere necunoscute): răspunde automat calm în chat + pe WhatsApp și marchează în grupul `Chat - Davide Chape` cu `🛡️ Mesaj agresiv — răspuns calm trimis automat`.
+- **Fișiere:** `backend/app/services/moderation_service.py`, `backend/app/api/public_work_orders.py`, `backend/app/api/webhooks.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** test unitar 8 pozitive (RO, RU chirilic/latin, FR, NL, EN, DE/PL) + 7 negative (`0` false pozitive) + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 19:39 — Semnătură `L'équipe Davide Chape` / `Het Davide Chape Team` / `The Davide Chape Team` pe mesajul de follow-up WhatsApp
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/whatsapp_service.py`: adăugată semnătura echipei Davide Chape la finalul celor 3 mesaje de follow-up WhatsApp (FR / NL / EN).
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 19:39 — Semnătură `L'équipe Davide Chape` / `Het Davide Chape Team` / `The Davide Chape Team` pe mesajul de follow-up WhatsApp
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/whatsapp_service.py`: adăugată semnătura echipei Davide Chape la finalul celor 3 mesaje de follow-up WhatsApp (FR / NL / EN).
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 19:37 — Numerotare `DEV2027-0001` (4 cifre an) (`sequence_service.py`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/sequence_service.py`: schimbat formatul din `DEV27-0001` în **`DEV2027-0001`** (`max(2027, datetime.utcnow().year)`), cu rollover automat la `DEV2028-0001` în 2028.
+- **Fișiere:** `backend/app/services/sequence_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main`
+- **Build / Teste:** `get_next_quote_number()` → `DEV2027-0001` + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
 ### 2026-12-29 19:37 — Numerotare `DEV2027-0001` (4 cifre an) (`sequence_service.py`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

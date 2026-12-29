@@ -233,6 +233,29 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                         except Exception as e:
                             logger.warning(f"Failed auto-confirm/issue detection on Meta WhatsApp message: {e}")
 
+                        is_abusive_meta = False
+                        try:
+                            from app.services.moderation_service import detect_abusive_message, get_calm_moderation_reply
+                            is_abusive_meta, detected_abuse_lang = detect_abusive_message(body)
+                            if is_abusive_meta:
+                                calm_reply = get_calm_moderation_reply(
+                                    detected_abuse_lang,
+                                    fallback_lang=getattr(recent_wo, 'client_language', 'fr') or 'fr'
+                                )
+                                from app.services.whatsapp_service import send_chat_text_whatsapp
+                                send_chat_text_whatsapp(sender or getattr(recent_wo, 'client_phone', ''), calm_reply)
+                                db.add(WorkOrderMessage(
+                                    work_order_id=recent_wo.id,
+                                    sender="admin",
+                                    sender_name="Davide Chape",
+                                    message=calm_reply,
+                                    is_read_by_admin=True,
+                                    translations={"_auto_moderation": True}
+                                ))
+                                db.commit()
+                        except Exception as mod_err:
+                            logger.warning(f"Meta webhook auto-moderation failed: {mod_err}")
+
                         if not handled_reminder_action:
                             try:
                                 chat_group_id = os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us")
@@ -247,6 +270,7 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                                         wo_id=recent_wo.id,
                                         token=recent_wo.token,
                                         client_language=getattr(recent_wo, 'client_language', 'fr') or 'fr',
+                                        sender_label="🛡️ Mesaj agresiv — răspuns calm trimis automat" if is_abusive_meta else None,
                                         translated_ro=msg_translations.get('ro')
                                     )
                             except Exception as e:
@@ -300,6 +324,18 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
     recent_wo = _find_best_work_order_for_phone(db, phone_suffix)
 
     if not recent_wo:
+        # Even for unknown numbers, calmly auto-reply if the message is abusive/profane
+        if body and body.strip():
+            try:
+                from app.services.moderation_service import detect_abusive_message, get_calm_moderation_reply
+                is_abusive_unknown, detected_abuse_lang = detect_abusive_message(body)
+                if is_abusive_unknown:
+                    calm_reply = get_calm_moderation_reply(detected_abuse_lang, fallback_lang="fr")
+                    from app.services.whatsapp_service import send_chat_text_whatsapp
+                    send_chat_text_whatsapp(clean_phone, calm_reply)
+                    logger.info(f"Sent calm auto-moderation reply to unknown number {clean_phone}")
+            except Exception as mod_err:
+                logger.warning(f"Auto-moderation for unknown WhatsApp sender failed: {mod_err}")
         logger.info(f"No matching WorkOrder found for WhatsApp number {clean_phone}")
         return {"status": "ignored", "message": "No matching work order"}
 
@@ -376,6 +412,29 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
         except Exception as e:
             logger.warning(f"Failed auto-confirm/issue detection on UltraMsg WhatsApp message: {e}")
 
+        is_abusive_ultra = False
+        try:
+            from app.services.moderation_service import detect_abusive_message, get_calm_moderation_reply
+            is_abusive_ultra, detected_abuse_lang = detect_abusive_message(body)
+            if is_abusive_ultra:
+                calm_reply = get_calm_moderation_reply(
+                    detected_abuse_lang,
+                    fallback_lang=getattr(recent_wo, 'client_language', 'fr') or 'fr'
+                )
+                from app.services.whatsapp_service import send_chat_text_whatsapp
+                send_chat_text_whatsapp(clean_phone or getattr(recent_wo, 'client_phone', ''), calm_reply)
+                db.add(WorkOrderMessage(
+                    work_order_id=recent_wo.id,
+                    sender="admin",
+                    sender_name="Davide Chape",
+                    message=calm_reply,
+                    is_read_by_admin=True,
+                    translations={"_auto_moderation": True}
+                ))
+                db.commit()
+        except Exception as mod_err:
+            logger.warning(f"UltraMsg webhook auto-moderation failed: {mod_err}")
+
         if not handled_reminder_action:
             try:
                 chat_group_id = os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us")
@@ -390,6 +449,7 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
                         wo_id=recent_wo.id,
                         token=recent_wo.token,
                         client_language=getattr(recent_wo, 'client_language', 'fr') or 'fr',
+                        sender_label="🛡️ Mesaj agresiv — răspuns calm trimis automat" if is_abusive_ultra else None,
                         translated_ro=msg_translations.get('ro')
                     )
             except Exception as e:
