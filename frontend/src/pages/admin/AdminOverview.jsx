@@ -643,8 +643,10 @@ export default function AdminOverview() {
 
     const getFastDateBounds = () => {
         const now = new Date();
-        const start = new Date(now);
-        start.setDate(now.getDate() - 14);
+        const fourteenDaysAgo = new Date(now);
+        fourteenDaysAgo.setDate(now.getDate() - 14);
+        const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+        const start = fourteenDaysAgo < firstOfMonth ? fourteenDaysAgo : firstOfMonth;
         const end = new Date(now);
         end.setDate(now.getDate() + 35);
         return {
@@ -748,10 +750,8 @@ export default function AdminOverview() {
                 return
             }
 
-            // Initial load / post-mutation refresh: fetch ONLY active 7-week window (-14d to +35d), NEVER 18 months!
-            const now = new Date()
-            const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-            loadedMonthKeysRef.current.add(currentMonthKey)
+            // Initial load / post-mutation refresh: fetch from start of current month (or -14d) to +35d.
+            // Do NOT pre-mark currentMonthKey in loadedMonthKeysRef unless full month+padding was loaded via fetchMonthWindow.
             const { startStr: fastStartStr, endStr: fastEndStr } = getFastDateBounds()
             const res = await api.get(`/admin/work-orders${getFastDateParams()}`)
             
