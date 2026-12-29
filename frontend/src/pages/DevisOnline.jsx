@@ -4,6 +4,7 @@ import { Building2, User, Loader2, CheckCircle2, HardHat, FileText, ChevronRight
 import axios from 'axios';
 import { useNavigate, useLocation } from 'react-router-dom';
 import AddressAutocomplete from '../components/AddressAutocomplete';
+import { calculatePurPrice, getPurOptionPrice } from '../utils/purPricing';
 
 const publicApi = axios.create({ baseURL: '/api/public/devis_online' });
 
@@ -323,20 +324,13 @@ export default function DevisOnline() {
                 const iArea = parseFloat(iso.surface || 0);
                 const iThick = parseFloat(iso.thickness || 3);
                 if (iso.type === 'pur') {
-                    const base3cm = parseFloat(p.pur_base_price_3cm || 13.95);
-                    const stepTo10 = parseFloat(p.pur_step_price_up_to_10cm || 1.65);
-                    const stepOver10 = parseFloat(p.pur_extra_price_above_10cm || 2.10);
-                    const minExec = parseFloat(p.pur_minimum_execution_price || 1375.0);
+                    const purCalc = calculatePurPrice(iArea, iThick, p);
+                    let isoCost = purCalc.total;
 
-                    const cmTo10 = Math.max(0, Math.min(iThick, 10) - 3);
-                    const cmOver10 = Math.max(0, iThick - 10);
-                    const ratePerSqm = base3cm + cmTo10 * stepTo10 + cmOver10 * stepOver10;
-                    let isoCost = Math.max(minExec, ratePerSqm * iArea);
-
-                    if (iso.isolation_pur_aspiration || p.is_pur_aspiration_mandatory) isoCost += parseFloat(p.pur_opt_aspiration || 0) * iArea;
-                    if (iso.isolation_pur_niveller || p.is_pur_niveller_mandatory) isoCost += parseFloat(p.pur_opt_niveller || 0) * iArea;
-                    if (iso.isolation_pur_poncage || p.is_pur_poncage_mandatory) isoCost += parseFloat(p.pur_opt_poncage || 0) * iArea;
-                    if (iso.isolation_pur_protection || p.is_pur_protection_mandatory) isoCost += parseFloat(p.pur_opt_protection || 0) * iArea;
+                    if (iso.isolation_pur_aspiration || p.is_pur_aspiration_mandatory) isoCost += getPurOptionPrice(p, 'pur_opt_aspiration') * iArea;
+                    if (iso.isolation_pur_niveller || p.is_pur_niveller_mandatory) isoCost += getPurOptionPrice(p, 'pur_opt_niveller') * iArea;
+                    if (iso.isolation_pur_poncage || p.is_pur_poncage_mandatory) isoCost += getPurOptionPrice(p, 'pur_opt_poncage') * iArea;
+                    if (iso.isolation_pur_protection || p.is_pur_protection_mandatory) isoCost += getPurOptionPrice(p, 'pur_opt_protection') * iArea;
                     total += isoCost;
                 } else if (iso.type === 'eps') {
                     const volM3 = (iArea * iThick) / 100.0;

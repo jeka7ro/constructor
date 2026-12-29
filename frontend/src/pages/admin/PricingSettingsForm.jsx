@@ -1,9 +1,20 @@
-import React, { useState } from 'react'
+import React, { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Settings, Plus, Trash2, Layers, Truck, Calculator } from 'lucide-react'
+import { Settings, Plus, Trash2, Layers, Truck, Calculator, RotateCcw, SlidersHorizontal, CheckCircle2 } from 'lucide-react'
+import {
+    DEFAULT_PUR_PRICE_MATRIX_2026,
+    DEFAULT_PUR_OPTIONS_2026,
+    normalizePurMatrix,
+    applyBulkPurDelta,
+} from '../../utils/purPricing'
 
-function PriceRow({ label, sublabel, value, onChange, unit = '€/m²', isMandatory = undefined, onMandatoryChange = null }) {
+function PriceRow({ label, sublabel, value, onChange, unit = '€/m²', isMandatory = undefined, onMandatoryChange = null, formatDecimals = null }) {
     const { t } = useTranslation();
+    const [focused, setFocused] = useState(false);
+    const [rawDraft, setRawDraft] = useState('');
+    const displayValue = (formatDecimals !== null && !focused && value !== '' && value !== null && value !== undefined && Number.isFinite(Number(value)))
+        ? Number(value).toFixed(formatDecimals)
+        : (focused && formatDecimals !== null ? rawDraft : (value ?? ''));
     return (
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 py-2 border-b border-slate-100 dark:border-slate-800 last:border-0">
             <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-2">
@@ -19,10 +30,34 @@ function PriceRow({ label, sublabel, value, onChange, unit = '€/m²', isMandat
                 )}
                 <div className="flex items-center gap-1">
                     <input
-                        type="number" step="any"
-                        value={value ?? ''}
-                        onChange={e => onChange(e.target.value)}
-                        className="w-24 px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 font-bold text-right text-slate-900 dark:text-white text-sm"
+                        type={formatDecimals !== null ? 'text' : 'number'}
+                        inputMode="decimal"
+                        step={formatDecimals !== null ? undefined : 'any'}
+                        value={displayValue}
+                        onFocus={() => {
+                            if (formatDecimals !== null) {
+                                setFocused(true);
+                                setRawDraft(value !== '' && value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value).toFixed(formatDecimals) : '');
+                            }
+                        }}
+                        onBlur={() => {
+                            if (formatDecimals !== null) {
+                                setFocused(false);
+                                const parsed = parseFloat(String(rawDraft).replace(',', '.'));
+                                if (Number.isFinite(parsed)) onChange(Math.round(Math.max(0, parsed) * 100) / 100);
+                            }
+                        }}
+                        onChange={e => {
+                            if (formatDecimals !== null) {
+                                const cleaned = e.target.value.replace(/[^0-9.,]/g, '');
+                                setRawDraft(cleaned);
+                                const parsed = parseFloat(cleaned.replace(',', '.'));
+                                if (Number.isFinite(parsed)) onChange(Math.max(0, parsed));
+                            } else {
+                                onChange(e.target.value);
+                            }
+                        }}
+                        className="w-24 px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 font-bold text-right tabular-nums text-slate-900 dark:text-white text-sm"
                     />
                     <span className="text-[11px] text-slate-400 w-9 shrink-0">{unit}</span>
                 </div>
@@ -50,6 +85,53 @@ export default function PricingSettingsForm({
 }) {
     const { t } = useTranslation()
     const [activeTab, setActiveTab] = useState('sapa')
+    const [bulkSqmDelta, setBulkSqmDelta] = useState('')
+    const [bulkForfaitDelta, setBulkForfaitDelta] = useState('')
+    const [bulkFeedback, setBulkFeedback] = useState('')
+    const [editingPurCell, setEditingPurCell] = useState(null)
+
+    const purMatrix = useMemo(
+        () => normalizePurMatrix(settings.pur_price_matrix),
+        [settings.pur_price_matrix]
+    )
+
+    const updatePurCell = (cm, col, rawVal) => {
+        const parsed = rawVal === '' ? 0 : parseFloat(String(rawVal).replace(',', '.'))
+        const safeVal = Number.isFinite(parsed) ? Math.round(Math.max(0, parsed) * 100) / 100 : 0
+        const next = purMatrix.map(row => row.cm === cm ? { ...row, [col]: safeVal } : row)
+        onSettingChange('pur_price_matrix', next)
+    }
+
+    const handleBulkSqmApply = (deltaOverride = null) => {
+        const raw = deltaOverride !== null ? deltaOverride : bulkSqmDelta
+        const delta = parseFloat(String(raw).replace(',', '.'))
+        if (!Number.isFinite(delta) || delta === 0) return
+        const next = applyBulkPurDelta(purMatrix, delta, 0)
+        onSettingChange('pur_price_matrix', next)
+        const sign = delta > 0 ? '+' : ''
+        setBulkFeedback(`${sign}${delta.toFixed(2)} €/m²`)
+        if (deltaOverride === null) setBulkSqmDelta('')
+    }
+
+    const handleBulkForfaitApply = (deltaOverride = null) => {
+        const raw = deltaOverride !== null ? deltaOverride : bulkForfaitDelta
+        const delta = parseFloat(String(raw).replace(',', '.'))
+        if (!Number.isFinite(delta) || delta === 0) return
+        const next = applyBulkPurDelta(purMatrix, 0, delta)
+        onSettingChange('pur_price_matrix', next)
+        const sign = delta > 0 ? '+' : ''
+        setBulkFeedback(`${sign}${delta.toFixed(0)} € (${t('pricing_settings.pur_col_forfait', 'Forfait <50 m²')})`)
+        if (deltaOverride === null) setBulkForfaitDelta('')
+    }
+
+    const handleResetPur2026 = () => {
+        onSettingChange('pur_price_matrix', DEFAULT_PUR_PRICE_MATRIX_2026.map(r => ({ ...r })))
+        onSettingChange('pur_opt_poncage', DEFAULT_PUR_OPTIONS_2026.pur_opt_poncage)
+        onSettingChange('pur_opt_aspiration', DEFAULT_PUR_OPTIONS_2026.pur_opt_aspiration)
+        onSettingChange('pur_opt_niveller', DEFAULT_PUR_OPTIONS_2026.pur_opt_niveller)
+        onSettingChange('pur_opt_protection', DEFAULT_PUR_OPTIONS_2026.pur_opt_protection)
+        setBulkFeedback(t('pricing_settings.pur_reset_done', 'Tarif 2026 restauré'))
+    }
 
     const updateEpsRow = (idx, field, val) => {
         const arr = [...(settings.eps_volume_thresholds || [])]
@@ -181,21 +263,214 @@ export default function PricingSettingsForm({
                 )}
 
                 {activeTab === 'pur' && (
-                    <>
-                        <SectionHeader label={t("pricing_settings.pur_grid", "Grille Base & Épaisseur")} />
-                        <PriceRow label={t("pricing_settings.pur_base", "Prix de base (3cm, ≤100m²)")} value={settings.pur_base_price_3cm} onChange={v => onSettingChange('pur_base_price_3cm', v)} />
-                        <PriceRow label={t("pricing_settings.pur_step", "Hausse de prix / cm (jusqu'à 10cm)")} value={settings.pur_step_price_up_to_10cm} onChange={v => onSettingChange('pur_step_price_up_to_10cm', v)} unit="€/cm" />
-                        <PriceRow label={t("pricing_settings.pur_extra", "Prix / cm suppl. (au-delà 10cm)")} value={settings.pur_extra_price_above_10cm} onChange={v => onSettingChange('pur_extra_price_above_10cm', v)} unit="€/cm" />
-                        <PriceRow label={t("pricing_settings.pur_discount", "Rabais par palier de surface (100m²)")} sublabel={t("pricing_settings.pur_discount_sub", "Appliqué à >100, >200, >300 m²")} value={settings.pur_surface_discount_step} onChange={v => onSettingChange('pur_surface_discount_step', v)} unit="€" />
-                        <PriceRow label={t("pricing_settings.pur_min", "Montant minimum d'exécution")} sublabel={t("pricing_settings.pur_min_sub", "Plafond minimum pour petit chantier")} value={settings.pur_minimum_execution_price} onChange={v => onSettingChange('pur_minimum_execution_price', v)} unit="€" />
-                        
-                        <SectionHeader label={t("pricing_settings.pur_options", "Options Supplémentaires")} />
-                        <PriceRow label={t("pricing_settings.pur_opt_aspiration", "Aspiration")} value={settings.pur_opt_aspiration} onChange={v => onSettingChange('pur_opt_aspiration', v)} isMandatory={settings.is_pur_aspiration_mandatory} onMandatoryChange={v => onSettingChange('is_pur_aspiration_mandatory', v)} />
-                        <PriceRow label={t("pricing_settings.pur_opt_niveller", "Niveller, travail au laser")} value={settings.pur_opt_niveller} onChange={v => onSettingChange('pur_opt_niveller', v)} isMandatory={settings.is_pur_niveller_mandatory} onMandatoryChange={v => onSettingChange('is_pur_niveller_mandatory', v)} />
-                        <PriceRow label={t("pricing_settings.pur_opt_poncage", "Ponçage de la mousse")} sublabel={t("pricing_settings.pur_opt_poncage_sub", "(obligatoire pour chauffage au sol)")} value={settings.pur_opt_poncage} onChange={v => onSettingChange('pur_opt_poncage', v)} isMandatory={settings.is_pur_poncage_mandatory} onMandatoryChange={v => onSettingChange('is_pur_poncage_mandatory', v)} />
-                        <PriceRow label={t("pricing_settings.pur_opt_protection", "Protection au-dessus 1M")} value={settings.pur_opt_protection} onChange={v => onSettingChange('pur_opt_protection', v)} isMandatory={settings.is_pur_protection_mandatory} onMandatoryChange={v => onSettingChange('is_pur_protection_mandatory', v)} />
-                        
-                    </>
+                    <div className="space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-4">
+                            <div className="min-w-0">
+                                <div className="text-[11px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                                    {t('pricing_settings.pur_matrix_title', 'Grille Isolation PUR 2026 (Épaisseur × Surface)')}
+                                </div>
+                                <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                    {t('pricing_settings.pur_matrix_subtitle', 'Modifiez directement chaque cellule ou ajustez toute la grille en masse (± €), puis cliquez sur Enregistrer.')}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleResetPur2026}
+                                className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors shrink-0 cursor-pointer"
+                            >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                {t('pricing_settings.pur_reset_2026', 'Réinitialiser tarif 2026')}
+                            </button>
+                        </div>
+
+                        {/* Bulk +/- EUR Adjustment Bar */}
+                        <div className="rounded-2xl bg-[#F2F2F4] dark:bg-[#141416] border border-slate-200/90 dark:border-neutral-800 p-3.5 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800 dark:text-neutral-200 uppercase tracking-wider">
+                                    <SlidersHorizontal className="w-3.5 h-3.5 text-[color:var(--tenant-bg)]" />
+                                    {t('pricing_settings.pur_bulk_title', 'Ajustement groupé (± €)')}
+                                </div>
+                                {bulkFeedback && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 whitespace-nowrap">
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        {bulkFeedback} · {t('pricing_settings.pur_click_save_hint', 'Pensez à Enregistrer')}
+                                    </span>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                                {/* Bulk €/m² adjustment */}
+                                <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-slate-200/80 dark:border-neutral-800 p-3 space-y-2.5 min-w-0">
+                                    <div className="text-[11px] font-bold text-slate-600 dark:text-neutral-300">
+                                        {t('pricing_settings.pur_bulk_sqm_label', 'Colonnes €/m² (50–100, 100–200, 200–400, 400+ m²)')}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[-2, -1, -0.5, 0.5, 1, 2].map(val => (
+                                            <button
+                                                key={val}
+                                                type="button"
+                                                onClick={() => handleBulkSqmApply(val)}
+                                                className={`px-2.5 h-8 rounded-lg text-xs font-bold tabular-nums whitespace-nowrap border transition-all cursor-pointer ${
+                                                    val > 0
+                                                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800/60'
+                                                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800/60'
+                                                }`}
+                                            >
+                                                {val > 0 ? `+${val}` : val} €
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <input
+                                            type="number"
+                                            step="0.1"
+                                            value={bulkSqmDelta}
+                                            onChange={e => setBulkSqmDelta(e.target.value)}
+                                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleBulkSqmApply(); } }}
+                                            placeholder={t('pricing_settings.pur_bulk_sqm_placeholder', 'Ex: +1.5 ou -1')}
+                                            className="flex-1 min-w-0 h-9 px-3 rounded-lg text-sm font-semibold tabular-nums bg-slate-50 dark:bg-neutral-900 border border-slate-200 dark:border-neutral-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => handleBulkSqmApply()}
+                                            className="px-3.5 h-9 rounded-lg text-xs font-bold whitespace-nowrap bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#FFFFFF)] hover:brightness-95 transition-all cursor-pointer shrink-0"
+                                        >
+                                            {t('pricing_settings.pur_apply_sqm', 'Appliquer €/m²')}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Bulk Forfait <50 m² adjustment */}
+                                <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-slate-200/80 dark:border-neutral-800 p-3 space-y-2.5 min-w-0">
+                                    <div className="text-[11px] font-bold text-slate-600 dark:text-neutral-300">
+                                        {t('pricing_settings.pur_bulk_forfait_label', 'Colonne Forfait <50 m² (€)')}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[-100, -50, 50, 100].map(val => (
+                                            <button
+                                                key={val}
+                                                type="button"
+                                                onClick={() => handleBulkForfaitApply(val)}
+                                                className={`px-2.5 h-8 rounded-lg text-xs font-bold tabular-nums whitespace-nowrap border transition-all cursor-pointer ${
+                                                    val > 0
+                                                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800/60'
+                                                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800/60'
+                                                }`}
+                                            >
+                                                {val > 0 ? `+${val}` : val} €
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <input
+                                            type="number"
+                                            step="5"
+                                            value={bulkForfaitDelta}
+                                            onChange={e => setBulkForfaitDelta(e.target.value)}
+                                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleBulkForfaitApply(); } }}
+                                            placeholder={t('pricing_settings.pur_bulk_forfait_placeholder', 'Ex: +50 ou -50')}
+                                            className="flex-1 min-w-0 h-9 px-3 rounded-lg text-sm font-semibold tabular-nums bg-slate-50 dark:bg-neutral-900 border border-slate-200 dark:border-neutral-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => handleBulkForfaitApply()}
+                                            className="px-3.5 h-9 rounded-lg text-xs font-bold whitespace-nowrap bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#FFFFFF)] hover:brightness-95 transition-all cursor-pointer shrink-0"
+                                        >
+                                            {t('pricing_settings.pur_apply_forfait', 'Appliquer Forfait')}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Editable PUR 2026 Matrix Grid */}
+                        <div className="rounded-2xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#1C1C1E] overflow-hidden">
+                            <div className="overflow-x-auto">
+                                <div className="min-w-[680px]">
+                                    {/* Matrix Header */}
+                                    <div className="grid grid-cols-6 gap-2 px-3.5 py-2.5 bg-[#F2F2F4] dark:bg-[#141416] border-b border-slate-200 dark:border-neutral-800 text-[11px] font-extrabold text-slate-600 dark:text-neutral-300 uppercase tracking-wider">
+                                        <div className="flex items-center">{t('pricing_settings.pur_col_thickness', 'Épaisseur')}</div>
+                                        <div className="text-right whitespace-nowrap">{t('pricing_settings.pur_col_forfait', 'Forfait <50 m²')}</div>
+                                        <div className="text-right whitespace-nowrap">50–100 m²</div>
+                                        <div className="text-right whitespace-nowrap">100–200 m²</div>
+                                        <div className="text-right whitespace-nowrap">200–400 m²</div>
+                                        <div className="text-right whitespace-nowrap">400+ m²</div>
+                                    </div>
+
+                                    {/* Matrix Rows (3 cm .. 15 cm) */}
+                                    <div className="divide-y divide-slate-100 dark:divide-neutral-800/80">
+                                        {purMatrix.map((row, rIdx) => (
+                                            <div
+                                                key={row.cm}
+                                                className={`grid grid-cols-6 gap-2 px-3.5 py-2 items-center transition-colors ${
+                                                    rIdx % 2 === 1 ? 'bg-slate-50/50 dark:bg-neutral-900/30' : 'bg-white dark:bg-[#1C1C1E]'
+                                                } hover:bg-slate-100/60 dark:hover:bg-neutral-800/40`}
+                                            >
+                                                <div className="flex items-center">
+                                                    <span className="inline-flex items-center justify-center min-w-[54px] px-2.5 py-1 rounded-lg text-xs font-extrabold tabular-nums bg-slate-100 dark:bg-neutral-800 text-slate-800 dark:text-neutral-100 border border-slate-200/80 dark:border-neutral-700 whitespace-nowrap">
+                                                        {row.cm} cm
+                                                    </span>
+                                                </div>
+
+                                                {[
+                                                    { key: 'forfait_under_50', unit: '€' },
+                                                    { key: 'sqm_50_100', unit: '€' },
+                                                    { key: 'sqm_100_200', unit: '€' },
+                                                    { key: 'sqm_200_400', unit: '€' },
+                                                    { key: 'sqm_400_plus', unit: '€' },
+                                                ].map(col => {
+                                                    const cellKey = `${row.cm}_${col.key}`;
+                                                    const isEditing = editingPurCell?.key === cellKey;
+                                                    const formatted = Number.isFinite(Number(row[col.key])) ? Number(row[col.key]).toFixed(2) : '0.00';
+                                                    return (
+                                                        <div key={col.key} className="flex items-center justify-end gap-1 min-w-0">
+                                                            <input
+                                                                type="text"
+                                                                inputMode="decimal"
+                                                                value={isEditing ? editingPurCell.raw : formatted}
+                                                                onFocus={e => {
+                                                                    setEditingPurCell({ key: cellKey, raw: formatted });
+                                                                    e.target.select();
+                                                                }}
+                                                                onChange={e => {
+                                                                    const cleaned = e.target.value.replace(/[^0-9.,]/g, '');
+                                                                    setEditingPurCell({ key: cellKey, raw: cleaned });
+                                                                    const parsed = parseFloat(cleaned.replace(',', '.'));
+                                                                    if (Number.isFinite(parsed)) {
+                                                                        updatePurCell(row.cm, col.key, parsed);
+                                                                    }
+                                                                }}
+                                                                onBlur={() => {
+                                                                    if (isEditing) {
+                                                                        updatePurCell(row.cm, col.key, editingPurCell.raw);
+                                                                    }
+                                                                    setEditingPurCell(null);
+                                                                }}
+                                                                onKeyDown={e => {
+                                                                    if (e.key === 'Enter') e.target.blur();
+                                                                }}
+                                                                className="w-full max-w-[104px] h-8 px-2 rounded-lg bg-slate-50 dark:bg-neutral-900 border border-slate-200 dark:border-neutral-700 text-right text-[13px] font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                                            />
+                                                            <span className="text-[11px] font-semibold text-slate-400 whitespace-nowrap shrink-0">{col.unit}</span>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="px-3.5 py-2.5 bg-[#F2F2F4]/70 dark:bg-[#141416] border-t border-slate-200/80 dark:border-neutral-800 text-[11.5px] text-slate-500 dark:text-neutral-400 leading-relaxed">
+                                {t('pricing_settings.pur_matrix_hint', 'Pour les surfaces < 50 m², le Forfait s\'applique automatiquement (les options ci-dessous s\'ajoutent au m²). Au-delà de 15 cm, le tarif est extrapolé automatiquement selon le pas du dernier centimètre (+1,80 €/m² et +90 € forfait par cm).')}
+                            </div>
+                        </div>
+
+                        <SectionHeader label={t("pricing_settings.pur_options", "Options Supplémentaires PUR")} />
+                        <PriceRow formatDecimals={2} label={t("pricing_settings.pur_opt_poncage", "Rabotage")} sublabel={t("pricing_settings.pur_opt_poncage_sub", "(obligatoire pour chauffage au sol)")} value={settings.pur_opt_poncage} onChange={v => onSettingChange('pur_opt_poncage', v)} isMandatory={settings.is_pur_poncage_mandatory} onMandatoryChange={v => onSettingChange('is_pur_poncage_mandatory', v)} />
+                        <PriceRow formatDecimals={2} label={t("pricing_settings.pur_opt_aspiration", "Nettoyage")} value={settings.pur_opt_aspiration} onChange={v => onSettingChange('pur_opt_aspiration', v)} isMandatory={settings.is_pur_aspiration_mandatory} onMandatoryChange={v => onSettingChange('is_pur_aspiration_mandatory', v)} />
+                        <PriceRow formatDecimals={2} label={t("pricing_settings.pur_opt_niveller", "Projection PUR au laser")} value={settings.pur_opt_niveller} onChange={v => onSettingChange('pur_opt_niveller', v)} isMandatory={settings.is_pur_niveller_mandatory} onMandatoryChange={v => onSettingChange('is_pur_niveller_mandatory', v)} />
+                        <PriceRow formatDecimals={2} label={t("pricing_settings.pur_opt_protection", "Protection au-dessus 1M")} value={settings.pur_opt_protection} onChange={v => onSettingChange('pur_opt_protection', v)} isMandatory={settings.is_pur_protection_mandatory} onMandatoryChange={v => onSettingChange('is_pur_protection_mandatory', v)} />
+                    </div>
                 )}
 
                 {activeTab === 'eps' && (

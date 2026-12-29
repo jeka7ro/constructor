@@ -7,6 +7,7 @@ import { useUIStore } from '../../store/uiStore'
 import DataTable from '../../components/DataTable'
 import SearchableSelect from '../../components/SearchableSelect'
 import PricingSettingsForm from './PricingSettingsForm'
+import { DEFAULT_PUR_PRICE_MATRIX_2026, DEFAULT_PUR_OPTIONS_2026, normalizePurMatrix } from '../../utils/purPricing'
 
 export default function PricingSettingsPage() {
     const { t } = useTranslation()
@@ -16,7 +17,9 @@ export default function PricingSettingsPage() {
     const [globalSettings, setGlobalSettings] = useState({
         base_price_sqm: 12.5, extra_thickness_price_per_cm: 1.25, standard_thickness_cm: 5.0,
         plastic_foil_price_sqm: 1.2, metal_mesh_price_sqm: 2.5, fiber_price_sqm: 2.5,
-        fiber_price_sqm_large: 2.0, fiber_large_threshold_sqm: 250.0, surface_thresholds: []
+        fiber_price_sqm_large: 2.0, fiber_large_threshold_sqm: 250.0, surface_thresholds: [],
+        pur_price_matrix: DEFAULT_PUR_PRICE_MATRIX_2026.map(r => ({ ...r })),
+        ...DEFAULT_PUR_OPTIONS_2026,
     })
     const [loadingGlobal, setLoadingGlobal] = useState(true)
     const [savingGlobal, setSavingGlobal] = useState(false)
@@ -76,15 +79,16 @@ export default function PricingSettingsPage() {
             eps_truck_distance_threshold_km: toFloatOrDefault(s.eps_truck_distance_threshold_km, 50),
             eps_truck_extra_price_flat: toFloatOrDefault(s.eps_truck_extra_price_flat, 0),
             eps_truck_volume_threshold_free_m3: toFloatOrDefault(s.eps_truck_volume_threshold_free_m3, 40),
-            pur_base_price_3cm: toFloatOrDefault(s.pur_base_price_3cm, 13.95),
+            pur_price_matrix: normalizePurMatrix(s.pur_price_matrix),
+            pur_base_price_3cm: normalizePurMatrix(s.pur_price_matrix)[0]?.sqm_50_100 ?? 14.70,
             pur_step_price_up_to_10cm: toFloatOrDefault(s.pur_step_price_up_to_10cm, 1.65),
-            pur_extra_price_above_10cm: toFloatOrDefault(s.pur_extra_price_above_10cm, 2.10),
-            pur_minimum_execution_price: toFloatOrDefault(s.pur_minimum_execution_price, 1375.0),
+            pur_extra_price_above_10cm: toFloatOrDefault(s.pur_extra_price_above_10cm, 1.80),
+            pur_minimum_execution_price: normalizePurMatrix(s.pur_price_matrix)[0]?.forfait_under_50 ?? 1495.0,
             pur_surface_discount_step: toFloatOrDefault(s.pur_surface_discount_step, -0.50),
-            pur_opt_aspiration: toFloatOrDefault(s.pur_opt_aspiration, 2.0),
-            pur_opt_niveller: toFloatOrDefault(s.pur_opt_niveller, 4.25),
-            pur_opt_poncage: toFloatOrDefault(s.pur_opt_poncage, 1.5),
-            pur_opt_protection: toFloatOrDefault(s.pur_opt_protection, 1.5),
+            pur_opt_aspiration: toFloatOrDefault(s.pur_opt_aspiration, DEFAULT_PUR_OPTIONS_2026.pur_opt_aspiration),
+            pur_opt_niveller: toFloatOrDefault(s.pur_opt_niveller, DEFAULT_PUR_OPTIONS_2026.pur_opt_niveller),
+            pur_opt_poncage: toFloatOrDefault(s.pur_opt_poncage, DEFAULT_PUR_OPTIONS_2026.pur_opt_poncage),
+            pur_opt_protection: toFloatOrDefault(s.pur_opt_protection, DEFAULT_PUR_OPTIONS_2026.pur_opt_protection),
             surface_thresholds: (s.surface_thresholds || []).map(row => ({
                 id: String(row.id || Date.now()),
                 min_sqm: toFloatOrDefault(row.min_sqm, 0),
@@ -116,7 +120,10 @@ export default function PricingSettingsPage() {
         try {
             setLoadingGlobal(true)
             const res = await api.get('/admin/pricing-settings')
-            setGlobalSettings(res.data)
+            setGlobalSettings({
+                ...res.data,
+                pur_price_matrix: normalizePurMatrix(res.data?.pur_price_matrix),
+            })
         } catch (error) {
             console.error("Failed to load global pricing settings:", error)
             showToast(t('common.error_loading', 'Erreur de chargement des paramètres globaux'), 'error')
@@ -150,7 +157,10 @@ export default function PricingSettingsPage() {
         try {
             setLoadingClientSettings(true)
             const res = await api.get(`/admin/pricing-settings?client_id=${clientId}`)
-            setClientSettings(res.data)
+            setClientSettings({
+                ...res.data,
+                pur_price_matrix: normalizePurMatrix(res.data?.pur_price_matrix),
+            })
         } catch (error) {
             console.error("Failed to load client settings:", error)
             showToast(t('common.error_loading', 'Erreur de chargement des paramètres'), 'error')

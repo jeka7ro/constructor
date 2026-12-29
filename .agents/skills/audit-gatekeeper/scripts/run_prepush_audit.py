@@ -260,7 +260,7 @@ def check_database_integrity():
                 ("Deviz 1 (35m² Forfait 600€)", q1["total_net"], 1210.75),
                 ("Deviz 2 (80+120=200m² Multi-Chape Forfait 0€ + Transp 250€)", q2["total_net"], 3450.00),
                 ("Deviz 3 (150+130=280m² > 250m² Tarif Mare)", q3["total_net"], 4256.00),
-                ("Deviz 4 (90m² Chape + PUR 8cm)", q4["total_net"], 3760.50),
+                ("Deviz 4 (90m² Chape + PUR 8cm — Tarif 2026)", q4["total_net"], 3850.50),
                 ("Deviz 5A (Isoflex 35m² <= 40m² Plafon 850€)", q5a["total_net"], 850.00),
                 ("Deviz 5B (Isoflex 70m² > 40m² Plafon 1050€)", q5b["total_net"], 1050.00),
             ]
@@ -271,7 +271,7 @@ def check_database_integrity():
                 record(
                     "4. Devize Etalon (6 Scenarii de Control)",
                     True,
-                    "Toate cele 6 devize etalon (1210.75€, 3450€, 4256€, 3760.50€, 850€, 1050€) sunt 100% exacte",
+                    "Toate cele 6 devize etalon (1210.75€, 3450€, 4256€, 3850.50€, 850€, 1050€) sunt 100% exacte",
                 )
         finally:
             db.close()

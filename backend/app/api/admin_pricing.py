@@ -7,6 +7,7 @@ from app.database import get_db
 from app.models import PricingSetting, Admin
 from app.api.admin_auth import get_current_admin
 from app.services.audit_service import log_audit
+from app.services.pur_pricing import normalize_pur_matrix, read_setting_pur_matrix, save_setting_pur_matrix
 
 router = APIRouter()
 
@@ -85,15 +86,16 @@ class PricingSettingSchema(BaseModel):
     
     
     # PUR
-    pur_base_price_3cm: float = 13.95
+    pur_base_price_3cm: float = 14.70
     pur_step_price_up_to_10cm: float = 1.65
-    pur_extra_price_above_10cm: float = 2.10
-    pur_minimum_execution_price: float = 1375.00
+    pur_extra_price_above_10cm: float = 1.80
+    pur_minimum_execution_price: float = 1495.00
     pur_surface_discount_step: float = -0.50
-    pur_opt_aspiration: float = 2.00
-    pur_opt_niveller: float = 4.25
-    pur_opt_poncage: float = 1.50
+    pur_opt_aspiration: float = 1.45
+    pur_opt_niveller: float = 2.00
+    pur_opt_poncage: float = 1.00
     pur_opt_protection: float = 1.50
+    pur_price_matrix: Optional[list] = None
     
     # EPS
     eps_volume_thresholds: list = [
@@ -158,15 +160,17 @@ class PricingSettingSchema(BaseModel):
         out["eps_truck_volume_threshold_free_m3"] = _to_float_or_default(out.get("eps_truck_volume_threshold_free_m3"), 40.0)
 
         # PUR
-        out["pur_base_price_3cm"] = _to_float_or_default(out.get("pur_base_price_3cm"), 13.95)
+        out["pur_base_price_3cm"] = _to_float_or_default(out.get("pur_base_price_3cm"), 14.70)
         out["pur_step_price_up_to_10cm"] = _to_float_or_default(out.get("pur_step_price_up_to_10cm"), 1.65)
-        out["pur_extra_price_above_10cm"] = _to_float_or_default(out.get("pur_extra_price_above_10cm"), 2.10)
-        out["pur_minimum_execution_price"] = _to_float_or_default(out.get("pur_minimum_execution_price"), 1375.00)
+        out["pur_extra_price_above_10cm"] = _to_float_or_default(out.get("pur_extra_price_above_10cm"), 1.80)
+        out["pur_minimum_execution_price"] = _to_float_or_default(out.get("pur_minimum_execution_price"), 1495.00)
         out["pur_surface_discount_step"] = _to_float_or_default(out.get("pur_surface_discount_step"), -0.50)
-        out["pur_opt_aspiration"] = _to_float_or_default(out.get("pur_opt_aspiration"), 2.00)
-        out["pur_opt_niveller"] = _to_float_or_default(out.get("pur_opt_niveller"), 4.25)
-        out["pur_opt_poncage"] = _to_float_or_default(out.get("pur_opt_poncage"), 1.50)
+        out["pur_opt_aspiration"] = _to_float_or_default(out.get("pur_opt_aspiration"), 1.45)
+        out["pur_opt_niveller"] = _to_float_or_default(out.get("pur_opt_niveller"), 2.00)
+        out["pur_opt_poncage"] = _to_float_or_default(out.get("pur_opt_poncage"), 1.00)
         out["pur_opt_protection"] = _to_float_or_default(out.get("pur_opt_protection"), 1.50)
+        if out.get("pur_price_matrix") is not None:
+            out["pur_price_matrix"] = normalize_pur_matrix(out.get("pur_price_matrix"))
 
         return out
 
@@ -264,15 +268,16 @@ def get_pricing_settings(
         "eps_truck_volume_threshold_free_m3": getattr(setting, "eps_truck_volume_threshold_free_m3", 40.0),
         
         # PUR
-        "pur_base_price_3cm": getattr(setting, "pur_base_price_3cm", 13.95),
+        "pur_base_price_3cm": getattr(setting, "pur_base_price_3cm", 14.70),
         "pur_step_price_up_to_10cm": getattr(setting, "pur_step_price_up_to_10cm", 1.65),
-        "pur_extra_price_above_10cm": getattr(setting, "pur_extra_price_above_10cm", 2.10),
-        "pur_minimum_execution_price": getattr(setting, "pur_minimum_execution_price", 1375.00),
+        "pur_extra_price_above_10cm": getattr(setting, "pur_extra_price_above_10cm", 1.80),
+        "pur_minimum_execution_price": getattr(setting, "pur_minimum_execution_price", 1495.00),
         "pur_surface_discount_step": getattr(setting, "pur_surface_discount_step", -0.50),
-        "pur_opt_aspiration": getattr(setting, "pur_opt_aspiration", 2.00),
-        "pur_opt_niveller": getattr(setting, "pur_opt_niveller", 4.25),
-        "pur_opt_poncage": getattr(setting, "pur_opt_poncage", 1.50),
+        "pur_opt_aspiration": (getattr(setting, "pur_opt_aspiration", 1.45) if read_setting_pur_matrix(db, setting.id) is not None else 1.45),
+        "pur_opt_niveller": (getattr(setting, "pur_opt_niveller", 2.00) if read_setting_pur_matrix(db, setting.id) is not None else 2.00),
+        "pur_opt_poncage": (getattr(setting, "pur_opt_poncage", 1.00) if read_setting_pur_matrix(db, setting.id) is not None else 1.00),
         "pur_opt_protection": getattr(setting, "pur_opt_protection", 1.50),
+        "pur_price_matrix": normalize_pur_matrix(read_setting_pur_matrix(db, setting.id)),
         
         # EPS
         "eps_volume_thresholds": getattr(setting, "eps_volume_thresholds", [
@@ -390,6 +395,9 @@ def update_pricing_settings(
     setting.pur_opt_niveller = payload.pur_opt_niveller
     setting.pur_opt_poncage = payload.pur_opt_poncage
     setting.pur_opt_protection = payload.pur_opt_protection
+    db.flush()
+    if payload.pur_price_matrix is not None:
+        save_setting_pur_matrix(db, setting.id, payload.pur_price_matrix)
     
     # EPS
     setting.eps_volume_thresholds = payload.eps_volume_thresholds

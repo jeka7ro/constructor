@@ -25,6 +25,16 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
         pricing_dict = {}
         for column in pricing.__table__.columns:
             pricing_dict[column.name] = getattr(pricing, column.name)
+        try:
+            from sqlalchemy.orm import object_session
+            from app.services.pur_pricing import read_setting_pur_matrix
+            sess = object_session(pricing)
+            if sess is not None and getattr(pricing, "id", None):
+                saved_m = read_setting_pur_matrix(sess, pricing.id)
+                if saved_m is not None:
+                    pricing_dict["pur_price_matrix"] = saved_m
+        except Exception:
+            pass
         pricing = pricing_dict
         
     surfaces_data = payload.get('surfaces', [])
@@ -177,6 +187,7 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
     pur_idx = 0
     eps_idx = 0
     
+    from app.services.pur_pricing import calculate_pur_price, get_pur_option_price
     for iso in isolations_data:
         iso_type = iso.get('type')
         iso_surface = float(iso.get('surface', 0))
@@ -186,36 +197,41 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             has_pur = True
             pur_idx += 1
             pur_lbl = f"Isolation PUR {pur_idx}" if pur_count > 1 else "Isolation PUR"
-            pur_base = float(pricing.get('pur_base_price_3cm', 13.95))
-            if 3 < iso_thick <= 10:
-                pur_base += (iso_thick - 3) * float(pricing.get('pur_step_price_up_to_10cm', 1.65))
-            elif iso_thick > 10:
-                pur_base += 7 * float(pricing.get('pur_step_price_up_to_10cm', 1.65))
-                pur_base += (iso_thick - 10) * float(pricing.get('pur_extra_price_above_10cm', 2.10))
+            pur_calc = calculate_pur_price(iso_surface, iso_thick, pricing)
+            iso_pur_base += pur_calc["total"]
+            if pur_calc["total"] > 0:
+                if pur_calc["is_forfait"]:
+                    items.append({
+                        'label': f'{pur_lbl} ({iso_thick:g} cm · {iso_surface:g} m²)',
+                        'quantity': 1,
+                        'unit': 'Forfait',
+                        'price': pur_calc["unit_price"],
+                        'total': pur_calc["total"],
+                    })
+                else:
+                    items.append({
+                        'label': f'{pur_lbl} ({iso_thick:g} cm)',
+                        'quantity': iso_surface,
+                        'unit': 'm²',
+                        'price': pur_calc["unit_price"],
+                        'total': pur_calc["total"],
+                    })
             
-            if iso_surface > 100:
-                discount_steps = int((iso_surface - 100) // 100)
-                pur_base += discount_steps * float(pricing.get('pur_surface_discount_step', -0.5))
-                
-            iso_pur_base += pur_base * iso_surface
-            if pur_base > 0:
-                items.append({'label': f'{pur_lbl} ({iso_thick} cm)', 'quantity': iso_surface, 'unit': 'm²', 'price': pur_base, 'total': pur_base * iso_surface})
-            
-            # Options PUR
+            # Options PUR (added per m² on top of base / forfait; 0 valid for preferential clients)
             if iso.get('pur_aspiration') or iso.get('isolation_pur_aspiration') or payload.get('isolation_pur_aspiration'):
-                val = float(pricing.get('pur_opt_aspiration', 2.0))
+                val = get_pur_option_price(pricing, 'pur_opt_aspiration')
                 iso_pur_opt_total += val * iso_surface
-                items.append({'label': f'Aspiration ({pur_lbl})' if pur_count > 1 else 'Aspiration PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
+                items.append({'label': f'Nettoyage ({pur_lbl})' if pur_count > 1 else 'Nettoyage PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
             if iso.get('pur_niveller') or iso.get('isolation_pur_niveller') or payload.get('isolation_pur_niveller'):
-                val = float(pricing.get('pur_opt_niveller', 4.25))
+                val = get_pur_option_price(pricing, 'pur_opt_niveller')
                 iso_pur_opt_total += val * iso_surface
-                items.append({'label': f'Nivellement ({pur_lbl})' if pur_count > 1 else 'Nivellement PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
+                items.append({'label': f'Projection PUR au laser ({pur_lbl})' if pur_count > 1 else 'Projection PUR au laser', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
             if iso.get('pur_poncage') or iso.get('isolation_pur_poncage') or payload.get('isolation_pur_poncage'):
-                val = float(pricing.get('pur_opt_poncage', 1.5))
+                val = get_pur_option_price(pricing, 'pur_opt_poncage')
                 iso_pur_opt_total += val * iso_surface
-                items.append({'label': f'Ponçage ({pur_lbl})' if pur_count > 1 else 'Ponçage PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
+                items.append({'label': f'Rabotage ({pur_lbl})' if pur_count > 1 else 'Rabotage PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
             if iso.get('pur_protection') or iso.get('isolation_pur_protection') or payload.get('isolation_pur_protection'):
-                val = float(pricing.get('pur_opt_protection', 1.5))
+                val = get_pur_option_price(pricing, 'pur_opt_protection')
                 iso_pur_opt_total += val * iso_surface
                 items.append({'label': f'Protection ({pur_lbl})' if pur_count > 1 else 'Protection PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
             
@@ -245,14 +261,7 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             if eps_cost > 0:
                 items.append({'label': f'{eps_lbl} ({iso_thick} cm)', 'quantity': iso_surface, 'unit': 'm²', 'price': eps_cost / iso_surface if iso_surface > 0 else 0, 'total': eps_cost})
 
-    pur_gross_before_min = iso_pur_base + iso_pur_opt_total
-    pur_min_price = float(pricing.get('pur_minimum_execution_price', 1375.0))
-    if has_pur and pur_gross_before_min < pur_min_price:
-        pur_adj = pur_min_price - pur_gross_before_min
-        items.append({'label': 'Ajustement minimum PUR', 'quantity': 1, 'unit': 'forfait', 'price': pur_adj, 'total': pur_adj})
-        pur_cost = pur_min_price
-    else:
-        pur_cost = pur_gross_before_min if has_pur else 0.0
+    pur_cost = (iso_pur_base + iso_pur_opt_total) if has_pur else 0.0
 
     # Apply discounts
     pur_discount_pct = float(pricing.get('pur_discount_pct', 0))

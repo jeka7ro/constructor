@@ -1,5 +1,6 @@
 import { useAuthStore } from '../../store/authStore';
 import { getPrice, buildQuoteItems } from "../../utils/pricingEngine";
+import { calculatePurPrice, calculateLegacyPurPrice, getPurOptionPrice, isLegacyPurSnapshot } from "../../utils/purPricing";
 import { estimateOnSiteWorkMinutes, formatMinutesHM } from "../../utils/workDurationEstimator";
 import { useState, useEffect, useCallback, useRef, Fragment } from 'react'
 import { createPortal } from 'react-dom'
@@ -1623,42 +1624,39 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
             
             if (/isolation\s*pur/i.test(labelSafe) && isoSurface > 0) {
                 const purThick = isoThickness || isoPurThick || 3;
-                let purBase = parseFloat(invoicePrices.pur_base_price_3cm || 13.95);
-                if (purThick > 3 && purThick <= 10) {
-                    purBase += (purThick - 3) * parseFloat(invoicePrices.pur_step_price_up_to_10cm || 1.65);
-                } else if (purThick > 10) {
-                    purBase += 7 * parseFloat(invoicePrices.pur_step_price_up_to_10cm || 1.65);
-                    purBase += (purThick - 10) * parseFloat(invoicePrices.pur_extra_price_above_10cm || 2.10);
-                }
-                if (isoSurface > 100) {
-                    purBase += Math.floor((isoSurface - 100) / 100) * parseFloat(invoicePrices.pur_surface_discount_step || -0.50);
-                }
-                purBase = Math.max(0, purBase);
-                const isoPurBaseCost = purBase * isoSurface;
+                const legacyPur = isLegacyPurSnapshot(invoicePrices);
+                const purCalc = legacyPur
+                    ? calculateLegacyPurPrice(isoSurface, purThick, invoicePrices)
+                    : calculatePurPrice(isoSurface, purThick, invoicePrices);
+                const isoPurBaseCost = purCalc.total;
                 realCalc.isoPurBase += isoPurBaseCost;
                 
                 let thisPurTotal = isoPurBaseCost;
                 
                 if (vol.pur_aspiration) {
-                    let cost = parseFloat(invoicePrices.pur_opt_aspiration || 2.00) * isoSurface;
+                    const rate = legacyPur ? parseFloat(invoicePrices.pur_opt_aspiration ?? 2.00) : getPurOptionPrice(invoicePrices, 'pur_opt_aspiration');
+                    let cost = rate * isoSurface;
                     realCalc.isoPurOpt += cost;
                     realPurOpts.aspiration += cost;
                     thisPurTotal += cost;
                 }
                 if (vol.pur_niveller) {
-                    let cost = parseFloat(invoicePrices.pur_opt_niveller || 4.25) * isoSurface;
+                    const rate = legacyPur ? parseFloat(invoicePrices.pur_opt_niveller ?? 4.25) : getPurOptionPrice(invoicePrices, 'pur_opt_niveller');
+                    let cost = rate * isoSurface;
                     realCalc.isoPurOpt += cost;
                     realPurOpts.niveller += cost;
                     thisPurTotal += cost;
                 }
                 if (vol.pur_poncage) {
-                    let cost = parseFloat(invoicePrices.pur_opt_poncage || 1.50) * isoSurface;
+                    const rate = legacyPur ? parseFloat(invoicePrices.pur_opt_poncage ?? 1.50) : getPurOptionPrice(invoicePrices, 'pur_opt_poncage');
+                    let cost = rate * isoSurface;
                     realCalc.isoPurOpt += cost;
                     realPurOpts.poncage += cost;
                     thisPurTotal += cost;
                 }
                 if (vol.pur_protection) {
-                    let cost = parseFloat(invoicePrices.pur_opt_protection || 1.50) * isoSurface;
+                    const rate = legacyPur ? parseFloat(invoicePrices.pur_opt_protection ?? 1.50) : getPurOptionPrice(invoicePrices, 'pur_opt_protection');
+                    let cost = rate * isoSurface;
                     realCalc.isoPurOpt += cost;
                     realPurOpts.protection += cost;
                     thisPurTotal += cost;
@@ -3367,10 +3365,10 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                                     pur_base_price_3cm: parseFloat(wo.prices?.pur_base_price_3cm || 0),
                                                     pur_step_price_up_to_10cm: parseFloat(wo.prices?.pur_step_price_up_to_10cm || 0),
                                                     pur_extra_price_above_10cm: parseFloat(wo.prices?.pur_extra_price_above_10cm || 0),
-                                                    pur_opt_aspiration: parseFloat(wo.prices?.pur_opt_aspiration || 0),
-                                                    pur_opt_niveller: parseFloat(wo.prices?.pur_opt_niveller || 0),
-                                                    pur_opt_poncage: parseFloat(wo.prices?.pur_opt_poncage || 0),
-                                                    pur_opt_protection: parseFloat(wo.prices?.pur_opt_protection || 0),
+                                                    pur_opt_aspiration: getPurOptionPrice(wo.prices, 'pur_opt_aspiration'),
+                                                    pur_opt_niveller: getPurOptionPrice(wo.prices, 'pur_opt_niveller'),
+                                                    pur_opt_poncage: getPurOptionPrice(wo.prices, 'pur_opt_poncage'),
+                                                    pur_opt_protection: getPurOptionPrice(wo.prices, 'pur_opt_protection'),
                                                     pur_discount_pct: parseFloat(wo.prices?.pur_discount_pct || 0),
                                                     eps_discount_pct: parseFloat(wo.prices?.eps_discount_pct || 0)
                                                 });
@@ -4864,33 +4862,27 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                 let livePur = 0;
                                 let liveEps = 0;
 
-                                // Add PUR
+                                // Add PUR (Protejează devizele istorice + aplică Matricea 2026 pentru cele noi)
                                 if (parseFloat(calcEditForm.iso_pur_surface) > 0) {
                                     const formPurSurface = parseFloat(calcEditForm.iso_pur_surface);
-                                    const formPurThick = parseFloat(calcEditForm.iso_pur_thickness) || 0;
-                                    let purBase = livePrices.pur_base_price_3cm || 0;
-                                    if (formPurThick > 3 && formPurThick <= 10) {
-                                        purBase += (formPurThick - 3) * (livePrices.pur_step_price_up_to_10cm || 0);
-                                    } else if (formPurThick > 10) {
-                                        purBase += 7 * (livePrices.pur_step_price_up_to_10cm || 0);
-                                        purBase += (formPurThick - 10) * (livePrices.pur_extra_price_above_10cm || 0);
-                                    }
-                                    if (formPurSurface > 100) {
-                                        purBase += Math.floor((formPurSurface - 100) / 100) * (wo.prices?.pur_surface_discount_step || -0.50);
-                                    }
-                                    purBase = Math.max(0, purBase);
-                                    
-                                    let thisPurTotal = purBase * formPurSurface;
-                                    livePurMath = `${formPurSurface} m² x ${purBase.toFixed(2)}€`;
+                                    const formPurThick = parseFloat(calcEditForm.iso_pur_thickness) || 3;
+                                    const legacyPur = isLegacyPurSnapshot(livePrices);
+                                    const purCalc = legacyPur
+                                        ? calculateLegacyPurPrice(formPurSurface, formPurThick, livePrices)
+                                        : calculatePurPrice(formPurSurface, formPurThick, livePrices);
+                                    let thisPurTotal = purCalc.total;
+                                    livePurMath = purCalc.isForfait
+                                        ? `Forfait <50 m² (${formPurThick} cm) = ${purCalc.total.toFixed(2)}€`
+                                        : `${formPurSurface} m² x ${purCalc.unitPrice.toFixed(2)}€`;
 
                                     (wo.volumes || []).forEach(vol => {
                                         const labelSafe = (vol.label || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
                                         if (/isolation\s*pur/i.test(labelSafe) && parseFloat(vol.quantity) > 0) {
                                             const surface = parseFloat(vol.quantity);
-                                            if (vol.pur_aspiration) thisPurTotal += (livePrices.pur_opt_aspiration || 0) * surface;
-                                            if (vol.pur_niveller) thisPurTotal += (livePrices.pur_opt_niveller || 0) * surface;
-                                            if (vol.pur_poncage) thisPurTotal += (livePrices.pur_opt_poncage || 0) * surface;
-                                            if (vol.pur_protection) thisPurTotal += (livePrices.pur_opt_protection || 0) * surface;
+                                            if (vol.pur_aspiration) thisPurTotal += (legacyPur ? parseFloat(livePrices.pur_opt_aspiration ?? 2.00) : getPurOptionPrice(livePrices, 'pur_opt_aspiration')) * surface;
+                                            if (vol.pur_niveller) thisPurTotal += (legacyPur ? parseFloat(livePrices.pur_opt_niveller ?? 4.25) : getPurOptionPrice(livePrices, 'pur_opt_niveller')) * surface;
+                                            if (vol.pur_poncage) thisPurTotal += (legacyPur ? parseFloat(livePrices.pur_opt_poncage ?? 1.50) : getPurOptionPrice(livePrices, 'pur_opt_poncage')) * surface;
+                                            if (vol.pur_protection) thisPurTotal += (legacyPur ? parseFloat(livePrices.pur_opt_protection ?? 1.50) : getPurOptionPrice(livePrices, 'pur_opt_protection')) * surface;
                                         }
                                     });
                                     

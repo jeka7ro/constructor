@@ -92,6 +92,8 @@ def get_calculator_config(domain: Optional[str] = None, slug: Optional[str] = No
     
     pricing_data = {}
     if pricing:
+        from app.services.pur_pricing import normalize_pur_matrix, read_setting_pur_matrix
+        _saved_pur_matrix = read_setting_pur_matrix(db, pricing.id)
         pricing_data = {
             # ── Chape pricing ──
             "base_price_sqm": pricing.base_price_sqm,
@@ -116,10 +118,11 @@ def get_calculator_config(domain: Optional[str] = None, slug: Optional[str] = No
             "pur_extra_price_above_10cm": pricing.pur_extra_price_above_10cm,
             "pur_minimum_execution_price": pricing.pur_minimum_execution_price,
             "pur_surface_discount_step": pricing.pur_surface_discount_step,
-            "pur_opt_aspiration": pricing.pur_opt_aspiration,
-            "pur_opt_niveller": pricing.pur_opt_niveller,
-            "pur_opt_poncage": pricing.pur_opt_poncage,
+            "pur_opt_aspiration": pricing.pur_opt_aspiration if _saved_pur_matrix is not None else 1.45,
+            "pur_opt_niveller": pricing.pur_opt_niveller if _saved_pur_matrix is not None else 2.00,
+            "pur_opt_poncage": pricing.pur_opt_poncage if _saved_pur_matrix is not None else 1.00,
             "pur_opt_protection": pricing.pur_opt_protection,
+            "pur_price_matrix": normalize_pur_matrix(_saved_pur_matrix),
             "is_pur_aspiration_mandatory": pricing.is_pur_aspiration_mandatory,
             "is_pur_niveller_mandatory": pricing.is_pur_niveller_mandatory,
             "is_pur_poncage_mandatory": pricing.is_pur_poncage_mandatory,
@@ -443,6 +446,8 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
     base_thresh = getattr(pricing, 'base_large_threshold_sqm', 200) if pricing else 200
     extra_thresh = getattr(pricing, 'extra_thickness_large_threshold_sqm', 200) if pricing else 200
     fiber_thresh = getattr(pricing, 'fiber_large_threshold_sqm', 200) if pricing else 200
+    from app.services.pur_pricing import normalize_pur_matrix, read_setting_pur_matrix
+    _saved_pur_matrix_submit = read_setting_pur_matrix(db, pricing.id) if pricing else None
 
     prices_dict = {
         "base": getattr(pricing, 'base_price_sqm_large', 12.0) if (pricing and total_chape_surface > base_thresh) else (pricing.base_price_sqm if pricing else 12.5),
@@ -472,15 +477,16 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
         "min_invoice_fixed_price_under": getattr(pricing, 'min_invoice_fixed_price_under', 0) if pricing else 0,
         "min_invoice_min_price_over": getattr(pricing, 'min_invoice_min_price_over', 0) if pricing else 0,
         # PUR prices
-        "pur_base_price_3cm": getattr(pricing, 'pur_base_price_3cm', 13.95),
+        "pur_base_price_3cm": getattr(pricing, 'pur_base_price_3cm', 14.70),
         "pur_step_price_up_to_10cm": getattr(pricing, 'pur_step_price_up_to_10cm', 1.65),
-        "pur_extra_price_above_10cm": getattr(pricing, 'pur_extra_price_above_10cm', 2.10),
+        "pur_extra_price_above_10cm": getattr(pricing, 'pur_extra_price_above_10cm', 1.80),
         "pur_surface_discount_step": getattr(pricing, 'pur_surface_discount_step', -0.50),
-        "pur_minimum_execution_price": getattr(pricing, 'pur_minimum_execution_price', 1375.0),
-        "pur_opt_aspiration": getattr(pricing, 'pur_opt_aspiration', 2.00),
-        "pur_opt_niveller": getattr(pricing, 'pur_opt_niveller', 4.25),
-        "pur_opt_poncage": getattr(pricing, 'pur_opt_poncage', 1.50),
+        "pur_minimum_execution_price": getattr(pricing, 'pur_minimum_execution_price', 1495.0),
+        "pur_opt_aspiration": getattr(pricing, 'pur_opt_aspiration', 1.45) if _saved_pur_matrix_submit is not None else 1.45,
+        "pur_opt_niveller": getattr(pricing, 'pur_opt_niveller', 2.00) if _saved_pur_matrix_submit is not None else 2.00,
+        "pur_opt_poncage": getattr(pricing, 'pur_opt_poncage', 1.00) if _saved_pur_matrix_submit is not None else 1.00,
         "pur_opt_protection": getattr(pricing, 'pur_opt_protection', 1.50),
+        "pur_price_matrix": normalize_pur_matrix(_saved_pur_matrix_submit),
         # EPS tiers
         "eps_volume_thresholds": getattr(pricing, 'eps_volume_thresholds', []) if pricing else [],
         # Security: /devisonline quotes never apply preferential client tariffs unless manually overridden by Admin
@@ -565,6 +571,7 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
     except (ValueError, TypeError):
         saved_total_ttc = f"{est_val} €" if est_val else None
     org_id = wo.organization_id
+    saved_wo_id = str(wo.id)
     saved_client_language = getattr(wo, 'client_language', None) or resolved_lang
     saved_approximate_date = getattr(wo, 'approximate_date', None) or getattr(payload, 'approximate_date', '') or ''
 
@@ -586,7 +593,8 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
                     volumes=saved_volumes,
                     client_language=saved_client_language,
                     approximate_date=saved_approximate_date,
-                    org_id=org_id
+                    org_id=org_id,
+                    wo_id=saved_wo_id
                 )
             except Exception as e:
                 print(f"Failed to send admin group WhatsApp alert: {e}")
@@ -600,7 +608,7 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
                 for admin in admins:
                     if admin.email and admin.email != "info@davidechape.be":
                         try:
-                            send_admin_new_quote_alert(admin.email, saved_client_name, saved_client_phone, proforma_url)
+                            send_admin_new_quote_alert(admin.email, saved_client_name, saved_client_phone, proforma_url, org_id=org_id, wo_id=saved_wo_id)
                         except Exception as e:
                             print(f"Failed to send admin email alert: {e}")
                     if admin.phone:
@@ -617,7 +625,8 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
                                 volumes=saved_volumes,
                                 client_language=saved_client_language,
                                 approximate_date=saved_approximate_date,
-                                org_id=org_id
+                                org_id=org_id,
+                                wo_id=saved_wo_id
                             )
                         except Exception as e:
                             print(f"Failed to send admin phone whatsapp alert: {e}")
@@ -626,7 +635,7 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
 
         # Trimite mereu la info@davidechape.be ca email de baza/secundar
         try:
-            send_admin_new_quote_alert("info@davidechape.be", saved_client_name, saved_client_phone, proforma_url)
+            send_admin_new_quote_alert("info@davidechape.be", saved_client_name, saved_client_phone, proforma_url, org_id=org_id, wo_id=saved_wo_id)
         except Exception as e:
             print(f"Failed to send alert to info@davidechape.be: {e}")
 

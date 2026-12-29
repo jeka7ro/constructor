@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
-import { Clock, MapPin, Truck, ChevronRight, Navigation, Map, CheckCircle2, Calculator, ChevronLeft, Package, Check, CheckCheck, Send, AlertTriangle, Calendar, LayoutGrid, CalendarDays, Layers, Wind, Thermometer } from 'lucide-react';
+import { Clock, MapPin, Truck, ChevronRight, Navigation, Map, CheckCircle2, Calculator, ChevronLeft, Package, Check, CheckCheck, Mail, AlertTriangle, Calendar, LayoutGrid, CalendarDays, Layers, Wind, Thermometer } from 'lucide-react';
 import StreetViewPhotos from './StreetViewPhotos';
 import WeatherWidget from './WeatherWidget';
 import { format, addDays, startOfWeek, isSameDay, isSameWeek, subWeeks, addWeeks, parseISO } from 'date-fns';
@@ -678,7 +678,7 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                                                 <CheckCheck className="w-4 h-4 stroke-[2.8]" />
                                                                             ) : isSent ? (
                                                                                 <div className="relative flex items-center justify-center">
-                                                                                    <Send className="w-3.5 h-3.5 stroke-[2.5] -ml-0.5" />
+                                                                                    <Mail className="w-3.5 h-3.5 stroke-[2.4]" />
                                                                                     <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-white">
                                                                                         <Check className="w-2 h-2 stroke-[3.5]" />
                                                                                     </span>

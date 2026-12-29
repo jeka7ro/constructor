@@ -148,38 +148,49 @@ def _compute_pdf_data(work_order, client, is_invoice=False):
                         chape_items.append({"desc": fiber_desc, "qty": surface, "price": fiber_rate})
                         
                 elif 'isolation' in lbl and 'pur' in lbl:
+                    from app.services.pur_pricing import (
+                        calculate_pur_price,
+                        calculate_legacy_pur_price,
+                        get_pur_option_price,
+                        is_legacy_pur_snapshot,
+                    )
                     p_idx += 1
                     pur_num_suffix = f" {p_idx}" if has_mult_pur else ""
                     pur_thick = thick or 3
-                    pur_base = float(prices.get('pur_base_price_3cm', 13.95))
-                    if 3 < pur_thick <= 10:
-                        pur_base += (pur_thick - 3) * float(prices.get('pur_step_price_up_to_10cm', 1.65))
-                    elif pur_thick > 10:
-                        pur_base += 7 * float(prices.get('pur_step_price_up_to_10cm', 1.65))
-                        pur_base += (pur_thick - 10) * float(prices.get('pur_extra_price_above_10cm', 2.10))
-                        
-                    if surface > 100:
-                        import math
-                        pur_base += math.floor((surface - 100) / 100) * float(prices.get('pur_surface_discount_step', -0.50))
-                    pur_base = max(0, pur_base)
+                    legacy_pur = is_legacy_pur_snapshot(prices)
+                    if legacy_pur:
+                        pur_calc = calculate_legacy_pur_price(surface, pur_thick, prices)
+                        opt_asp = float(prices.get('pur_opt_aspiration') if prices.get('pur_opt_aspiration') is not None else 2.00)
+                        opt_niv = float(prices.get('pur_opt_niveller') if prices.get('pur_opt_niveller') is not None else 4.25)
+                        opt_pon = float(prices.get('pur_opt_poncage') if prices.get('pur_opt_poncage') is not None else 1.50)
+                        opt_pro = float(prices.get('pur_opt_protection') if prices.get('pur_opt_protection') is not None else 1.50)
+                    else:
+                        pur_calc = calculate_pur_price(surface, pur_thick, prices)
+                        opt_asp = get_pur_option_price(prices, 'pur_opt_aspiration')
+                        opt_niv = get_pur_option_price(prices, 'pur_opt_niveller')
+                        opt_pon = get_pur_option_price(prices, 'pur_opt_poncage')
+                        opt_pro = get_pur_option_price(prices, 'pur_opt_protection')
                     
-                    isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} {pur_thick} cm", "qty": surface, "price": pur_base})
+                    if pur_calc["is_forfait"]:
+                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} {pur_thick:g} cm ({surface:g} m² · Forfait)", "qty": 1, "price": pur_calc["unit_price"]})
+                    else:
+                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} {pur_thick:g} cm", "qty": surface, "price": pur_calc["unit_price"]})
                     if vol.get('pur_aspiration'):
-                        isolation_items.append({"desc": f"Aspiration{pur_num_suffix}", "qty": surface, "price": float(prices.get('pur_opt_aspiration', 2.00))})
+                        isolation_items.append({"desc": f"{'Aspiration' if legacy_pur else 'Nettoyage'}{pur_num_suffix}", "qty": surface, "price": opt_asp})
                     if vol.get('pur_niveller'):
-                        isolation_items.append({"desc": f"Nivellement{pur_num_suffix}", "qty": surface, "price": float(prices.get('pur_opt_niveller', 4.25))})
+                        isolation_items.append({"desc": f"{'Nivellement au laser' if legacy_pur else 'Projection PUR au laser'}{pur_num_suffix}", "qty": surface, "price": opt_niv})
                     if vol.get('pur_poncage'):
-                        isolation_items.append({"desc": f"Ponçage{pur_num_suffix}", "qty": surface, "price": float(prices.get('pur_opt_poncage', 1.50))})
+                        isolation_items.append({"desc": f"{'Ponçage' if legacy_pur else 'Rabotage'}{pur_num_suffix}", "qty": surface, "price": opt_pon})
                     if vol.get('pur_protection'):
-                        isolation_items.append({"desc": f"Protection{pur_num_suffix}", "qty": surface, "price": float(prices.get('pur_opt_protection', 1.50))})
+                        isolation_items.append({"desc": f"Protection{pur_num_suffix}", "qty": surface, "price": opt_pro})
                         
                     pur_discount_pct = float(prices.get('pur_discount_pct', 0))
                     if pur_discount_pct > 0:
-                        total_pur = pur_base * surface
-                        if vol.get('pur_aspiration'): total_pur += float(prices.get('pur_opt_aspiration', 2.00)) * surface
-                        if vol.get('pur_niveller'): total_pur += float(prices.get('pur_opt_niveller', 4.25)) * surface
-                        if vol.get('pur_poncage'): total_pur += float(prices.get('pur_opt_poncage', 1.50)) * surface
-                        if vol.get('pur_protection'): total_pur += float(prices.get('pur_opt_protection', 1.50)) * surface
+                        total_pur = pur_calc["total"]
+                        if vol.get('pur_aspiration'): total_pur += opt_asp * surface
+                        if vol.get('pur_niveller'): total_pur += opt_niv * surface
+                        if vol.get('pur_poncage'): total_pur += opt_pon * surface
+                        if vol.get('pur_protection'): total_pur += opt_pro * surface
                         
                         isolation_items.append({"desc": f"Remise PUR{pur_num_suffix} ({pur_discount_pct}%)", "qty": 1, "price": -(total_pur * pur_discount_pct / 100)})
                         

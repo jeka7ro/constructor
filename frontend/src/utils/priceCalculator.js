@@ -1,3 +1,5 @@
+import { calculatePurPrice, calculateLegacyPurPrice, getPurOptionPrice, isLegacyPurSnapshot } from './purPricing.js';
+
 /**
  * SURSĂ UNICĂ DE CALCUL — buildQuoteItems()
  * 
@@ -116,25 +118,24 @@ export function buildQuoteItems(wo, pricingSettings, options = {}) {
                 
             } else if (/isolation\s*pur/i.test(vol.label || '')) {
                 purCount++;
-                // ── ISOLATION PUR ──
+                // ── ISOLATION PUR (Protejează devizele istorice înghețate + aplică Matricea 2026 pentru devizele noi) ──
                 const purThick = parseFloat(vol.thickness || 3);
-                let purBase = parseFloat(p.pur_base_price_3cm || 13.95);
-                if (purThick > 3 && purThick <= 10) {
-                    purBase += (purThick - 3) * parseFloat(p.pur_step_price_up_to_10cm || 1.65);
-                } else if (purThick > 10) {
-                    purBase += 7 * parseFloat(p.pur_step_price_up_to_10cm || 1.65);
-                    purBase += (purThick - 10) * parseFloat(p.pur_extra_price_above_10cm || 2.10);
-                }
-                if (surface > 100) {
-                    purBase += Math.floor((surface - 100) / 100) * parseFloat(p.pur_surface_discount_step || -0.50);
-                }
-                purBase = Math.max(0, purBase);
+                const legacyPur = isLegacyPurSnapshot(p);
+                const mergedPurPs = { ...(pricingSettings || {}), ...p };
+                if (legacyPur) delete mergedPurPs.pur_price_matrix;
+                const purCalc = legacyPur
+                    ? calculateLegacyPurPrice(surface, purThick, mergedPurPs)
+                    : calculatePurPrice(surface, purThick, mergedPurPs);
                 
-                isolationItems.push({ id: 'pur_base', desc: `Isolation PUR ${purThick} cm`, qty: surface, unit: 'm²', price: purBase });
-                if (vol.pur_aspiration) isolationItems.push({ id: 'pur_aspiration', desc: 'Aspiration', qty: surface, unit: 'm²', price: parseFloat(p.pur_opt_aspiration || 2.00) });
-                if (vol.pur_niveller) isolationItems.push({ id: 'pur_niveller', desc: 'Nivellement au laser', qty: surface, unit: 'm²', price: parseFloat(p.pur_opt_niveller || 4.25) });
-                if (vol.pur_poncage) isolationItems.push({ id: 'pur_poncage', desc: 'Ponçage', qty: surface, unit: 'm²', price: parseFloat(p.pur_opt_poncage || 1.50) });
-                if (vol.pur_protection) isolationItems.push({ id: 'pur_protection', desc: 'Protection', qty: surface, unit: 'm²', price: parseFloat(p.pur_opt_protection || 1.50) });
+                if (purCalc.isForfait) {
+                    isolationItems.push({ id: 'pur_base', desc: `Isolation PUR ${purThick} cm (Forfait <50 m², ${surface} m²)`, qty: 1, unit: 'Forfait', price: purCalc.total });
+                } else {
+                    isolationItems.push({ id: 'pur_base', desc: `Isolation PUR ${purThick} cm`, qty: surface, unit: 'm²', price: purCalc.unitPrice });
+                }
+                if (vol.pur_aspiration) isolationItems.push({ id: 'pur_aspiration', desc: legacyPur ? 'Aspiration' : 'Nettoyage', qty: surface, unit: 'm²', price: legacyPur ? getPrice(p.pur_opt_aspiration, pricingSettings?.pur_opt_aspiration, 2.00) : getPurOptionPrice(mergedPurPs, 'pur_opt_aspiration') });
+                if (vol.pur_niveller) isolationItems.push({ id: 'pur_niveller', desc: legacyPur ? 'Nivellement au laser' : 'Projection PUR au laser', qty: surface, unit: 'm²', price: legacyPur ? getPrice(p.pur_opt_niveller, pricingSettings?.pur_opt_niveller, 4.25) : getPurOptionPrice(mergedPurPs, 'pur_opt_niveller') });
+                if (vol.pur_poncage) isolationItems.push({ id: 'pur_poncage', desc: legacyPur ? 'Ponçage' : 'Rabotage', qty: surface, unit: 'm²', price: legacyPur ? getPrice(p.pur_opt_poncage, pricingSettings?.pur_opt_poncage, 1.50) : getPurOptionPrice(mergedPurPs, 'pur_opt_poncage') });
+                if (vol.pur_protection) isolationItems.push({ id: 'pur_protection', desc: 'Protection', qty: surface, unit: 'm²', price: legacyPur ? getPrice(p.pur_opt_protection, pricingSettings?.pur_opt_protection, 1.50) : getPurOptionPrice(mergedPurPs, 'pur_opt_protection') });
                 
                 const purDiscountPct = parseFloat(p.pur_discount_pct || 0);
                 if (purDiscountPct > 0) {

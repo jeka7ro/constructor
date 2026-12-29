@@ -100,9 +100,9 @@ class PricingSetting(Base):
     pur_extra_price_above_10cm = Column(Float, default=2.10)
     pur_minimum_execution_price = Column(Float, default=1375.00)
     pur_surface_discount_step = Column(Float, default=-0.50)
-    pur_opt_aspiration = Column(Float, default=2.00)
-    pur_opt_niveller = Column(Float, default=4.25)
-    pur_opt_poncage = Column(Float, default=1.50)
+    pur_opt_aspiration = Column(Float, default=1.45)
+    pur_opt_niveller = Column(Float, default=2.00)
+    pur_opt_poncage = Column(Float, default=1.00)
     pur_opt_protection = Column(Float, default=1.50)
     
     eps_truck_distance_threshold_km = Column(Float, default=50.0)

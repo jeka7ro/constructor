@@ -1,3 +1,5 @@
+import { calculatePurPrice, calculateLegacyPurPrice, getPurOptionPrice, isLegacyPurSnapshot } from './purPricing.js';
+
 /**
  * MOTOR UNIC DE CALCUL — Singura Sursă de Adevăr pentru Frontend.
  * 
@@ -55,8 +57,15 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
         }
     }
 
+    // Protecție devize istorice PUR: dacă devizul are snapshot vechi (pur_base_price_3cm fără pur_price_matrix),
+    // NU lăsăm noua matrice 2026 din pricingSettings să suprascrie prețurile înghețate ale devizului din trecut!
+    const isLegacyPur = isLegacyPurSnapshot(woP);
+
     // Sursa Universală de Adevăr: Prioritate snapshot (woP), fallback la etalon (pricingSettings)
     const ps = { ...(pricingSettings || {}) };
+    if (isLegacyPur) {
+        delete ps.pur_price_matrix;
+    }
     for (const key in woP) {
         if (woP[key] !== undefined && woP[key] !== null && woP[key] !== '') {
             ps[key] = woP[key];
@@ -280,33 +289,38 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
         } else if (isPUR) {
             purIdx++;
             const purLabel = purCount > 1 ? `Isolation PUR ${purIdx}` : `Isolation PUR`;
-            let purBase = getVal(ps, 'pur_base_price_3cm', 13.95);
-            if (thickness > 3 && thickness <= 10) {
-                purBase += (thickness - 3) * getVal(ps, 'pur_step_price_up_to_10cm', 1.65);
-            } else if (thickness > 10) {
-                purBase += 7 * getVal(ps, 'pur_step_price_up_to_10cm', 1.65);
-                purBase += (thickness - 10) * getVal(ps, 'pur_extra_price_above_10cm', 2.10);
-            }
-            if (surface > 100) {
-                purBase += Math.floor((surface - 100) / 100) * getVal(ps, 'pur_surface_discount_step', -0.50);
-            }
-            purBase = Math.max(0, purBase);
+            const purCalc = isLegacyPur
+                ? calculateLegacyPurPrice(surface, thickness, ps)
+                : calculatePurPrice(surface, thickness, ps);
             
-            isolationItems.push({ 
-                id: `pur_base_${idx}`, 
-                type: 'pur', 
-                desc: `${purLabel} (${thickness} cm)`, 
-                qty: surface, 
-                unit: 'm²', 
-                price: purBase,
-                purIndex: purIdx,
-                isMultiplePur: purCount > 1
-            });
+            if (purCalc.isForfait) {
+                isolationItems.push({ 
+                    id: `pur_base_${idx}`, 
+                    type: 'pur', 
+                    desc: `${purLabel} (${thickness} cm — Forfait <50 m², ${surface} m²)`, 
+                    qty: 1, 
+                    unit: 'forfait', 
+                    price: purCalc.total,
+                    purIndex: purIdx,
+                    isMultiplePur: purCount > 1
+                });
+            } else {
+                isolationItems.push({ 
+                    id: `pur_base_${idx}`, 
+                    type: 'pur', 
+                    desc: `${purLabel} (${thickness} cm)`, 
+                    qty: surface, 
+                    unit: 'm²', 
+                    price: purCalc.unitPrice,
+                    purIndex: purIdx,
+                    isMultiplePur: purCount > 1
+                });
+            }
             
-            if (vol.pur_aspiration) isolationItems.push({ id: `pur_aspiration_${idx}`, type: 'pur', desc: purCount > 1 ? `Aspiration (${purLabel})` : `Aspiration`, qty: surface, unit: 'm²', price: getVal(ps, 'pur_opt_aspiration', 2.00) });
-            if (vol.pur_niveller) isolationItems.push({ id: `pur_niveller_${idx}`, type: 'pur', desc: purCount > 1 ? `Nivellement au laser (${purLabel})` : `Nivellement au laser`, qty: surface, unit: 'm²', price: getVal(ps, 'pur_opt_niveller', 4.25) });
-            if (vol.pur_poncage) isolationItems.push({ id: `pur_poncage_${idx}`, type: 'pur', desc: purCount > 1 ? `Pon\u00e7age de la mousse (${purLabel})` : `Pon\u00e7age de la mousse`, qty: surface, unit: 'm²', price: getVal(ps, 'pur_opt_poncage', 1.50) });
-            if (vol.pur_protection) isolationItems.push({ id: `pur_protection_${idx}`, type: 'pur', desc: purCount > 1 ? `Protection au-dessus 1M (${purLabel})` : `Protection au-dessus 1M`, qty: surface, unit: 'm²', price: getVal(ps, 'pur_opt_protection', 1.50) });
+            if (vol.pur_aspiration) isolationItems.push({ id: `pur_aspiration_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Aspiration' : 'Nettoyage'} (${purLabel})` : (isLegacyPur ? 'Aspiration' : 'Nettoyage'), qty: surface, unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_aspiration', 2.00) : getPurOptionPrice(ps, 'pur_opt_aspiration') });
+            if (vol.pur_niveller) isolationItems.push({ id: `pur_niveller_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Nivellement au laser' : 'Projection PUR au laser'} (${purLabel})` : (isLegacyPur ? 'Nivellement au laser' : 'Projection PUR au laser'), qty: surface, unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_niveller', 4.25) : getPurOptionPrice(ps, 'pur_opt_niveller') });
+            if (vol.pur_poncage) isolationItems.push({ id: `pur_poncage_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Pon\u00e7age de la mousse' : 'Rabotage'} (${purLabel})` : (isLegacyPur ? 'Pon\u00e7age de la mousse' : 'Rabotage'), qty: surface, unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_poncage', 1.50) : getPurOptionPrice(ps, 'pur_opt_poncage') });
+            if (vol.pur_protection) isolationItems.push({ id: `pur_protection_${idx}`, type: 'pur', desc: purCount > 1 ? `Protection au-dessus 1M (${purLabel})` : `Protection au-dessus 1M`, qty: surface, unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_protection', 1.50) : getPurOptionPrice(ps, 'pur_opt_protection') });
             
         } else if (isEPS) {
             epsIdx++;
@@ -418,15 +432,17 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
         transportItems.push({ id: 'transport', type: 'transport', desc: `Transport${distKm > 0 ? ` (${Math.round(distKm)} km)` : ''}`, qty: 1, unit: 'Forfait', price: truckCost });
     }
 
-    // PUR minimum execution price
+    // PUR discount + historical minimum execution price (ONLY for legacy pre-2026 PUR snapshots; 2026 matrix has Forfait <50 m² built in)
     const purGrossBeforeMin = isolationItems.filter(i => i.type === 'pur').reduce((s, i) => s + i.qty * i.price, 0);
     const woDisc = wo.prices || {};
     const purDiscountPct = parseFloat(woDisc.pur_discount_pct !== undefined && woDisc.pur_discount_pct !== null ? woDisc.pur_discount_pct : getVal(ps, 'pur_discount_pct', 0));
     const purDiscount = purGrossBeforeMin * (purDiscountPct / 100);
-    const purMinPrice = getVal(ps, 'pur_minimum_execution_price', 1375);
-    const purNetBeforeMin = purGrossBeforeMin - purDiscount;
-    if (purGrossBeforeMin > 0 && purNetBeforeMin < purMinPrice) {
-        isolationItems.push({ id: 'pur_min_adj', type: 'pur', desc: `Ajustement minimum PUR`, qty: 1, unit: 'forfait', price: purMinPrice - purNetBeforeMin });
+    if (isLegacyPur) {
+        const purMinPrice = getVal(ps, 'pur_minimum_execution_price', 1375);
+        const purNetBeforeMin = purGrossBeforeMin - purDiscount;
+        if (purGrossBeforeMin > 0 && purNetBeforeMin < purMinPrice) {
+            isolationItems.push({ id: 'pur_min_adj', type: 'pur', desc: `Ajustement minimum PUR`, qty: 1, unit: 'forfait', price: purMinPrice - purNetBeforeMin });
+        }
     }
 
     // ── Facturare Minimă (Preferențiali) ──

@@ -576,6 +576,18 @@ def send_admin_new_quote_alert(admin_email: str, client_name: str, client_phone:
     from_email = os.getenv("EMAIL_FROM", "info@davidechape.pontaj.app")
     subject = f"NOTIFICATION: Nouveau Devis de {client_name}"
     seller_url = f"{proforma_url}{'&' if '?' in proforma_url else '?'}role=seller"
+    wo_str = str(wo_id or "").strip()
+    admin_short = wo_str.split("-")[0] if "-" in wo_str else wo_str[:8]
+    admin_app_url = (
+        f"https://davidechape.pontaj.app/w/{admin_short}"
+        if len(admin_short) >= 6
+        else (f"https://davidechape.pontaj.app/admin/work-orders/{wo_str}" if wo_str else "")
+    )
+    admin_btn_html = (
+        f'<a href="{admin_app_url}" style="background-color: #068bb7; color: white; padding: 12px 25px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block; margin-bottom: 12px;">📄 Ouvrir dans l\'App (Admin)</a><br>'
+        if admin_app_url
+        else ""
+    )
     
     html_content = f"""
     <div style="font-family: Arial, sans-serif; color: #333; padding: 20px; border: 1px solid #ddd; max-width: 600px; margin: 0 auto; border-radius: 8px;">
@@ -592,6 +604,7 @@ def send_admin_new_quote_alert(admin_email: str, client_name: str, client_phone:
             </tr>
         </table>
         <div style="text-align: center; margin-top: 25px;">
+            {admin_btn_html}
             <a href="{seller_url}" style="background-color: #0f766e; color: white; padding: 12px 25px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block; margin-bottom: 12px;">🛠️ Link Davide Chape (Vendeur / Chat)</a>
             <br>
             <a href="{proforma_url}" style="background-color: #2b5c8f; color: white; padding: 10px 22px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block; font-size: 14px;">👤 Link Client</a>

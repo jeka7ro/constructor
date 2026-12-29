@@ -283,10 +283,11 @@ def get_public_work_order(token: str, lang: Optional[str] = None, db: Session = 
             "pur_base_price_3cm": getattr(pricing_setting, 'pur_base_price_3cm', 0),
             "pur_step_price_up_to_10cm": getattr(pricing_setting, 'pur_step_price_up_to_10cm', 0),
             "pur_extra_price_above_10cm": getattr(pricing_setting, 'pur_extra_price_above_10cm', 0),
-            "pur_opt_aspiration": getattr(pricing_setting, 'pur_opt_aspiration', 0),
-            "pur_opt_niveller": getattr(pricing_setting, 'pur_opt_niveller', 0),
-            "pur_opt_poncage": getattr(pricing_setting, 'pur_opt_poncage', 0),
-            "pur_opt_protection": getattr(pricing_setting, 'pur_opt_protection', 0),
+            "pur_opt_aspiration": getattr(pricing_setting, 'pur_opt_aspiration', 1.45),
+            "pur_opt_niveller": getattr(pricing_setting, 'pur_opt_niveller', 2.00),
+            "pur_opt_poncage": getattr(pricing_setting, 'pur_opt_poncage', 1.00),
+            "pur_opt_protection": getattr(pricing_setting, 'pur_opt_protection', 1.50),
+            "pur_price_matrix": __import__('app.services.pur_pricing', fromlist=['normalize_pur_matrix', 'read_setting_pur_matrix']).normalize_pur_matrix(__import__('app.services.pur_pricing', fromlist=['read_setting_pur_matrix']).read_setting_pur_matrix(db, pricing_setting.id)),
             "pur_discount_pct": getattr(pricing_setting, 'pur_discount_pct', 0),
             "eps_discount_pct": getattr(pricing_setting, 'eps_discount_pct', 0)
         }
@@ -348,10 +349,11 @@ def get_public_proforma(token: str, db: Session = Depends(get_db)):
             "pur_base_price_3cm": getattr(pricing_setting, 'pur_base_price_3cm', 0),
             "pur_step_price_up_to_10cm": getattr(pricing_setting, 'pur_step_price_up_to_10cm', 0),
             "pur_extra_price_above_10cm": getattr(pricing_setting, 'pur_extra_price_above_10cm', 0),
-            "pur_opt_aspiration": getattr(pricing_setting, 'pur_opt_aspiration', 0),
-            "pur_opt_niveller": getattr(pricing_setting, 'pur_opt_niveller', 0),
-            "pur_opt_poncage": getattr(pricing_setting, 'pur_opt_poncage', 0),
-            "pur_opt_protection": getattr(pricing_setting, 'pur_opt_protection', 0),
+            "pur_opt_aspiration": getattr(pricing_setting, 'pur_opt_aspiration', 1.45),
+            "pur_opt_niveller": getattr(pricing_setting, 'pur_opt_niveller', 2.00),
+            "pur_opt_poncage": getattr(pricing_setting, 'pur_opt_poncage', 1.00),
+            "pur_opt_protection": getattr(pricing_setting, 'pur_opt_protection', 1.50),
+            "pur_price_matrix": __import__('app.services.pur_pricing', fromlist=['normalize_pur_matrix', 'read_setting_pur_matrix']).normalize_pur_matrix(__import__('app.services.pur_pricing', fromlist=['read_setting_pur_matrix']).read_setting_pur_matrix(db, pricing_setting.id)),
             "pur_discount_pct": getattr(pricing_setting, 'pur_discount_pct', 0),
             "eps_discount_pct": getattr(pricing_setting, 'eps_discount_pct', 0)
         }

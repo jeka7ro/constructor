@@ -377,6 +377,8 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
         : null;
     const [soloVehicleId, setSoloVehicleId] = useState(initialUrlVehicleId);
     const [streetViewVehicle, setStreetViewVehicle] = useState(null);
+    const [svState, setSvState] = useState({ status: 'idle', lat: null, lng: null, heading: 0, distMeters: 0, forcedMode: null });
+    const svLastKeyRef = useRef(null);
     const [focusedVehicleId, setFocusedVehicleId] = useState(initialUrlVehicleId);
     const [speedLimitsById, setSpeedLimitsById] = useState({});
     const focusedVehicleIdRef = useRef(initialUrlVehicleId);
@@ -784,6 +786,105 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
             setLoading(false);
         }
     }, []);
+
+    // Smart Street View lookup (60m -> 350m OUTDOOR -> Satellite fallback) — runs ONLY when truck moves > ~11m (0 polling loops)
+    const svTruckLat = streetViewVehicle?.lat != null ? Number(streetViewVehicle.lat) : null;
+    const svTruckLng = streetViewVehicle?.lng != null ? Number(streetViewVehicle.lng) : null;
+    const svTruckHeading = streetViewVehicle ? Math.round(Number(streetViewVehicle.heading) || 0) % 360 : 0;
+    const svTruckSpeed = streetViewVehicle ? Number(streetViewVehicle.speed || 0) : 0;
+    const svCoordKey = (streetViewVehicle && svTruckLat != null && svTruckLng != null && !isNaN(svTruckLat) && !isNaN(svTruckLng))
+        ? `${streetViewVehicle.id}:${svTruckLat.toFixed(4)},${svTruckLng.toFixed(4)}`
+        : null;
+
+    useEffect(() => {
+        if (!svCoordKey) {
+            svLastKeyRef.current = null;
+            setSvState({ status: 'idle', lat: null, lng: null, heading: 0, distMeters: 0, forcedMode: null });
+            return;
+        }
+        if (svLastKeyRef.current === svCoordKey) return;
+        svLastKeyRef.current = svCoordKey;
+
+        let cancelled = false;
+        setSvState(prev => ({
+            ...prev,
+            status: 'loading',
+            forcedMode: prev.forcedMode && svLastKeyRef.current?.startsWith(`${streetViewVehicle.id}:`) ? prev.forcedMode : null,
+        }));
+
+        const resolveStreetView = async () => {
+            // Wait briefly if Google Maps JS SDK is still finishing async load
+            for (let i = 0; i < 15; i++) {
+                if (window.google?.maps?.StreetViewService) break;
+                await new Promise(r => setTimeout(r, 150));
+            }
+            if (cancelled) return;
+
+            const gMaps = window.google?.maps;
+            if (!gMaps?.StreetViewService) {
+                setSvState({ status: 'exact', lat: svTruckLat, lng: svTruckLng, heading: svTruckHeading, distMeters: 0, forcedMode: null });
+                return;
+            }
+
+            const service = new gMaps.StreetViewService();
+            const queryPano = (radius, source) => new Promise((resolve) => {
+                try {
+                    const req = {
+                        location: { lat: svTruckLat, lng: svTruckLng },
+                        radius,
+                        preference: gMaps.StreetViewPreference?.NEAREST || 'nearest',
+                    };
+                    if (source) req.source = source;
+                    service.getPanorama(req, (data, status) => {
+                        if (status === 'OK' && data?.location?.latLng) {
+                            resolve({
+                                lat: data.location.latLng.lat(),
+                                lng: data.location.latLng.lng(),
+                            });
+                        } else {
+                            resolve(null);
+                        }
+                    });
+                } catch (_) {
+                    resolve(null);
+                }
+            });
+
+            const outdoorSrc = gMaps.StreetViewSource?.OUTDOOR || 'outdoor';
+            let found = await queryPano(60, outdoorSrc);
+            if (!found && !cancelled) found = await queryPano(350, outdoorSrc);
+            if (!found && !cancelled) found = await queryPano(350, null);
+            if (cancelled) return;
+
+            if (found) {
+                const distMeters = Math.round(haversineKm(svTruckLat, svTruckLng, found.lat, found.lng) * 1000);
+                const aimAtTruck = distMeters > 20 || svTruckSpeed < 5;
+                const viewHeading = aimAtTruck
+                    ? (computeBearingDeg(found.lat, found.lng, svTruckLat, svTruckLng) ?? svTruckHeading)
+                    : svTruckHeading;
+                setSvState(prev => ({
+                    status: distMeters > 35 ? 'snapped' : 'exact',
+                    lat: found.lat,
+                    lng: found.lng,
+                    heading: viewHeading,
+                    distMeters,
+                    forcedMode: prev.forcedMode,
+                }));
+            } else {
+                setSvState(prev => ({
+                    status: 'satellite',
+                    lat: svTruckLat,
+                    lng: svTruckLng,
+                    heading: svTruckHeading,
+                    distMeters: 0,
+                    forcedMode: prev.forcedMode,
+                }));
+            }
+        };
+
+        void resolveStreetView();
+        return () => { cancelled = true; };
+    }, [svCoordKey]);
 
     const isActivelyTrackingDriver = Boolean(streetViewVehicle || focusedVehicleId);
 
@@ -1338,13 +1439,24 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                     })()}
                 </MapContainer>
 
-                {/* In-App Street View 360° Overlay Panel — Live Movement & Compass Direction Tracking */}
+                {/* In-App Street View 360° Overlay Panel — Smart Nearest Panorama (<=350m) + Automatic Satellite Fallback */}
                 {streetViewVehicle && (() => {
                     const svHeading = Math.round(Number(streetViewVehicle.heading) || 0) % 360;
                     const svCardinal = formatCardinalDirection(svHeading);
                     const svCity = getNearestLocalityName(streetViewVehicle.lat, streetViewVehicle.lng);
-                    // Re-anchor panorama when the vehicle moves ~10m or turns >= 10 degrees
-                    const svKey = `sv-${streetViewVehicle.id}-${Number(streetViewVehicle.lat).toFixed(4)}-${Number(streetViewVehicle.lng).toFixed(4)}-${Math.round(svHeading / 10) * 10}`;
+                    const hasResolvedPano = svState.status === 'exact' || svState.status === 'snapped';
+                    const activeMode = svState.forcedMode || (svState.status === 'satellite' ? 'satellite' : 'streetview');
+                    const panoLat = hasResolvedPano && svState.lat != null ? svState.lat : streetViewVehicle.lat;
+                    const panoLng = hasResolvedPano && svState.lng != null ? svState.lng : streetViewVehicle.lng;
+                    const panoHeading = hasResolvedPano ? svState.heading : svHeading;
+                    // Re-anchor iframe only when resolved panorama or mode changes
+                    const svKey = `sv-${activeMode}-${streetViewVehicle.id}-${Number(panoLat).toFixed(4)}-${Number(panoLng).toFixed(4)}-${Math.round(panoHeading / 10) * 10}`;
+                    const iframeSrc = activeMode === 'satellite'
+                        ? `https://maps.google.com/maps?q=${streetViewVehicle.lat},${streetViewVehicle.lng}&t=k&z=19&output=embed`
+                        : `https://maps.google.com/maps?q=&layer=c&cbll=${panoLat},${panoLng}&cbp=11,${panoHeading},0,0,0&output=svembed`;
+                    const externalMapsUrl = activeMode === 'satellite'
+                        ? `https://www.google.com/maps/search/?api=1&query=${streetViewVehicle.lat},${streetViewVehicle.lng}`
+                        : `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${panoLat},${panoLng}&heading=${panoHeading}&pitch=0`;
                     return (
                         <div
                             className="absolute inset-3 z-[1200] bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-700/80 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
@@ -1388,7 +1500,7 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                                         })()}
                                         <span
                                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10.5px] font-extrabold text-emerald-400 tabular-nums"
-                                            title="Direcția de deplasare GPS"
+                                            title={t('live.gps_heading', 'Direction GPS')}
                                         >
                                             <Navigation
                                                 className="w-3 h-3 text-emerald-400 shrink-0 transition-transform duration-300"
@@ -1401,15 +1513,40 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                                                 · {svCity}
                                             </span>
                                         )}
+                                        {activeMode === 'streetview' && svState.status === 'snapped' && svState.distMeters > 0 && (
+                                            <span
+                                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-[10.5px] font-bold text-amber-300 tabular-nums whitespace-nowrap"
+                                                title={t('live.streetview_snapped_hint', 'Caméra Street View la plus proche sur la voie publique, orientée vers le camion')}
+                                            >
+                                                {t('live.streetview_nearest_road', 'Rue proche')} · ~{svState.distMeters} m
+                                            </span>
+                                        )}
+                                        {activeMode === 'satellite' && svState.status === 'satellite' && (
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-[10.5px] font-bold text-sky-300 whitespace-nowrap">
+                                                {t('live.satellite_fallback', 'Vue Satellite (hors voirie)')}
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => setSvState(prev => ({
+                                            ...prev,
+                                            forcedMode: activeMode === 'satellite' ? 'streetview' : 'satellite',
+                                        }))}
+                                        className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                        title={activeMode === 'satellite' ? 'Street View' : t('live.satellite_view', 'Satellite')}
+                                    >
+                                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{activeMode === 'satellite' ? 'Street View' : t('live.satellite_view', 'Satellite')}</span>
+                                    </button>
                                     <a
-                                        href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${streetViewVehicle.lat},${streetViewVehicle.lng}&heading=${svHeading}&pitch=0`}
+                                        href={externalMapsUrl}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold flex items-center gap-1.5 transition-colors"
-                                        title="Google Street View"
+                                        className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                                        title="Google Maps"
                                     >
                                         <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                                         <span>Google Maps</span>
@@ -1425,13 +1562,19 @@ export default function MiniLiveTrackingMap({ workOrders: propWorkOrders = EMPTY
                                 </div>
                             </div>
                             <div className="flex-1 relative bg-slate-950">
-                                <iframe
-                                    key={svKey}
-                                    title={`Street View - ${streetViewVehicle.name}`}
-                                    src={`https://maps.google.com/maps?q=&layer=c&cbll=${streetViewVehicle.lat},${streetViewVehicle.lng}&cbp=11,${svHeading},0,0,0&output=svembed`}
-                                    className="w-full h-full border-0"
-                                    allowFullScreen
-                                />
+                                {svState.status === 'loading' ? (
+                                    <div className="absolute inset-0 flex items-center justify-center text-slate-400 text-xs font-semibold">
+                                        {t('common.loading', 'Chargement...')}
+                                    </div>
+                                ) : (
+                                    <iframe
+                                        key={svKey}
+                                        title={`Street View - ${streetViewVehicle.name}`}
+                                        src={iframeSrc}
+                                        className="w-full h-full border-0"
+                                        allowFullScreen
+                                    />
+                                )}
                             </div>
                         </div>
                     );

@@ -205,6 +205,10 @@ async def lifespan(app: FastAPI):
     from app.services.daily_planning_summary import check_and_send_daily_tomorrow_summaries
     scheduler.add_job(check_and_send_daily_tomorrow_summaries, 'interval', minutes=1, next_run_time=datetime.now() + timedelta(seconds=35))
 
+    # Sync automat Email Inbox (IMAP read-only PEEK) — rulează doar pentru organizațiile cu IMAP activat
+    from app.services.email_inbox_service import sync_all_enabled_inboxes
+    scheduler.add_job(sync_all_enabled_inboxes, 'interval', minutes=3, next_run_time=datetime.now() + timedelta(seconds=45))
+
     scheduler.start()
     print("💾 Backup Scheduler started (runs every 4 hours, first run in 60s)")
     print("📡 Flespi GPS Scheduler started (runs every 1 minute)")
@@ -499,8 +503,9 @@ app.include_router(admin_search.router, prefix="/api")
 app.include_router(admin_audit.router, prefix="/api/admin/audit-logs", tags=["admin-audit"])
 
 # Email logs
-from app.api import admin_emails
+from app.api import admin_emails, admin_email_inbox
 app.include_router(admin_emails.router, prefix="/api")
+app.include_router(admin_email_inbox.router, prefix="/api")
 app.include_router(admin_backups.router, prefix="/api/admin", tags=["admin-backups"])
 app.include_router(webhooks.router, prefix="/api/webhooks", tags=["webhooks"])
 

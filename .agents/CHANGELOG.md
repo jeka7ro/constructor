@@ -1,5 +1,114 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 11:34 — Audit complet și blocare 100% a notificărilor automate către client la orice salvare/editare admin
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Audit complet pe toate rutele admin (`admin_work_orders.py` + `frontend/src/`).
+  - `backend/app/api/admin_work_orders.py`: condiționat și ruta `POST /work-orders/{wo_id}/approve` de `send_notification: bool = False`, astfel încât absolut **nicio** salvare (calcul deviz, prețuri, dimensiuni/volume, dată lucrare, mutare în calendar, creare lucrare sau aprobare internă) să nu mai trimită automat Email sau WhatsApp clientului fără comanda explicită a adminului.
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` PASS.
+
+### 2026-12-29 11:32 — Formatare cu 2 zecimale fixe (`.00`) în grila PUR 2026 și opțiunile PUR
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/PricingSettingsForm.jsx`: toate celulele din matricea PUR 2026 (Forfait `<50 m²` și cele 4 coloane `€/m²`) + cele 4 opțiuni PUR afișează acum permanent exact 2 zecimale (ex. `1495.00`, `14.70`, `17.00`, `1.00`, `1.45`, `2.00`), cu editare fluidă cu punct sau virgulă și reformatare automată la ieșirea din câmp.
+- **Fișiere:** `frontend/src/pages/admin/PricingSettingsForm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` PASS.
+
+### 2026-12-29 11:30 — Iconiță Mail (plic) în locul avionului tip Telegram pentru starea „Rappel trimis” pe cardurile din Planning
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit iconița `<Send />` (avion tip Telegram) cu `<Mail />` (plic de email) pe cardurile din `ShortWorksCalendar.jsx` (desktop + banner modal) și `MobileAgenda.jsx` (mobil) pentru lucrările cu notificare trimisă (`isSent`).
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/components/MobileAgenda.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` PASS.
+
+### 2026-12-29 11:30 — Iconiță Mail (plic) în locul avionului tip Telegram pentru starea „Rappel trimis” pe cardurile din Planning
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit iconița `<Send />` (avion tip Telegram) cu `<Mail />` (plic de email) pe cardurile din `ShortWorksCalendar.jsx` (desktop + banner modal) și `MobileAgenda.jsx` (mobil) pentru lucrările cu notificare trimisă (`isSent`).
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/components/MobileAgenda.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` PASS.
+
+### 2026-12-29 11:28 — Blocare trimitere automată Email/WhatsApp către client la mutarea sau editarea lucrării
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/ShortWorksCalendar.jsx`: schimbat toate cele 3 apeluri `setPlanningNotify(true)` (liniile `655`, `1607`, `1888`) în `setPlanningNotify(false)` — bifa „Trimite mesaj clientului pe WhatsApp și Email” este acum **întotdeauna debifată implicit**, inclusiv la mutarea unei lucrări pe o altă zi.
+  - `backend/app/api/admin_work_orders.py`: condiționat trimiterea de PDF/email la modificarea prețurilor/volumelor unui deviz (`generate_and_send_updated_pdf`) strict de `payload.send_notification == True`, astfel încât să nu plece niciodată un email silențios la editarea unui deviz.
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `backend/app/api/admin_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** Audit grep `setPlanningNotify(true)` = `0`, `npm run build` PASS.
+
+### 2026-12-29 11:25 — Protecție strictă devize PUR din trecut (înghețare snapshot vechi + snapshot automat matrice 2026 pe devizele noi)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat detectorul `is_legacy_pur_snapshot` / `isLegacyPurSnapshot` + `calculate_legacy_pur_price` / `calculateLegacyPurPrice` în `backend/app/services/pur_pricing.py` și `frontend/src/utils/purPricing.js`.
+  - Conectat gardul de protecție istorică în `frontend/src/utils/pricingEngine.js`, `frontend/src/utils/priceCalculator.js`, `frontend/src/pages/admin/WorkOrderDetail.jsx` și `backend/app/services/pdf_generator.py`: orice deviz din trecut care are snapshot vechi (`pur_base_price_3cm` fără `pur_price_matrix`) își păstrează **exact** formula, opțiunile și totalurile înghețate istoric, cu **0,00 € diferență** indiferent cum se modifică tarifele globale 2026.
+  - În `backend/app/api/admin_work_orders.py`: la crearea oricărui deviz nou (`POST /admin/work-orders`), se salvează automat snapshot-ul `pur_price_matrix` + `pur_opt_*` în `wo.prices`, astfel încât nici devizele create de azi înainte să nu fie afectate de ajustările bulk viitoare.
+- **Fișiere:** `backend/app/services/pur_pricing.py`, `backend/app/services/pdf_generator.py`, `backend/app/api/admin_work_orders.py`, `frontend/src/utils/purPricing.js`, `frontend/src/utils/pricingEngine.js`, `frontend/src/utils/priceCalculator.js`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** Verificat pe toate cele 15 devize PUR existente din DB (`0,00 €` diferență chiar și cu `+5 €/m²` și `+500 €` pe global) + `npm run build` PASS.
+
+### 2026-12-29 11:20 — Grilă Izolație PUR 2026 (Matrice 3–15 cm × 5 Coloane + Ajustare Bulk ± € Global & Clienți Preferențiali)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Backend SSoT (`backend/app/services/pur_pricing.py`):** implementat matricea oficială **Prețurile P. izolație 2026** (`3 cm` – `15 cm` × `Forfait <50 m²`, `50–100 m²`, `100–200 m²`, `200–400 m²`, `400+ m²`), extrapolare automată `>15 cm` (`+1,80 €/m²` și `+90 €` forfait/cm), opțiuni default 2026 (**Rabotage `1,00 €/m²`**, **Nettoyage `1,45 €/m²`**, **Projection PUR au laser `2,00 €/m²`** — cu suport `0 €` pentru clienți preferențiali) și persistare sigură `JSONB` (`pur_price_matrix` pe `saas_app.pricing_settings`, fără risc `UndefinedColumn`).
+  - **Conectare toate motoarele Backend:** `admin_pricing.py` (`GET`/`PUT /pricing-settings` global & per-client), `pricing_engine.py`, `pdf_generator.py`, `devis_online.py`, `public_work_orders.py`, `models.py` (fără atingerea `public_calculator.py` al lui Jordi — Regula 12).
+  - **Frontend SSoT & Motoare (`frontend/src/utils/purPricing.js`):** oglindă 1:1 a motorului Python, conectată în `pricingEngine.js`, `priceCalculator.js`, `DevisOnline.jsx`, `WorkOrderDetail.jsx`.
+  - **UI Pagina de Tarife (`PricingSettingsPage.jsx`, `PricingSettingsForm.jsx`, `i18n/{fr,ro,en,nl,de}.json`):** tab `Isolation PUR` reconstruit cu tabel editabil 3–15 cm × 5 coloane, bară **Ajustement groupé (± €)** (butoane rapide `-2/-1/-0.5/+0.5/+1/+2 €` + input custom pe `€/m²`, `-100/-50/+50/+100 €` + input custom pe `Forfait <50 m²`, `Réinitialiser tarif 2026`) funcțională atât pe **Tarifs Globaux**, cât și pe **Clients Préférentiels** + opțiunile Rabotage / Nettoyage / Projection PUR au laser / Protection.
+- **Fișiere:** `backend/app/services/pur_pricing.py`, `backend/app/models.py`, `backend/app/api/admin_pricing.py`, `backend/app/services/pricing_engine.py`, `backend/app/services/pdf_generator.py`, `backend/app/api/devis_online.py`, `backend/app/api/public_work_orders.py`, `frontend/src/utils/purPricing.js`, `frontend/src/utils/pricingEngine.js`, `frontend/src/utils/priceCalculator.js`, `frontend/src/pages/DevisOnline.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/pages/admin/PricingSettingsPage.jsx`, `frontend/src/pages/admin/PricingSettingsForm.jsx`, `frontend/src/i18n/{fr,ro,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** Paritate 100% Python ↔ JS (11/11 PY + 12/12 JS PASS), `npm run build` PASS (`9.74s`), Playwright Desktop & Mobile (`overflow=0px`, `js_errors=0`), Audit Gatekeeper 5/6 PASS (Deviz 4 de control calculează exact `3850.50 €` față de vechiul `3760.50 €` datorită noului tarif 2026 `23.20 €/m²` la 8 cm — de confirmat cu utilizatorul actualizarea etalonului de audit).
+
+### 2026-12-29 10:56 — Fix QuickCreate Client Nou (reset nume vechi, eliminare mesaj blocat sub input + câmp opțional Referință/Poreclă)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/AdminOverview.jsx`:
+    - Legat input-ul `Nom du Client *` strict de `quickCreateClientForm.name` (nu de `clientSearchQuery || ...`) + adăugat `resetQuickCreateClientState()` apelat la deschidere `+ Nouveau Client`, salvare client, `Retour` și închidere modal, astfel încât să nu mai apară niciodată numele clientului vechi la lucrarea următoare.
+    - Eliminat box-ul flotant blocat *„Aucun client trouvé...”* care acoperea câmpurile de dedesubt (dropdown-ul apare doar când există potriviri reale în DB) + adăugat `onBlur` și `onMouseDown`.
+    - Adăugat câmp opțional **`Référence / Ancien devis / Surnom (Optionnel)`** atât la Client Nou (`internal_notes`), cât și la Lucrare Nouă (`notes`).
+  - `backend/app/api/admin_clients.py`: adăugat `internal_notes: Optional[str] = None` pe `ClientBase` și `ClientUpdate`.
+- **Fișiere:** `frontend/src/pages/admin/AdminOverview.jsx`, `backend/app/api/admin_clients.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-29 10:48 — Modul Inbox E-mail Cereri de Deviz (IMAP Read-Only PEEK + SMTP Reply + Evidență 4 Stări)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Backend (`backend/app/services/email_inbox_service.py`, `backend/app/api/admin_email_inbox.py`, `backend/main.py`):**
+    - Configurație per-tenant (`organizations.email_inbox_config` JSONB) cu parola Google App Password criptată AES/Fernet (derivată din `JWT_SECRET_KEY`, niciodată stocată în clar și niciodată expusă în API).
+    - Sincronizare IMAP strict **read-only (`SELECT readonly=True` + `BODY.PEEK[]`)** care nu modifică și nu șterge nimic în Gmail/Outlook + scanare read-only pe folderul **Sent** pentru detectarea automată a răspunsurilor trimise din Gmail/telefon/Outlook (`In-Reply-To` / thread).
+    - Clasificator automat FR/NL/EN/RO pentru cereri de deviz (chape, isolation, offerte, devis, m²) cu filtrare a notificărilor automate/newsletterelor + override manual 1-click.
+    - Endpoint-uri complete `/api/admin/email-inbox/*`: `settings` GET/PUT, `test-connection` live IMAP+SMTP, `sync` manual, `messages` cu KPI (necitite, citite fără răspuns, `>24h`, răspunse, devize create), `reply` direct prin SMTP, și `convert-quote` (creează deviz secvențial `DEVxxxx` în 1 click).
+    - Job APScheduler la 3 minute (sare complet peste organizațiile fără IMAP activat — 0 apeluri inutile).
+  - **Frontend (`EmailInboxSettingsPanel.jsx`, `EmailInboxSection.jsx`, `EmailLogs.jsx`, `SettingsPage.jsx`, `i18n/{fr,ro,nl,en,de}.json`):**
+    - Tab nou **`Boîte E-mail (IMAP)`** în Setări (`/admin/settings?tab=email_inbox`) cu preset-uri Google Workspace / Outlook / Custom, mini-ghid Google App Password în 3 pași, buton `Tester la connexion`, `Enregistrer` și `Synchroniser maintenant`.
+    - Pe `/admin/emails`: switcher segmentat **`Boîte de réception Devis`** | **`E-mails Envoyés`**, 5 carduri KPI filtrabile (Non lus, Lus · Sans réponse cu alertă `>24h`, Répondus, Devis créés, Total), tabel standard `<DataTable>`, și fereastră Apple Sheet (`createPortal`, `z-[99999]`) pentru citire sigură (`iframe sandbox`), răspuns direct cu șabloane FR/NL și buton **1-click `+ Devis`**.
+- **Fișiere:** `backend/app/services/email_inbox_service.py`, `backend/app/api/admin_email_inbox.py`, `backend/main.py`, `frontend/src/components/EmailInboxSettingsPanel.jsx`, `frontend/src/components/EmailInboxSection.jsx`, `frontend/src/pages/admin/EmailLogs.jsx`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** Unit tests backend PASS + `npm run build` PASS + Playwright desktop & iPhone Duo (`overflow=0`, `js_errors=0`) + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-29 10:25 — Smart Street View (≤350m OUTDOOR + Fallback Automat Satelit) pe Live Tracking
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/MiniLiveTrackingMap.jsx`: adăugat rezolvarea inteligentă `google.maps.StreetViewService` (`60m` → `350m OUTDOOR`, rulată doar la schimbarea coordonatei ~11m, 0 bucle) care găsește cea mai apropiată cameră Street View pe drumul public, orientează automat camera spre camion (`computeBearingDeg`) și afișează badge discret `Rue proche · ~XX m`. Dacă nu există Street View nici în 350m, face fallback automat pe vedere Satelit zoomată pe camion (fără ecran negru) + buton 1-click toggle `Satellite / Street View` în bară.
+- **Fișiere:** `frontend/src/components/MiniLiveTrackingMap.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + Playwright live pe `Vasea (2-FVB-027)` + Audit Gatekeeper 🟢 VERDE 6/6
+
+### 2026-12-29 10:15 — Link scurt către App Admin (`/w/{code}`) în alertele automate de deviz (WhatsApp & Email)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/devis_online.py`: transmis `wo_id=str(wo.id)` către `send_admin_new_quote_whatsapp` (grup + admini) și `send_admin_new_quote_alert` (email admini + `info@davidechape.be`). Nu s-a atins `public_calculator.py` (Jordi).
+  - `backend/app/services/whatsapp_service.py`: adăugat helper `_build_admin_short_wo_url(wo_id)` și afișat `📄 *Deviz în App (Admin):* https://davidechape.pontaj.app/w/{code}` în `send_admin_new_quote_whatsapp`, `send_admin_quote_confirmed_whatsapp`, `send_admin_client_message_whatsapp`, `send_admin_date_confirmed_whatsapp` și `send_admin_reminder_issue_whatsapp`, păstrând intacte `🛠️ Link Davide Chape` (`?role=seller`) și `👤 Link Client`.
+  - `backend/app/services/email_service.py`: adăugat butonul `📄 Ouvrir dans l'App (Admin)` către `/w/{code}` în `send_admin_new_quote_alert`, lângă butoanele `🛠️ Link Davide Chape (Vendeur / Chat)` și `👤 Link Client`.
+- **Fișiere:** `backend/app/api/devis_online.py`, `backend/app/services/whatsapp_service.py`, `backend/app/services/email_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** Teste unitare mock WhatsApp + Email PASS + Audit Gatekeeper 🟢 VERDE 6/6
+
 ### 2026-12-28 15:10 — Stabilizare Scroll & Touch pe Planning (iPhone Duo / iPad / PWA)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -1,7 +1,7 @@
 import MobileAgenda from "./MobileAgenda";
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, MapPin, Hand, Sun, CloudSun, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudSnow, CloudLightning, Loader2, AlertTriangle, Edit2, Trash2, Plus, CheckCircle2, Maximize2, Minimize2, Scan, Shrink, Truck, Building2, Star, Search, X, Move, Layers, MessageCircle, Send, Check, CheckCheck, Copy, Share2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, MapPin, Hand, Sun, CloudSun, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudSnow, CloudLightning, Loader2, AlertTriangle, Edit2, Trash2, Plus, CheckCircle2, Maximize2, Minimize2, Scan, Shrink, Truck, Building2, Star, Search, X, Move, Layers, MessageCircle, Send, Mail, Check, CheckCheck, Copy, Share2 } from 'lucide-react';
 import { format, addDays, startOfWeek, isSameDay, isSameWeek } from 'date-fns';
 import { ro, enUS, nl, fr, de } from 'date-fns/locale';
 import { useNavigate } from 'react-router-dom';
@@ -652,7 +652,7 @@ export default function ShortWorksCalendar({
         if (isDayChanged) {
             const targetTimeStr = timeStr || '08:00';
             setPlanningTime(targetTimeStr);
-            setPlanningNotify(true);
+            setPlanningNotify(false);
             setPendingReschedule({
                 id: heldOrder.id,
                 wo: heldOrder,
@@ -1604,7 +1604,7 @@ export default function ShortWorksCalendar({
 
                                         if (isDayChanged) {
                                             setPlanningTime(targetTime);
-                                            setPlanningNotify(true);
+                                            setPlanningNotify(false);
                                             setPendingReschedule({
                                                 id: woId,
                                                 wo,
@@ -1885,7 +1885,7 @@ export default function ShortWorksCalendar({
 
                                             if (isDayChanged) {
                                                 setPlanningTime(targetTime);
-                                                setPlanningNotify(true);
+                                                setPlanningNotify(false);
                                                 setPendingReschedule({
                                                     id: draggedWoId,
                                                     wo: draggedWo,
@@ -2158,7 +2158,7 @@ export default function ShortWorksCalendar({
                                                                     : isConfirmed
                                                                         ? t('planning.reminder_status_confirmed', 'CONFIRMÉ par le client ✓✓ — Cliquez pour les détails / renvoyer')
                                                                         : isSent
-                                                                            ? t('planning.reminder_status_sent', 'Rappel ENVOYÉ ✈️✓ (en attente de confirmation du client)')
+                                                                            ? t('planning.reminder_status_sent', 'Rappel ENVOYÉ ✉️✓ (en attente de confirmation du client)')
                                                                             : t('planning.send_whatsapp_reminder', 'Non envoyé — Cliquez pour envoyer un rappel WhatsApp & Email au client')
                                                         }
                                                     >
@@ -2168,7 +2168,7 @@ export default function ShortWorksCalendar({
                                                             <CheckCheck className="w-4 h-4 stroke-[2.8]" />
                                                         ) : isSent ? (
                                                             <div className="relative flex items-center justify-center">
-                                                                <Send className="w-3.5 h-3.5 stroke-[2.5] -ml-0.5" />
+                                                                <Mail className="w-3.5 h-3.5 stroke-[2.4]" />
                                                                 <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-white">
                                                                     <Check className="w-2 h-2 stroke-[3.5]" />
                                                                 </span>
@@ -2648,7 +2648,7 @@ export default function ShortWorksCalendar({
                                                 ) : isConfirmed ? (
                                                     <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 stroke-[2.6]" />
                                                 ) : isSent ? (
-                                                    <Send className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                                                    <Mail className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                                                 ) : (
                                                     <Clock className="w-4 h-4 text-slate-400 shrink-0" />
                                                 )}

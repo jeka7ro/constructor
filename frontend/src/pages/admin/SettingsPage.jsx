@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
-import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck, ShieldCheck } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck, ShieldCheck, Mail } from 'lucide-react'
 import PeppolSettingsPanel from '../../components/PeppolSettingsPanel'
+import EmailInboxSettingsPanel from '../../components/EmailInboxSettingsPanel'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
 import { useTranslation } from 'react-i18next'
@@ -59,7 +61,20 @@ export default function SettingsPage() {
         }
     })
 
-    const [activeTab, setActiveTab] = useState('organization')
+    const [searchParams] = useSearchParams()
+    const [activeTab, setActiveTab] = useState(() => {
+        const urlTab = searchParams.get('tab')
+        return ['organization', 'timesheet', 'notifications', 'system', 'dashboard', 'peppol', 'email_inbox', 'terms'].includes(urlTab)
+            ? urlTab
+            : 'organization'
+    })
+
+    useEffect(() => {
+        const urlTab = searchParams.get('tab')
+        if (urlTab && ['organization', 'timesheet', 'notifications', 'system', 'dashboard', 'peppol', 'email_inbox', 'terms'].includes(urlTab)) {
+            setActiveTab(urlTab)
+        }
+    }, [searchParams])
     const [logoFile, setLogoFile] = useState(null)
     const [logoPreview, setLogoPreview] = useState(null)
     const [uploading, setUploading] = useState(false)
@@ -262,6 +277,12 @@ export default function SettingsPage() {
                         onClick={() => setActiveTab('peppol')}
                         icon={ShieldCheck}
                         label={t('peppol.tab_label', 'Peppol / e-Facture')}
+                    />
+                    <TabButton
+                        active={activeTab === 'email_inbox'}
+                        onClick={() => setActiveTab('email_inbox')}
+                        icon={Mail}
+                        label={t('email_inbox.tab_label', 'Boîte E-mail (IMAP)')}
                     />
                     <TabButton
                         active={activeTab === 'terms'}
@@ -793,9 +814,11 @@ export default function SettingsPage() {
                 )}
 
                 {activeTab === 'peppol' && <PeppolSettingsPanel />}
+                {activeTab === 'email_inbox' && <EmailInboxSettingsPanel />}
                 {activeTab === 'terms' && <TermsAcceptancePanel />}
 
                 {/* Save Button */}
+                {activeTab !== 'email_inbox' && (
                 <div className="mt-8 pt-6 border-t border-slate-200">
                     <button
                         onClick={handleSave}
@@ -805,6 +828,7 @@ export default function SettingsPage() {
                         Enregistrer Setările
                     </button>
                 </div>
+                )}
             </div>
         </div>
     )

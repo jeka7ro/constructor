@@ -1425,6 +1425,23 @@ def create_work_order(
                 PricingSetting.organization_id == current_admin.organization_id,
                 PricingSetting.client_id == None
             ).first()
+
+        # Snapshot active PUR 2026 matrix & option prices on NEW work orders so future tariff edits never alter them
+        if pricing:
+            try:
+                from app.services.pur_pricing import read_setting_pur_matrix, normalize_pur_matrix, DEFAULT_PUR_OPTIONS_2026
+                prices_snap = dict(wo.prices or {})
+                if not prices_snap.get("pur_price_matrix"):
+                    saved_m = read_setting_pur_matrix(db, pricing.id)
+                    prices_snap["pur_price_matrix"] = normalize_pur_matrix(saved_m)
+                    for opt_key, opt_def in DEFAULT_PUR_OPTIONS_2026.items():
+                        if prices_snap.get(opt_key) is None:
+                            val = getattr(pricing, opt_key, None)
+                            prices_snap[opt_key] = val if (saved_m is not None and val is not None) else opt_def
+                    wo.prices = prices_snap
+            except Exception as _pur_snap_err:
+                print(f"PUR snapshot warning (non-fatal): {_pur_snap_err}")
+
         if pricing and wo.route_distance_km:
             total_surface = sum(
                 float(v.get('quantity') or 0) for v in (wo.volumes or [])
@@ -1888,7 +1905,7 @@ def update_work_order(
                     pdf_path=pdf_path
                 )
         
-        if getattr(wo, 'is_quote', False) and wo.client_email:
+        if getattr(wo, 'is_quote', False) and wo.client_email and bool(getattr(payload, 'send_notification', False)):
             background_tasks.add_task(generate_and_send_updated_pdf)
 
     # REGULĂ CLIENT: Orele din planning sunt strict interne pentru ordonarea echipelor.
@@ -2717,6 +2734,7 @@ class ApproveQuoteRequest(BaseModel):
     start_date: Optional[str] = None
     start_time: Optional[str] = None
     discount: Optional[float] = None
+    send_notification: bool = False
 
 @router.post("/work-orders/{wo_id}/approve")
 async def approve_quote(
@@ -2789,25 +2807,9 @@ async def approve_quote(
     from app.services.email_service import send_planning_update_email
     from app.services.whatsapp_service import send_planning_update_whatsapp
 
-    # Send notifications in background
-    from fastapi import BackgroundTasks
-    bg_tasks = BackgroundTasks()
-
-    if wo.source_system == "devis_online":
-        if client_email:
-            bg_tasks.add_task(send_planning_update_email, client_email, client_name, lang, signing_url, date_str)
-        
-        if client_phone:
-            bg_tasks.add_task(send_planning_update_whatsapp, client_phone, client_name, lang, signing_url, date_str)
-
-    # We must run background tasks explicitly since we created our own instance here,
-    # or better, accept BackgroundTasks as a dependency. Wait, I'll just call them sync for now if I can't use BackgroundTasks properly.
-    # Actually, I can just use FastAPI's BackgroundTasks dependency!
-    # Let me refactor to accept it.
-    
-    # Send directly if BackgroundTasks not injected
+    # Send notifications ONLY if admin explicitly requested send_notification=True
     try:
-        if wo.source_system == "devis_online":
+        if getattr(payload, "send_notification", False) and wo.source_system == "devis_online":
             if client_email:
                 send_planning_update_email(client_email, client_name, lang, signing_url, date_str)
             if client_phone:

@@ -30,6 +30,7 @@ class ClientBase(BaseModel):
     swift: Optional[str] = Field(None, max_length=20)
     is_active: bool = True
     is_favorite: Optional[bool] = False
+    internal_notes: Optional[str] = None
 
     @field_validator('email', mode='before')
     @classmethod
@@ -82,6 +83,7 @@ class ClientUpdate(BaseModel):
     swift: Optional[str] = Field(None, max_length=20)
     is_active: Optional[bool] = None
     is_favorite: Optional[bool] = None
+    internal_notes: Optional[str] = None
 
     @model_validator(mode='before')
     @classmethod

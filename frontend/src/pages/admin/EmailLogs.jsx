@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import api from '../../lib/api'
-import { Mail, CheckCircle, XCircle, CalendarDays, Eye, Loader2, X } from 'lucide-react'
+import { Mail, Inbox, Send, CheckCircle, XCircle, CalendarDays, Eye, Loader2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import DataTable from '../../components/DataTable'
+import EmailInboxSection from '../../components/EmailInboxSection'
 
 const EmailLogs = () => {
     const { t } = useTranslation()
+    const [activeSection, setActiveSection] = useState('inbox') // 'inbox' | 'sent'
     const [logs, setLogs] = useState([])
     const [loading, setLoading] = useState(true)
     
@@ -126,31 +128,71 @@ const EmailLogs = () => {
 
     return (
         <div className="w-full space-y-5 relative">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-3">
-                        <h1 className="text-[28px] font-black text-slate-900 dark:text-white tracking-tight leading-none">{t('emails.title', 'Journaux d\'E-mails')}</h1>
+                        <h1 className="text-[28px] font-black text-slate-900 dark:text-white tracking-tight leading-none">
+                            {activeSection === 'inbox'
+                                ? t('email_inbox.page_title', 'E-mails & Demandes de Devis')
+                                : t('emails.title', 'Journaux d\'E-mails')}
+                        </h1>
                         <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25">
                             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                             Live
                         </span>
                     </div>
-                    <p className="text-[15.5px] font-medium text-slate-500 dark:text-slate-400 mt-1">{t('emails.subtitle', 'Historique des e-mails envoyés depuis l\'application')}</p>
+                    <p className="text-[15.5px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                        {activeSection === 'inbox'
+                            ? t('email_inbox.page_subtitle', 'Suivi des demandes reçues par e-mail : non lues, sans réponse, répondues et converties en devis')
+                            : t('emails.subtitle', 'Historique des e-mails envoyés depuis l\'application')}
+                    </p>
+                </div>
+
+                {/* Apple Segmented Control: Demandes de Devis (Inbox) | E-mails Envoyés */}
+                <div className="inline-flex items-center p-1 rounded-full bg-slate-100/90 dark:bg-[#262629] border border-slate-200/80 dark:border-white/10">
+                    <button
+                        type="button"
+                        onClick={() => setActiveSection('inbox')}
+                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                            activeSection === 'inbox'
+                                ? 'bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] shadow-sm'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                    >
+                        <Inbox className="w-4 h-4" />
+                        <span>{t('email_inbox.tab_inbox', 'Boîte de réception Devis')}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setActiveSection('sent')}
+                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                            activeSection === 'sent'
+                                ? 'bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] shadow-sm'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                    >
+                        <Send className="w-4 h-4" />
+                        <span>{t('email_inbox.tab_sent', 'E-mails Envoyés')}</span>
+                    </button>
                 </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-[24px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col">
-                <DataTable
-                    columns={columns}
-                    data={logs}
-                    loading={loading}
-                    searchable
-                    searchPlaceholder={t('common.search', 'Rechercher...')}
-                    emptyText={t('emails.no_data', 'Aucun e-mail enregistré.')}
-                    defaultSortKey="sent_at"
-                    defaultSortDir="desc"
-                />
-            </div>
+            {activeSection === 'inbox' ? (
+                <EmailInboxSection />
+            ) : (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-[24px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col">
+                    <DataTable
+                        columns={columns}
+                        data={logs}
+                        loading={loading}
+                        searchable
+                        searchPlaceholder={t('common.search', 'Rechercher...')}
+                        emptyText={t('emails.no_data', 'Aucun e-mail enregistré.')}
+                        defaultSortKey="sent_at"
+                        defaultSortDir="desc"
+                    />
+                </div>
+            )}
 
             {/* Email Viewer Modal — Apple HIG System Sheet */}
             {selectedLog && createPortal(

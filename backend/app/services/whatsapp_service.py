@@ -681,6 +681,16 @@ def format_jobs_availability_str(target_date_str: str, org_id: str = None) -> st
         return f" (⚠️ Ocupat - {count} lucrări{c_str})"
 
 
+def _build_admin_short_wo_url(wo_id, base_url: str = "https://davidechape.pontaj.app") -> str:
+    wo_str = str(wo_id or "").strip()
+    if not wo_str:
+        return ""
+    short_code = wo_str.split("-")[0] if "-" in wo_str else wo_str[:8]
+    if len(short_code) < 6:
+        return f"{base_url.rstrip('/')}/admin/work-orders/{wo_str}"
+    return f"{base_url.rstrip('/')}/w/{short_code}"
+
+
 def send_admin_new_quote_whatsapp(
     target_id: str,
     client_name: str,
@@ -693,7 +703,8 @@ def send_admin_new_quote_whatsapp(
     volumes: list = None,
     client_language: str = None,
     approximate_date: str = None,
-    org_id: str = None
+    org_id: str = None,
+    wo_id: str = None
 ):
     instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
     api_token = os.getenv("ULTRAMSG_API_TOKEN")
@@ -762,6 +773,10 @@ def send_admin_new_quote_whatsapp(
             lines.extend(mat_block)
 
     seller_url = f"{proforma_url}{'&' if '?' in proforma_url else '?'}role=seller"
+    admin_app_url = _build_admin_short_wo_url(wo_id)
+    if admin_app_url:
+        lines.append("")
+        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
     lines.append("")
     lines.append(f"🛠️ *Link Davide Chape:*\n{seller_url}")
     lines.append("")
@@ -858,6 +873,11 @@ def send_admin_quote_confirmed_whatsapp(
             lines.append("")
             lines.extend(mat_block)
     
+    admin_app_url = _build_admin_short_wo_url(wo_id)
+    if admin_app_url:
+        lines.append("")
+        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
+
     confirm_key = token or wo_id
     if confirm_key:
         clean_lang = client_language if client_language in ['fr', 'nl', 'en', 'ro'] else 'fr'
@@ -923,6 +943,10 @@ def send_admin_client_message_whatsapp(
         f"\"{message_text}\"",
         "",
     ]
+    admin_app_url = _build_admin_short_wo_url(wo_id)
+    if admin_app_url:
+        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
+        lines.append("")
     confirm_key = token or wo_id
     if confirm_key:
         clean_lang = client_language if client_language in ['fr', 'nl', 'en', 'ro'] else 'fr'
@@ -1020,6 +1044,11 @@ def send_admin_date_confirmed_whatsapp(
     else:
         lines.append(f"🔗 *Confirmare:* Buton confirmare din link-ul lucrării")
 
+    admin_app_url = _build_admin_short_wo_url(getattr(wo, "id", None))
+    if admin_app_url:
+        lines.append("")
+        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
+
     confirm_key = getattr(wo, "token", None) or getattr(wo, "id", None)
     if confirm_key:
         client_lang = (getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
@@ -1109,6 +1138,11 @@ def send_admin_reminder_issue_whatsapp(
                 lines.append(f"🇷🇴 *Traducere (RO):* \"{ro_tr.strip()}\"")
         except Exception:
             pass
+
+    admin_app_url = _build_admin_short_wo_url(getattr(wo, "id", None))
+    if admin_app_url:
+        lines.append("")
+        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
 
     confirm_key = getattr(wo, "token", None) or getattr(wo, "id", None)
     if confirm_key:

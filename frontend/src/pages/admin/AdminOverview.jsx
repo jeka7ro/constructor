@@ -308,7 +308,7 @@ export default function AdminOverview() {
     const [quickEditForm, setQuickEditForm] = useState(null)
     const [quickEditSaving, setQuickEditSaving] = useState(false)
     const [quickCreateStep, setQuickCreateStep] = useState(1) // 1 = General, 2 = Resurse, 'new-client' = formular client nou
-    const [quickCreateClientForm, setQuickCreateClientForm] = useState({ name: '', phone: '', email: '', type: 'fizica', identifier: '', country: 'BE', address: '' })
+    const [quickCreateClientForm, setQuickCreateClientForm] = useState({ name: '', phone: '', email: '', type: 'fizica', identifier: '', country: 'BE', address: '', internal_notes: '' })
     const [quickCreateSaving, setQuickCreateSaving] = useState(false)
     
     // Autocomplete states
@@ -317,6 +317,23 @@ export default function AdminOverview() {
     const [placesSearchResults, setPlacesSearchResults] = useState([])
     const [isSearchingClients, setIsSearchingClients] = useState(false)
     const [showClientDropdown, setShowClientDropdown] = useState(false)
+
+    const resetQuickCreateClientState = useCallback(() => {
+        setQuickCreateClientForm({ name: '', phone: '', email: '', type: 'fizica', identifier: '', country: 'BE', address: '', internal_notes: '' })
+        setClientSearchQuery('')
+        setClientSearchResults([])
+        setPlacesSearchResults([])
+        setShowClientDropdown(false)
+        setKboDetails(null)
+    }, [])
+
+    useEffect(() => {
+        if (!quickCreateData) {
+            resetQuickCreateClientState()
+            setQuickCreateStep(1)
+            setQuickCreateForm(p => ({ ...p, notes: '' }))
+        }
+    }, [quickCreateData, resetQuickCreateClientState])
     const [approveQuoteModal, setApproveQuoteModal] = useState(null)
     const [approveQuoteForm, setApproveQuoteForm] = useState({ date: '', time: '', discount: 0 })
     const [approveQuoteLoading, setApproveQuoteLoading] = useState(false)
@@ -961,6 +978,7 @@ export default function AdminOverview() {
                 address: quickCreateClientForm.address || null,
                 phone: quickCreateClientForm.phone || null,
                 email: quickCreateClientForm.email || null,
+                internal_notes: quickCreateClientForm.internal_notes || null,
                 // Also pass the director as contact_person if we have it from KBO
                 contact_person: kboDetails?.director || null,
                 is_active: kboDetails?.status ? (kboDetails.status.toLowerCase().includes('activ') || kboDetails.status.toLowerCase().includes('norm')) : true
@@ -973,9 +991,10 @@ export default function AdminOverview() {
             setQuickCreateForm(p => ({
                 ...p,
                 clientId: newClient.id,
-                title: !p.title ? newClient.name : p.title
+                title: !p.title ? newClient.name : p.title,
+                notes: !p.notes && quickCreateClientForm.internal_notes ? quickCreateClientForm.internal_notes : (p.notes || '')
             }))
-            setQuickCreateClientForm({ name: '', phone: '', email: '', type: 'fizica', identifier: '', country: 'BE', address: '' })
+            resetQuickCreateClientState()
             setQuickCreateStep(1)
         } catch (error) {
             console.error("Error creating client:", error)
@@ -1009,6 +1028,7 @@ export default function AdminOverview() {
 
             const res = await api.post('/admin/work-orders', {
                 title: quickCreateForm.title,
+                notes: quickCreateForm.notes?.trim() || null,
                 site_address: quickCreateForm.address,
                 site_latitude: quickCreateForm.latitude ? parseFloat(quickCreateForm.latitude) : null,
                 site_longitude: quickCreateForm.longitude ? parseFloat(quickCreateForm.longitude) : null,
@@ -2086,7 +2106,7 @@ export default function AdminOverview() {
                                     <div>
                                         <div className="flex items-center justify-between mb-1">
                                             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">{t('dashboard.quick_create.client_mandatory', 'Client *')}</label>
-                                            <button type="button" onClick={() => setQuickCreateStep('new-client')} className="flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-2 py-1 rounded-full transition-colors">
+                                            <button type="button" onClick={() => { resetQuickCreateClientState(); setQuickCreateStep('new-client'); }} className="flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-2 py-1 rounded-full transition-colors">
                                                 <Plus className="w-3 h-3" /> {t('dashboard.quick_create.new_client', 'Nouveau Client')}
                                             </button>
                                         </div>
@@ -2340,13 +2360,25 @@ export default function AdminOverview() {
                                             menuPosition="top"
                                         />
                                     </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                            {t('dashboard.quick_create.reference_note', 'Référence / Ancien devis / Surnom (Optionnel)')}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={quickCreateForm.notes || ''}
+                                            onChange={e => setQuickCreateForm(p => ({ ...p, notes: e.target.value }))}
+                                            placeholder={t('dashboard.quick_create.reference_note_placeholder', 'Ex: Ancien devis #1671, surnom, note interne...')}
+                                            className="w-full h-11 px-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-medium outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
+                                    </div>
                                 </>
                             )}
 
                             {quickCreateStep === 'new-client' && (
                                 <>
                                     <div className="flex items-center gap-2 mb-2">
-                                        <button type="button" onClick={() => setQuickCreateStep(1)} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full text-slate-500"><ArrowLeft className="w-4 h-4"/></button>
+                                        <button type="button" onClick={() => { resetQuickCreateClientState(); setQuickCreateStep(1); }} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full text-slate-500"><ArrowLeft className="w-4 h-4"/></button>
                                         <span className="text-sm font-bold text-slate-800 dark:text-slate-200">{t('dashboard.quick_create.add_new_client', 'Ajouter un Nouveau Client')}</span>
                                     </div>
                                     <div>
@@ -2366,16 +2398,20 @@ export default function AdminOverview() {
                                             type="text" 
                                             autoFocus 
                                             required 
-                                            value={clientSearchQuery || quickCreateClientForm.name} 
+                                            value={quickCreateClientForm.name} 
                                             onChange={e => {
-                                                setClientSearchQuery(e.target.value);
-                                                setQuickCreateClientForm(p => ({...p, name: e.target.value}));
-                                                if (e.target.value.length < 2) {
+                                                const val = e.target.value;
+                                                setClientSearchQuery(val);
+                                                setQuickCreateClientForm(p => ({...p, name: val}));
+                                                if (val.length < 2) {
                                                     setShowClientDropdown(false);
                                                 }
                                             }}
                                             onFocus={() => {
                                                 if (clientSearchResults.length > 0) setShowClientDropdown(true);
+                                            }}
+                                            onBlur={() => {
+                                                setTimeout(() => setShowClientDropdown(false), 180);
                                             }}
                                             className="w-full h-11 px-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-blue-500" 
                                             placeholder={t('dashboard.quick_create.client_name_placeholder', 'Ex: Jean Dupont / Entreprise SARL')} 
@@ -2388,16 +2424,15 @@ export default function AdminOverview() {
                                         
                                         {showClientDropdown && (clientSearchResults.length > 0) && (
                                             <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg max-h-64 overflow-y-auto z-50">
-                                                {clientSearchResults.length > 0 && (
-                                                    <div className="p-2 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 font-bold text-[10px] uppercase text-slate-500">
-                                                        {t('clients.from_database', 'Depuis la Base de Données')}
-                                                    </div>
-                                                )}
+                                                <div className="p-2 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 font-bold text-[10px] uppercase text-slate-500">
+                                                    {t('clients.from_database', 'Depuis la Base de Données')}
+                                                </div>
                                                 {clientSearchResults.map(client => (
                                                     <div 
                                                         key={client.id}
                                                         className="px-3 py-2 border-b border-slate-100 dark:border-slate-800/50 hover:bg-blue-50 dark:hover:bg-slate-800 cursor-pointer"
-                                                        onClick={() => {
+                                                        onMouseDown={(e) => {
+                                                            e.preventDefault();
                                                             setQuickCreateClientForm({
                                                                 name: client.name,
                                                                 type: client.client_type || 'juridica',
@@ -2405,9 +2440,11 @@ export default function AdminOverview() {
                                                                 country: client.country || 'BE',
                                                                 address: client.address || '',
                                                                 phone: client.phone || '',
-                                                                email: client.email || ''
+                                                                email: client.email || '',
+                                                                internal_notes: client.internal_notes || ''
                                                             });
                                                             setClientSearchQuery('');
+                                                            setClientSearchResults([]);
                                                             setShowClientDropdown(false);
                                                             setKboDetails(null);
                                                         }}
@@ -2419,12 +2456,6 @@ export default function AdminOverview() {
                                                         </div>
                                                     </div>
                                                 ))}
-
-                                            </div>
-                                        )}
-                                        {showClientDropdown && clientSearchQuery.length >= 2 && clientSearchResults.length === 0 && !isSearchingClients && (
-                                            <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg p-3 text-center text-xs text-slate-500 z-50">
-                                                {t('clients.no_results', 'Aucun client trouvé dans la base de données. Veuillez continuer la création.')}
                                             </div>
                                         )}
                                     </div>
@@ -2560,8 +2591,20 @@ export default function AdminOverview() {
                                             <input type="email" value={quickCreateClientForm.email} onChange={e => setQuickCreateClientForm(p => ({...p, email: e.target.value}))} className="w-full h-11 px-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-blue-500" />
                                         </div>
                                     </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                            {t('dashboard.quick_create.reference_note', 'Référence / Ancien devis / Surnom (Optionnel)')}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={quickCreateClientForm.internal_notes || ''}
+                                            onChange={e => setQuickCreateClientForm(p => ({ ...p, internal_notes: e.target.value }))}
+                                            placeholder={t('dashboard.quick_create.reference_note_placeholder', 'Ex: Ancien devis #1671, surnom, note interne...')}
+                                            className="w-full h-11 px-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-medium outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
+                                    </div>
                                     <div className="flex gap-2 pt-3">
-                                        <button type="button" onClick={() => setQuickCreateStep(1)} className="flex-1 h-11 px-4 font-bold text-sm text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors">
+                                        <button type="button" onClick={() => { resetQuickCreateClientState(); setQuickCreateStep(1); }} className="flex-1 h-11 px-4 font-bold text-sm text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors">
                                             {t('common.back', 'Retour')}
                                         </button>
                                         <button type="button" onClick={handleQuickCreateClient} disabled={quickCreateSaving || !quickCreateClientForm.name} className="flex-1 h-11 font-bold text-sm text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-full shadow-sm transition-all flex items-center justify-center gap-2">
