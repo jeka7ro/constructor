@@ -1,5 +1,13 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 17:03 — Segmented Control rotunjit (`rounded-full`) pentru `Type de travail` pe `PublicCalculator` și `DevisOnline`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/PublicCalculator.jsx` și `frontend/src/pages/DevisOnline.jsx`: transformat selectorul `Nouvelle Construction` / `Rénovation` în același segmented control tip pilulă rotunjită (`role="tablist"`, `rounded-full`) ca tab-urile `Chape / Isolation` (inclusiv pe iframe, unde `[role="tab"]` depășește regula veche `button { border-radius: 6px }`).
+- **Fișiere:** `frontend/src/pages/PublicCalculator.jsx`, `frontend/src/pages/DevisOnline.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright verificare computed `borderRadius` pe `/calculator?iframe=true` și `/devisonline` PASS.
+
 ### 2026-12-29 16:55 — Aliniere calculator Jordi (`PublicCalculator`) cu `DevisOnline` (Izolație PUR/EPS + eliminare câmp `Nom`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

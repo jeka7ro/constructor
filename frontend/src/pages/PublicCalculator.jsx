@@ -565,29 +565,43 @@ export default function PublicCalculator() {
                                     </button>
                                 </div>
 
-                                {/* Type de travail */}
+                                {/* Type de travail — Apple HIG Segmented Control (identique à Chape / Isolation) */}
                                 <div>
                                     <label className="block text-[11px] font-bold text-slate-500 mb-2 uppercase tracking-wider">
                                         {t('calculator.workType', 'Type de travail')}
                                     </label>
-                                    <div className="grid grid-cols-2 gap-2 sm:gap-3">
-                                        <button type="button" onClick={() => setFormData({ ...formData, work_type: 'new' })}
-                                            className={`p-3 sm:p-4 rounded-xl border-2 transition-all flex flex-col items-center gap-2 ${
+                                    <div
+                                        role="tablist"
+                                        aria-label={t('calculator.workType', 'Type de travail')}
+                                        className="grid grid-cols-2 p-1 bg-slate-200/75 rounded-full border border-slate-200/80 shadow-inner"
+                                    >
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={formData.work_type === 'new'}
+                                            onClick={() => setFormData({ ...formData, work_type: 'new' })}
+                                            className={`py-2.5 px-3 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${
                                                 formData.work_type === 'new'
-                                                    ? 'border-yellow-400 bg-yellow-50 shadow-sm'
-                                                    : 'border-slate-100 bg-slate-50 text-slate-500 hover:border-yellow-200'
-                                            }`}>
-                                            <Home className={`w-6 h-6 ${formData.work_type === 'new' ? 'text-yellow-500' : 'text-slate-400'}`} />
-                                            <span className="font-bold text-sm text-center leading-tight">{t('calculator.newBuild', 'Nouvelle Construction')}</span>
+                                                    ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.10)]'
+                                                    : 'text-slate-600 hover:text-slate-900'
+                                            }`}
+                                        >
+                                            <Home className={`w-4 h-4 shrink-0 ${formData.work_type === 'new' ? 'text-yellow-500' : 'text-slate-400'}`} />
+                                            <span className="truncate">{t('calculator.newBuild', 'Nouvelle Construction')}</span>
                                         </button>
-                                        <button type="button" onClick={() => setFormData({ ...formData, work_type: 'repair' })}
-                                            className={`p-3 sm:p-4 rounded-xl border-2 transition-all flex flex-col items-center gap-2 ${
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={formData.work_type === 'repair'}
+                                            onClick={() => setFormData({ ...formData, work_type: 'repair' })}
+                                            className={`py-2.5 px-3 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${
                                                 formData.work_type === 'repair'
-                                                    ? 'border-yellow-400 bg-yellow-50 shadow-sm'
-                                                    : 'border-slate-100 bg-slate-50 text-slate-500 hover:border-yellow-200'
-                                            }`}>
-                                            <HardHat className={`w-6 h-6 ${formData.work_type === 'repair' ? 'text-yellow-500' : 'text-slate-400'}`} />
-                                            <span className="font-bold text-sm text-center leading-tight">{t('calculator.renovation', 'Rénovation')}</span>
+                                                    ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.10)]'
+                                                    : 'text-slate-600 hover:text-slate-900'
+                                            }`}
+                                        >
+                                            <HardHat className={`w-4 h-4 shrink-0 ${formData.work_type === 'repair' ? 'text-yellow-500' : 'text-slate-400'}`} />
+                                            <span className="truncate">{t('calculator.renovation', 'Rénovation')}</span>
                                         </button>
                                     </div>
                                 </div>
