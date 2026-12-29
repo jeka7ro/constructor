@@ -435,7 +435,8 @@ def mark_work_order_reminder_confirmed(wo, db, source: str = "message", detail: 
                 # Send polite auto-acknowledgement to client on WhatsApp when they confirm via WhatsApp
                 client_phone = getattr(wo, "client_phone", None) or (wo.client.phone if getattr(wo, "client", None) else None)
                 if source == "whatsapp" and client_phone:
-                    c_lang = (getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
+                    raw_c_lang = (prices_dict.get("reminder_lang") or getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
+                    c_lang = raw_c_lang if raw_c_lang in ("fr", "nl", "en") else "fr"
                     d_lbl = wo.start_date.strftime('%d/%m/%Y') if hasattr(wo.start_date, 'strftime') and wo.start_date else (str(wo.start_date or '').split('T')[0] or '')
                     if c_lang == "nl":
                         ack_msg = f"✅ Bedankt ! Uw uitvoeringsdatum ({d_lbl}) is goed bevestigd.\n\nMet vriendelijke groet,\nHet Davide Chape Team"
@@ -537,7 +538,8 @@ def mark_work_order_reminder_issue(
         if source == "whatsapp" and client_phone:
             try:
                 from app.services.whatsapp_service import send_chat_text_whatsapp
-                c_lang = (getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
+                raw_c_lang = (prices_dict.get("reminder_lang") or getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
+                c_lang = raw_c_lang if raw_c_lang in ("fr", "nl", "en") else "fr"
                 if issue_type == "cancel":
                     if c_lang == "nl":
                         reply_txt = "❌ Uw annuleringsverzoek is goed ontvangen en doorgestuurd naar ons team. Wij nemen zo snel mogelijk contact met u op.\n\nMet vriendelijke groet,\nHet Davide Chape Team"

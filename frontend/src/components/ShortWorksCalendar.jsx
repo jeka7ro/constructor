@@ -289,18 +289,21 @@ export default function ShortWorksCalendar({
                 const list = Array.isArray(res.data) ? res.data : [];
                 const newlyConfirmed = [];
                 list.forEach(item => {
-                    const { currentHist, lastChangeTs } = getHistorySinceLastDateChange(item.date_history);
-                    const validConfTs = isTsAfterChange(item.reminder_confirmed_at, lastChangeTs)
-                        ? item.reminder_confirmed_at
-                        : (isTsAfterChange(item.prices?.reminder_confirmed_at, lastChangeTs) ? item.prices?.reminder_confirmed_at : null);
-                    if (
-                        validConfTs ||
-                        currentHist.some(h => h && ['confirmed_by_client', 'confirmed_by_client_message', 'confirmed_manually'].includes(h.action))
-                    ) {
+                    const { lastChangeTs } = getHistorySinceLastDateChange(item.date_history);
+                    const sentTs = item.reminder_sent_at || item.prices?.reminder_sent_at || null;
+                    const refTs = (sentTs && (!lastChangeTs || String(sentTs) > String(lastChangeTs))) ? sentTs : lastChangeTs;
+                    const confTs = item.reminder_confirmed_at || item.prices?.reminder_confirmed_at || null;
+                    const validConfTs = (confTs && isTsAfterChange(confTs, refTs)) ? confTs : null;
+                    if (validConfTs) {
                         newlyConfirmed.push(item.id);
                     }
                 });
                 if (newlyConfirmed.length > 0) {
+                    setUnconfirmedOrderIds(prev => {
+                        const next = new Set(prev);
+                        newlyConfirmed.forEach(id => next.delete(id));
+                        return next;
+                    });
                     setConfirmedOrderIds(prev => {
                         const next = new Set(prev);
                         newlyConfirmed.forEach(id => next.add(id));
@@ -427,10 +430,17 @@ export default function ShortWorksCalendar({
             const res = await apiClient.post(`/admin/work-orders/${reminderModalOrder.id}/messages`, {
                 message: reminderText.trim(),
                 target_lang: 'none',
-                is_reminder: !isLiveMode
+                is_reminder: !isLiveMode,
+                reminder_lang: reminderLang
             });
             if (!isLiveMode) {
                 setRemindedOrderIds(prev => new Set(prev).add(reminderModalOrder.id));
+                setConfirmedOrderIds(prev => {
+                    const next = new Set(prev);
+                    next.delete(reminderModalOrder.id);
+                    return next;
+                });
+                setUnconfirmedOrderIds(prev => new Set(prev).add(reminderModalOrder.id));
                 if (res.data?.reminder_channels) {
                     setRemindedChannelsById(prev => ({ ...prev, [reminderModalOrder.id]: res.data.reminder_channels }));
                 }
@@ -1018,7 +1028,10 @@ export default function ShortWorksCalendar({
 
 
     const navigateWeek = (dir) => {
-        setCurrentDate(prev => addDays(prev, dir * 7));
+        setCurrentDate(prev => startOfWeek(addDays(prev, dir * 7), { weekStartsOn: 1 }));
+        if (containerRef.current) {
+            containerRef.current.scrollLeft = 0;
+        }
     };
 
     const totalsPerDay = useMemo(() => {
@@ -1077,6 +1090,17 @@ export default function ShortWorksCalendar({
         const finalRow = Math.max(1, Math.min(numRows, row));
         return isNaN(finalRow) ? 2 : finalRow;
     };
+
+    const lastResetScrollWeekRef = useRef(null);
+    useEffect(() => {
+        const weekKey = format(weekStart, 'yyyy-MM-dd');
+        if (lastResetScrollWeekRef.current && lastResetScrollWeekRef.current !== weekKey) {
+            if (containerRef.current) {
+                containerRef.current.scrollLeft = 0;
+            }
+        }
+        lastResetScrollWeekRef.current = weekKey;
+    }, [weekStart]);
 
     const lastAutoScrolledWeekRef = useRef(null);
 

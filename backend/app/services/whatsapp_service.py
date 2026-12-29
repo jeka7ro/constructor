@@ -263,14 +263,16 @@ def send_whatsapp_message(phone_number: str, client_name: str, client_language: 
     quote_ref_nl = f"\n\n📄 *Offertenummer : {quote_number}*" if quote_number else ""
     quote_ref_en = f"\n\n📄 *Quote number : {quote_number}*" if quote_number else ""
 
-    # Default to French
+    lang_clean = str(client_language or "fr").lower().split("-")[0].strip()
+    if lang_clean not in ("fr", "nl", "en"):
+        lang_clean = "fr"
+
+    # Default to French (Belgian clients: FR / NL / EN — never accidental RO)
     body_text = f"Bonjour {client_name},\n\nMerci d'avoir demandé un devis chez Davide Chape.{quote_ref_fr}\n\nVeuillez trouver et valider votre devis en cliquant sur ce lien :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
     
-    if client_language == "ro":
-        body_text = f"Bună ziua {client_name},\n\nVă mulțumim pentru solicitarea de deviz la Davide Chape.{quote_ref_ro}\n\nVă rugăm să vizualizați și să validați devizul accesând acest link:\n{signing_url}\n\nCu respect,\nEchipa Davide Chape"
-    elif client_language == "nl":
+    if lang_clean == "nl":
         body_text = f"Hallo {client_name},\n\nBedankt voor uw offerteaanvraag bij Davide Chape.{quote_ref_nl}\n\nU kunt uw offerte hier bekijken en ondertekenen:\n{signing_url}\n\nMet vriendelijke groet,\nDavide Chape Team"
-    elif client_language == "en":
+    elif lang_clean == "en":
         body_text = f"Hello {client_name},\n\nThank you for requesting a quote with Davide Chape.{quote_ref_en}\n\nPlease find and review your quote by clicking here:\n{signing_url}\n\nBest regards,\nDavide Chape Team"
 
     payload = {
@@ -298,6 +300,8 @@ def send_planning_update_whatsapp(phone_number: str, client_name: str, client_la
     url = f"https://api.ultramsg.com/{instance_id}/messages/chat"
     formatted_phone = normalize_phone_number(phone_number) or phone_number.replace("+", "").replace(" ", "").replace("-", "")
     lang_clean = str(client_language or "fr").lower().split("-")[0].strip()
+    if lang_clean not in ("fr", "nl", "en"):
+        lang_clean = "fr"
 
     body_text = (
         f"Bonjour {client_name},\n\n"
@@ -310,18 +314,7 @@ def send_planning_update_whatsapp(phone_number: str, client_name: str, client_la
         f"Cordialement,\nL'équipe Davide Chape"
     )
     
-    if lang_clean == "ro":
-        body_text = (
-            f"Bună ziua {client_name},\n\n"
-            f"Data intervenției a fost actualizată de echipa Davide Chape: *{new_date}*.\n\n"
-            f"Vă rugăm să reconfirmați noua dată răspunzând direct la acest mesaj WhatsApp:\n"
-            f"✅ Răspundeți OK pentru a confirma noua dată\n"
-            f"📅 Răspundeți REPORT + data dorită (ex: REPORT 28.11 sau 2 dec) pentru reprogramare (sub rezerva confirmării echipei)\n"
-            f"❌ Răspundeți ANNULER pentru anulare\n\n"
-            f"🔗 Sau confirmați online:\n{signing_url}\n\n"
-            f"Cu respect,\nEchipa Davide Chape"
-        )
-    elif lang_clean == "nl":
+    if lang_clean == "nl":
         body_text = (
             f"Hallo {client_name},\n\n"
             f"De datum van uw chapewerken is bijgewerkt door het Davide Chape team: *{new_date}*.\n\n"

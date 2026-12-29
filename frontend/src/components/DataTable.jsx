@@ -32,7 +32,8 @@ export default function DataTable({
     mobileCard,
     pageSizeOptions,
     storageKey,
-    tableClassName
+    tableClassName,
+    compact = false
 }) {
     const { t } = useTranslation()
     const [page, setPage] = useState(1)
@@ -178,14 +179,15 @@ export default function DataTable({
                     <thead className="tahoe-table-header bg-slate-50/90 dark:bg-slate-900/85 text-slate-600 dark:text-slate-300 border-b border-slate-200/90 dark:border-slate-700 text-[13px] font-bold">
                         <tr>
                             {/* Row number column */}
-                            <th className="px-3.5 py-3 text-center w-12 select-none text-slate-500 dark:text-slate-400 font-bold">
+                            <th className={`${compact ? 'px-2 py-2.5 w-10' : 'px-3.5 py-3 w-12'} text-center select-none text-slate-500 dark:text-slate-400 font-bold`}>
                                 №
                             </th>
                             {columns.map(col => (
                                 <th
                                     key={col.key || col.label}
                                     className={[
-                                        'px-4 py-3 whitespace-nowrap select-none font-bold',
+                                        compact ? 'px-2.5 py-2.5' : 'px-4 py-3',
+                                        'whitespace-nowrap select-none font-bold',
                                         col.align === 'right' ? 'text-right' : 'text-left',
                                         col.sortable ? 'cursor-pointer hover:text-slate-950 dark:hover:text-white transition-colors' : '',
                                         col.className || ''
@@ -225,11 +227,11 @@ export default function DataTable({
                                         onRowClick(row, sorted)
                                     } : undefined}
                                 >
-                                    <td className="px-3.5 py-3 text-center text-slate-500 dark:text-slate-400 font-bold tabular-nums text-[13.5px]">
+                                    <td className={`${compact ? 'px-2 py-2.5 text-[13px]' : 'px-3.5 py-3 text-[13.5px]'} text-center text-slate-500 dark:text-slate-400 font-bold tabular-nums`}>
                                         {from + idx + 1}
                                     </td>
                                     {columns.map(col => (
-                                        <td key={col.key || col.label} className={`px-4 py-3 align-middle text-slate-900 dark:text-white ${col.align === 'right' ? 'text-right' : ''} ${col.className || ''}`}>
+                                        <td key={col.key || col.label} className={`${compact ? 'px-2.5 py-2.5' : 'px-4 py-3'} align-middle text-slate-900 dark:text-white ${col.align === 'right' ? 'text-right' : ''} ${col.className || ''}`}>
                                             {col.render ? col.render(row, from + idx) : (row[col.key] ?? '—')}
                                         </td>
                                     ))}

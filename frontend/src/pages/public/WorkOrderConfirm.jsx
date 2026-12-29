@@ -1276,14 +1276,19 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                                             </span>
                                         </div>
                                     )}
-                                    <button
-                                        type="button"
-                                        onClick={handleOpenChat}
-                                        className="text-slate-500 hover:text-sky-600 text-[11.5px] font-medium mt-2 flex items-center gap-1.5 text-left transition-colors cursor-pointer"
-                                    >
-                                        <MessageSquare className="w-3.5 h-3.5 shrink-0 text-sky-600" />
-                                        <span>{t.contactChatToReschedule}</span>
-                                    </button>
+                                    {!isSeller && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setRescheduleDate(order?.reschedule_requested_date ? String(order.reschedule_requested_date).split('T')[0] : '');
+                                                setShowDateModal(true);
+                                            }}
+                                            className="mt-2.5 w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-sky-50 text-sky-700 border border-sky-200/90 text-xs font-bold shadow-2xs transition-all cursor-pointer"
+                                        >
+                                            <Calendar className="w-3.5 h-3.5 shrink-0 text-sky-600" />
+                                            <span>{t.rescheduleTitle}</span>
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         )}
@@ -1637,8 +1642,8 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                                 }
                                 
                                 return (
-                                <div key={msg.id} className={`flex ${isOwn ? 'justify-end' : 'justify-start'} group relative`}>
-                                    <div className={`max-w-[85%] rounded-2xl p-3 shadow-sm relative ${isOwn ? (isSeller ? 'bg-emerald-600 text-white rounded-br-none' : 'bg-blue-600 text-white rounded-br-none') : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none'}`}>
+                                <div key={msg.id} className={`flex ${isOwn ? 'justify-end' : 'justify-start'} group relative min-w-0`}>
+                                    <div className={`max-w-[85%] min-w-0 overflow-hidden rounded-2xl p-3 shadow-sm relative ${isOwn ? (isSeller ? 'bg-emerald-600 text-white rounded-br-none' : 'bg-blue-600 text-white rounded-br-none') : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none'}`}>
                                         {!isOwn && (
                                             <div className="flex items-center gap-1.5 mb-1.5 pb-1 border-b border-slate-100">
                                                 <span className="inline-flex items-center gap-1.5 text-[11px] font-black tracking-wide text-blue-700 uppercase">
@@ -1654,7 +1659,7 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                                                 </span>
                                             </div>
                                         )}
-                                        <p className="text-sm whitespace-pre-wrap">{displayMessage}</p>
+                                        <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{displayMessage}</p>
                                         {isSeller && !isOwn && msg.translations?.ro && msg.translations.ro.trim().toLowerCase() !== (msg.message || '').trim().toLowerCase() && (
                                             <div className="mt-1.5 pt-1.5 border-t border-slate-100 text-xs text-slate-500 italic">
                                                 🌐 Traducere (RO): {msg.translations.ro}
@@ -1766,6 +1771,20 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                         {/* Scroll ref removed, using container scrollTop instead */}
                     </div>
                     <div className="p-4 bg-white border-t border-slate-100 flex items-center gap-2">
+                        {!isSeller && order?.start_date && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setRescheduleDate(order?.reschedule_requested_date ? String(order.reschedule_requested_date).split('T')[0] : '');
+                                    setShowDateModal(true);
+                                }}
+                                title={t.rescheduleTitle}
+                                className="h-[46px] px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 flex items-center gap-1.5 text-xs font-bold shrink-0 transition-colors cursor-pointer"
+                            >
+                                <Calendar className="w-4 h-4 shrink-0" />
+                                <span className="hidden sm:inline">{t.rescheduleTitle}</span>
+                            </button>
+                        )}
                         {isSeller && (
                             <select
                                 value={sellerTargetLang}

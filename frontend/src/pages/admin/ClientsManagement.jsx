@@ -1,8 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Building, Plus, Search, MapPin, Phone, Mail, Edit2, Trash2, Check, X, FileText, Briefcase, Loader2, RotateCw, Star, Eye } from 'lucide-react'
+import { Building, Plus, Search, MapPin, Phone, Mail, Edit2, Trash2, Check, X, FileText, Briefcase, Loader2, RotateCw, Star, Eye, GitMerge, AlertTriangle } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import DataTable from '../../components/DataTable'
+import ClientDuplicatesModal from '../../components/ClientDuplicatesModal'
 import MiniMapSelector from '../../components/MiniMapSelector'
 import AddressAutocomplete from '../../components/AddressAutocomplete'
 import { reverseGeocode } from '../../lib/geocode'
@@ -110,9 +112,63 @@ export default function ClientsManagement() {
     const [deleteModal, setDeleteModal] = useState({ show: false, id: null, name: '' })
     const [showBankDetails, setShowBankDetails] = useState(false)
 
+    // Duplicates & Merge state
+    const [showDuplicatesModal, setShowDuplicatesModal] = useState(false)
+    const [manualMergeIds, setManualMergeIds] = useState(null)
+    const [duplicateExactCount, setDuplicateExactCount] = useState(0)
+    const [selectedClientIds, setSelectedClientIds] = useState([])
+    const [similarMatches, setSimilarMatches] = useState([])
+
+    const fetchDuplicateCount = async () => {
+        try {
+            const res = await api.get('/admin/clients/duplicates')
+            setDuplicateExactCount(res.data?.total_exact_groups || 0)
+        } catch {
+            // Non-blocking badge refresh
+        }
+    }
+
     useEffect(() => {
         fetchClients()
+        fetchDuplicateCount()
     }, [])
+
+    // Debounced anti-duplicate check inside Add/Edit Client modal
+    useEffect(() => {
+        if (!showModal) {
+            setSimilarMatches([])
+            return
+        }
+        const fullName = formData.client_type === 'fizica'
+            ? `${formData.first_name || ''} ${formData.last_name || ''}`.trim()
+            : (formData.name || '').trim()
+        const hasQuery = fullName.length >= 3 || (formData.phone || '').trim().length >= 8 || (formData.email || '').includes('@') || (formData.cui || '').trim().length >= 6
+        if (!hasQuery) {
+            setSimilarMatches([])
+            return
+        }
+        let cancelled = false
+        const timer = setTimeout(async () => {
+            try {
+                const params = new URLSearchParams()
+                if (fullName) params.set('name', fullName)
+                if (formData.phone) params.set('phone', formData.phone)
+                if (formData.email) params.set('email', formData.email)
+                if (formData.cui) params.set('cui', formData.cui)
+                if (editingClient?.id) params.set('exclude_id', editingClient.id)
+                const res = await api.get(`/admin/clients/check-similar?${params.toString()}`)
+                if (!cancelled) {
+                    setSimilarMatches(res.data?.matches || [])
+                }
+            } catch {
+                if (!cancelled) setSimilarMatches([])
+            }
+        }, 320)
+        return () => {
+            cancelled = true
+            clearTimeout(timer)
+        }
+    }, [showModal, formData.client_type, formData.name, formData.first_name, formData.last_name, formData.phone, formData.email, formData.cui, editingClient?.id])
 
     const fetchClients = async () => {
         setLoading(true)
@@ -259,6 +315,7 @@ export default function ClientsManagement() {
                 await api.post('/admin/clients', payload)
             }
             fetchClients()
+            fetchDuplicateCount()
             handleCloseModal()
             showToast(t('common.saved_successfully', 'Client enregistré avec succès!'), 'success')
         } catch (error) {
@@ -279,6 +336,7 @@ export default function ClientsManagement() {
         try {
             await api.delete(`/admin/clients/${deleteModal.id}`)
             fetchClients()
+            fetchDuplicateCount()
             setDeleteModal({ show: false, id: null, name: '' })
             showToast(t('common.deleted_successfully', 'Client supprimé avec succès!'), 'success')
         } catch (error) {
@@ -303,204 +361,342 @@ export default function ClientsManagement() {
         }
     }
 
+    const toggleSelectClient = (clientId) => {
+        setSelectedClientIds(prev =>
+            prev.includes(clientId) ? prev.filter(id => id !== clientId) : [...prev, clientId]
+        )
+    }
+
+    const handleAfterMerge = async () => {
+        setSelectedClientIds([])
+        await Promise.all([fetchClients(), fetchDuplicateCount()])
+    }
+
+    const clientColumns = useMemo(() => [
+        {
+            key: 'select',
+            label: '',
+            className: 'w-[34px] text-center',
+            render: (client) => (
+                client.is_active ? (
+                    <input
+                        type="checkbox"
+                        checked={selectedClientIds.includes(client.id)}
+                        onChange={() => toggleSelectClient(client.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-4 h-4 rounded accent-[color:var(--tenant-bg)] cursor-pointer align-middle"
+                        aria-label={t('clients.select_for_merge', 'Sélectionner pour fusion')}
+                    />
+                ) : null
+            )
+        },
+        {
+            key: 'name',
+            label: t('clients.col_client', 'Client'),
+            sortable: true,
+            className: 'w-[27%]',
+            sortValue: (row) => (row.name || '').toLowerCase(),
+            render: (client) => (
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="hidden lg:flex w-7 h-7 rounded-full bg-indigo-50 dark:bg-indigo-900/30 items-center justify-center shrink-0">
+                        <Building className="w-3.5 h-3.5 text-indigo-500" />
+                    </div>
+                    <span className="font-bold text-slate-900 dark:text-white truncate block" title={client.name}>
+                        {client.name}
+                    </span>
+                </div>
+            )
+        },
+        {
+            key: 'cui',
+            label: t('clients.col_cui', 'TVA / BCE'),
+            sortable: true,
+            className: 'w-[17%]',
+            sortValue: (row) => (row.cui || row.reg_com || '').toLowerCase(),
+            render: (client) => {
+                if (!client.cui && !client.reg_com) {
+                    return <span className="text-slate-400">—</span>
+                }
+                return (
+                    <div className="flex flex-col min-w-0">
+                        {client.cui && (
+                            <span className="text-slate-700 dark:text-slate-300 font-medium truncate" title={client.cui}>
+                                {client.cui}
+                            </span>
+                        )}
+                        {client.reg_com && (
+                            <span className="text-xs text-slate-500 truncate" title={client.reg_com}>
+                                {client.reg_com}
+                            </span>
+                        )}
+                    </div>
+                )
+            }
+        },
+        {
+            key: 'phone',
+            label: t('clients.col_contact_info', 'Contact / Tél. / Email'),
+            sortable: true,
+            className: 'w-[27%]',
+            sortValue: (row) => (row.contact_person || row.phone || row.email || '').toLowerCase(),
+            render: (client) => {
+                if (!client.contact_person && !client.phone && !client.email) {
+                    return <span className="text-slate-400">—</span>
+                }
+                return (
+                    <div className="flex flex-col min-w-0 leading-snug">
+                        {client.contact_person && (
+                            <span className="text-slate-900 dark:text-slate-100 font-semibold text-[13px] truncate" title={client.contact_person}>
+                                {client.contact_person}
+                            </span>
+                        )}
+                        {client.phone && (
+                            <span className="text-slate-700 dark:text-slate-300 text-[13px] tabular-nums truncate" title={client.phone}>
+                                {client.phone}
+                            </span>
+                        )}
+                        {client.email && (
+                            <span className="text-xs text-slate-500 truncate" title={client.email}>
+                                {client.email}
+                            </span>
+                        )}
+                    </div>
+                )
+            }
+        },
+        {
+            key: 'is_active',
+            label: t('common.col_status', 'Statut'),
+            sortable: true,
+            className: 'w-[80px]',
+            sortValue: (row) => (row.is_active ? 1 : 0),
+            render: (client) => (
+                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${
+                    client.is_active 
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                        : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                }`}>
+                    {client.is_active ? t('common.active', 'Actif') : t('common.inactive', 'Inactif')}
+                </span>
+            )
+        },
+        {
+            key: 'actions',
+            label: t('common.col_actions', 'Actions'),
+            align: 'right',
+            className: 'w-[144px] xl:w-[160px] whitespace-nowrap',
+            render: (client) => (
+                <div className="flex justify-end items-center gap-1 xl:gap-1.5 opacity-85 group-hover:opacity-100 transition-opacity">
+                    {client.is_active && (
+                        <>
+                            <button
+                                onClick={(e) => { e.stopPropagation(); handleToggleFavorite(client); }}
+                                className={`flex items-center justify-center w-7 h-7 xl:w-8 xl:h-8 rounded-full border transition-colors cursor-pointer shrink-0 ${
+                                    client.is_favorite 
+                                        ? 'border-amber-400 bg-amber-50 dark:bg-amber-900/30 text-amber-500' 
+                                        : 'border-slate-200 dark:border-slate-700 text-slate-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-slate-800'
+                                }`}
+                                title={client.is_favorite ? t('clients.remove_favorite', 'Retirer des favoris') : t('clients.add_favorite', 'Ajouter aux favoris')}
+                            >
+                                <Star className="w-3.5 h-3.5 xl:w-4 xl:h-4" fill={client.is_favorite ? "currentColor" : "none"} />
+                            </button>
+                            <button
+                                onClick={(e) => { e.stopPropagation(); navigate(`/admin/clients/${client.id}`); }}
+                                className="flex items-center justify-center w-7 h-7 xl:w-8 xl:h-8 rounded-full border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                                title={t('common.view', 'Voir le profil')}
+                            >
+                                <Eye className="w-3.5 h-3.5 xl:w-4 xl:h-4" />
+                            </button>
+                            <button
+                                onClick={(e) => { e.stopPropagation(); handleOpenModal(client); }}
+                                className="flex items-center justify-center w-7 h-7 xl:w-8 xl:h-8 rounded-full border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                                title={t('common.edit', 'Modifier')}
+                            >
+                                <Edit2 className="w-3.5 h-3.5 xl:w-4 xl:h-4" />
+                            </button>
+                            <button
+                                onClick={(e) => { e.stopPropagation(); setDeleteModal({ show: true, id: client.id, name: client.name }); }}
+                                className="flex items-center justify-center w-7 h-7 xl:w-8 xl:h-8 rounded-full border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                                title={t('common.delete', 'Supprimer')}
+                            >
+                                <Trash2 className="w-3.5 h-3.5 xl:w-4 xl:h-4" />
+                            </button>
+                        </>
+                    )}
+                </div>
+            )
+        }
+    ], [t, navigate, selectedClientIds])
+
     return (
-        <div className="space-y-5 w-full">
+        <div className="space-y-4 w-full">
             {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                    <div className="flex items-center gap-3.5">
-                        <h1 className="text-[28px] font-black text-slate-900 dark:text-white tracking-tight">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                        <h1 className="text-[26px] font-black text-slate-900 dark:text-white tracking-tight">
                             {t('nav.clients', 'Clients')}
                         </h1>
-                        <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[15px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[13.5px] font-extrabold bg-emerald-500/15 text-emerald-700 border border-emerald-500/25">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                             Live
                         </span>
-                    </div>
-                    <p className="text-[15px] font-semibold text-slate-500 mt-0.5">{t('clients.subtitle', 'Gestion de la base de données clients et partenaires')}</p>
-                </div>
-                <button
-                    onClick={() => handleOpenModal()}
-                    className="flex items-center gap-2 px-6 h-11 rounded-full bg-[color:var(--tenant-bg)] hover:opacity-95 text-white text-[15px] font-extrabold shadow-xs transition-all whitespace-nowrap cursor-pointer"
-                >
-                    <Plus className="w-4.5 h-4.5 stroke-[2.5]" />
-                    {t('clients.add_btn', 'Nouveau Client')}
-                </button>
-            </div>
-
-            {/* Main Content Wrapper */}
-            <div className="bg-white dark:bg-slate-900 rounded-[24px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] border border-slate-200/90 dark:border-slate-800 overflow-hidden flex flex-col">
-                
-                {/* Search & Actions Bar */}
-                <div className="px-6 py-5 flex flex-col xl:flex-row flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-700/50">
-                    <div className="flex items-center gap-3.5">
-                        <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-[color:var(--tenant-bg)] shrink-0">
-                            <Building className="w-5 h-5" />
-                        </div>
-                        <span className="text-[21px] font-black text-slate-900 dark:text-white tracking-tight">
-                            {t('nav.clients', 'Clients')}
-                        </span>
-                        <span className="px-3.5 py-1.5 rounded-full text-[14.5px] font-extrabold bg-sky-500/15 text-[color:var(--tenant-bg)] border border-sky-500/25 tabular-nums">
+                        <span className="px-3 py-1 rounded-full text-[13.5px] font-extrabold bg-sky-500/15 text-[color:var(--tenant-bg)] border border-sky-500/25 tabular-nums">
                             {filteredClients.length}
                         </span>
                     </div>
-
-                    <div className="relative group flex items-center w-full sm:w-[420px]">
-                        <div className="absolute left-4 text-slate-400 group-focus-within:text-[color:var(--tenant-bg)] transition-colors">
-                            <Search className="w-5 h-5" />
+                    <p className="text-[14px] font-medium text-slate-500 mt-0.5">{t('clients.subtitle', 'Gestion de la base de données clients et partenaires')}</p>
+                </div>
+                <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap w-full sm:w-auto">
+                    <div className="relative group flex items-center flex-1 sm:w-[300px] lg:w-[360px]">
+                        <div className="absolute left-3.5 text-slate-400 group-focus-within:text-[color:var(--tenant-bg)] transition-colors pointer-events-none">
+                            <Search className="w-4 h-4" />
                         </div>
                         <input
                             type="text"
                             placeholder={t('clients.search_placeholder', 'Rechercher un client...')}
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full h-11 pl-11 pr-[72px] bg-slate-50/90 dark:bg-slate-800 text-[15px] font-medium text-slate-900 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700 rounded-full focus:bg-white focus:border-[color:var(--tenant-bg)] focus:ring-2 focus:ring-sky-500/20 outline-none transition-all"
+                            className="w-full h-10 pl-10 pr-16 bg-white dark:bg-slate-900 text-[14px] font-medium text-slate-900 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700 rounded-full focus:border-[color:var(--tenant-bg)] focus:ring-2 focus:ring-sky-500/20 outline-none transition-all shadow-2xs"
                         />
                         {searchQuery && (
-                            <div className="absolute right-2 flex items-center gap-1 bg-[color:var(--tenant-bg)] px-2.5 py-1 rounded-full shadow-sm">
-                                <span className="text-xs font-bold text-white">
+                            <div className="absolute right-1.5 flex items-center gap-1 bg-[color:var(--tenant-bg)] px-2 py-0.5 rounded-full shadow-sm">
+                                <span className="text-[11px] font-bold text-white tabular-nums">
                                     {filteredClients.length}/{clients.length}
                                 </span>
                                 <button
                                     onClick={() => setSearchQuery('')}
-                                    className="p-0.5 hover:opacity-80 rounded-full transition-colors ml-0.5 cursor-pointer"
+                                    className="p-0.5 hover:opacity-80 rounded-full transition-colors cursor-pointer"
                                 >
-                                    <X className="w-3.5 h-3.5 text-white" />
+                                    <X className="w-3 h-3 text-white" />
                                 </button>
                             </div>
                         )}
                     </div>
+                    <button
+                        type="button"
+                        onClick={() => { setManualMergeIds(null); setShowDuplicatesModal(true); }}
+                        className="flex items-center gap-1.5 px-3.5 h-10 rounded-full bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/90 dark:border-slate-700 text-[13.5px] font-bold shadow-2xs transition-all whitespace-nowrap cursor-pointer shrink-0"
+                        title={t('clients.merge_modal_title', 'Doublons & Fusion des clients')}
+                    >
+                        <GitMerge className="w-4 h-4 text-[color:var(--tenant-bg)]" />
+                        <span>{t('clients.duplicates_btn', 'Doublons')}</span>
+                        {duplicateExactCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 tabular-nums">
+                                {duplicateExactCount}
+                            </span>
+                        )}
+                    </button>
+                    {selectedClientIds.length >= 2 && (
+                        <div className="flex items-center gap-1 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => { setManualMergeIds(selectedClientIds); setShowDuplicatesModal(true); }}
+                                className="flex items-center gap-1.5 px-3.5 h-10 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[13.5px] font-extrabold shadow-xs transition-all whitespace-nowrap cursor-pointer"
+                            >
+                                <GitMerge className="w-4 h-4" />
+                                {t('clients.merge_selected_btn', 'Fusionner')} ({selectedClientIds.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSelectedClientIds([])}
+                                className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-400 hover:text-slate-700 flex items-center justify-center cursor-pointer"
+                                title={t('common.clear', 'Effacer la sélection')}
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    )}
+                    <button
+                        onClick={() => handleOpenModal()}
+                        className="flex items-center gap-1.5 px-5 h-10 rounded-full bg-[color:var(--tenant-bg)] hover:opacity-95 text-white text-[14px] font-extrabold shadow-xs transition-all whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                        <Plus className="w-4 h-4 stroke-[2.5]" />
+                        {t('clients.add_btn', 'Nouveau Client')}
+                    </button>
                 </div>
+            </div>
 
-                {/* Table */}
-                <div className="overflow-x-auto">
-                    <table className="w-full text-left text-[16px] whitespace-nowrap tabular-nums">
-                        <thead className="bg-slate-50/90 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-b border-slate-200/90 dark:border-slate-700 text-[15px] font-bold">
-                            <tr>
-                                <th className="px-5 py-4 w-14 text-center">№</th>
-                                <th className="px-5 py-4">{t('clients.col_client', 'Client')}</th>
-                                <th className="px-5 py-4">{t('clients.col_cui', 'TVA / BCE')}</th>
-                                <th className="px-5 py-4">{t('clients.col_contact', 'Contact')}</th>
-                                <th className="px-5 py-4">{t('clients.col_phone_email', 'Téléphone / Email')}</th>
-                                <th className="px-5 py-4 text-center">{t('common.col_status', 'Statut')}</th>
-                                <th className="px-5 py-4 text-right">{t('common.col_actions', 'Actions')}</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {loading ? (
-                                <tr>
-                                    <td colSpan="7" className="px-4 py-8 text-center text-slate-500">
-                                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto"></div>
-                                    </td>
-                                </tr>
-                            ) : filteredClients.length === 0 ? (
-                                <tr>
-                                    <td colSpan="7" className="px-4 py-8 text-center text-slate-500">
-                                        <div className="flex flex-col items-center justify-center">
-                                            <Building className="h-10 w-10 text-slate-300 dark:text-slate-600 mb-3" />
-                                            <p>{searchQuery ? t('clients.no_results', 'Aucun client ne correspond à votre recherche.') : t('clients.no_clients', 'Aucun client trouvé.')}</p>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ) : (
-                                filteredClients.map((client, index) => (
-                                    <tr 
-                                        key={client.id}
-                                        className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group ${!client.is_active ? 'opacity-60 bg-red-50/30 dark:bg-red-900/10' : ''}`}
-                                    >
-                                        <td className="px-6 py-4 text-center font-medium text-slate-500">
-                                            {index + 1}
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-8 h-8 rounded-full bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center shrink-0">
-                                                    <Building className="w-4 h-4 text-indigo-500" />
-                                                </div>
-                                                <span className="font-bold text-slate-900 dark:text-white">
-                                                    {client.name}
-                                                </span>
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <div className="flex flex-col">
-                                                <span className="text-slate-700 dark:text-slate-300 font-medium">
-                                                    {client.cui || '-'}
-                                                </span>
-                                                <span className="text-xs text-slate-500">
-                                                    {client.reg_com || '-'}
-                                                </span>
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <span className="text-slate-700 dark:text-slate-300">
-                                                {client.contact_person || '-'}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <div className="flex flex-col">
-                                                <span className="text-slate-700 dark:text-slate-300">
-                                                    {client.phone || '-'}
-                                                </span>
-                                                <span className="text-xs text-slate-500">
-                                                    {client.email || '-'}
-                                                </span>
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4 text-center">
-                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-                                                client.is_active 
-                                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-                                                    : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
-                                            }`}>
-                                                {client.is_active ? t('common.active', 'Actif') : t('common.inactive', 'Inactif')}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4 text-right">
-                                            <div className="flex justify-end items-center gap-2 opacity-80 group-hover:opacity-100 transition-opacity">
-                                                {client.is_active && (
-                                                    <>
-                                                        <button
-                                                            onClick={(e) => { e.stopPropagation(); handleToggleFavorite(client); }}
-                                                            className={`flex items-center justify-center w-8 h-8 rounded-full border transition-colors ${
-                                                                client.is_favorite 
-                                                                    ? 'border-amber-400 bg-amber-50 dark:bg-amber-900/30 text-amber-500' 
-                                                                    : 'border-slate-200 dark:border-slate-700 text-slate-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-slate-800'
-                                                            }`}
-                                                            title={client.is_favorite ? t('clients.remove_favorite', 'Retirer des favoris') : t('clients.add_favorite', 'Ajouter aux favoris')}
-                                                        >
-                                                            <Star className="w-4 h-4" fill={client.is_favorite ? "currentColor" : "none"} />
-                                                        </button>
-                                                        <button
-                                                            onClick={(e) => { e.stopPropagation(); navigate(`/admin/clients/${client.id}`); }}
-                                                            className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
-                                                            title={t('common.view', 'Vezi Profil')}
-                                                        >
-                                                            <Eye className="w-4 h-4" />
-                                                        </button>
-                                                        <button
-                                                            onClick={(e) => { e.stopPropagation(); handleOpenModal(client); }}
-                                                            className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-800 transition-colors"
-                                                            title={t('common.edit', 'Modifier')}
-                                                        >
-                                                            <Edit2 className="w-4 h-4" />
-                                                        </button>
-                                                        <button
-                                                            onClick={(e) => { e.stopPropagation(); setDeleteModal({ show: true, id: client.id, name: client.name }); }}
-                                                            className="flex items-center justify-center w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-slate-800 transition-colors"
-                                                            title={t('common.delete', 'Supprimer')}
-                                                        >
-                                                            <Trash2 className="w-4 h-4" />
-                                                        </button>
-                                                    </>
-                                                )}
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))
+            {/* Main Content Wrapper */}
+            <div className="bg-white dark:bg-slate-900 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] border border-slate-200/90 dark:border-slate-800 overflow-hidden flex flex-col">
+                {/* Standard DataTable with Column Sorting & Rows-per-Page Pagination */}
+                <DataTable
+                    columns={clientColumns}
+                    data={filteredClients}
+                    loading={loading}
+                    compact
+                    tableClassName="table-fixed"
+                    defaultPageSize={25}
+                    pageSizeOptions={[10, 25, 50, 100, 99999]}
+                    defaultSortKey="name"
+                    defaultSortDir="asc"
+                    storageKey="clients_table"
+                    emptyText={searchQuery ? t('clients.no_results', 'Aucun client ne correspond à votre recherche.') : t('clients.no_clients', 'Aucun client trouvé.')}
+                    rowClassName={(client) => !client.is_active ? 'opacity-60 bg-red-50/30 dark:bg-red-900/10' : ''}
+                    onRowClick={(client) => navigate(`/admin/clients/${client.id}`)}
+                    mobileCard={(client) => (
+                        <div className={`mx-3 my-1.5 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-2xs flex flex-col gap-2 ${!client.is_active ? 'opacity-60' : ''}`}>
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="w-8 h-8 rounded-full bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center shrink-0">
+                                        <Building className="w-4 h-4 text-indigo-500" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <div className="font-bold text-slate-900 dark:text-white truncate">{client.name}</div>
+                                        {(client.cui || client.reg_com) && (
+                                            <div className="text-xs text-slate-500 truncate">{client.cui || client.reg_com}</div>
+                                        )}
+                                    </div>
+                                </div>
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                                    client.is_active
+                                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                                        : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                                }`}>
+                                    {client.is_active ? t('common.active', 'Actif') : t('common.inactive', 'Inactif')}
+                                </span>
+                            </div>
+                            {(client.phone || client.email) && (
+                                <div className="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
+                                    {client.phone && <span>{client.phone}</span>}
+                                    {client.email && <span className="truncate">{client.email}</span>}
+                                </div>
                             )}
-                        </tbody>
-                    </table>
-                </div>
+                            {client.is_active && (
+                                <div className="flex justify-end items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                                    <button
+                                        onClick={(e) => { e.stopPropagation(); handleToggleFavorite(client); }}
+                                        className={`w-8 h-8 rounded-full border flex items-center justify-center ${client.is_favorite ? 'border-amber-400 bg-amber-50 text-amber-500' : 'border-slate-200 text-slate-400'}`}
+                                        title={client.is_favorite ? t('clients.remove_favorite', 'Retirer des favoris') : t('clients.add_favorite', 'Ajouter aux favoris')}
+                                    >
+                                        <Star className="w-4 h-4" fill={client.is_favorite ? 'currentColor' : 'none'} />
+                                    </button>
+                                    <button
+                                        onClick={(e) => { e.stopPropagation(); navigate(`/admin/clients/${client.id}`); }}
+                                        className="w-8 h-8 rounded-full border border-slate-200 text-slate-400 flex items-center justify-center"
+                                        title={t('common.view', 'Voir le profil')}
+                                    >
+                                        <Eye className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                        onClick={(e) => { e.stopPropagation(); handleOpenModal(client); }}
+                                        className="w-8 h-8 rounded-full border border-slate-200 text-slate-400 flex items-center justify-center"
+                                        title={t('common.edit', 'Modifier')}
+                                    >
+                                        <Edit2 className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                        onClick={(e) => { e.stopPropagation(); setDeleteModal({ show: true, id: client.id, name: client.name }); }}
+                                        className="w-8 h-8 rounded-full border border-slate-200 text-slate-400 flex items-center justify-center"
+                                        title={t('common.delete', 'Supprimer')}
+                                    >
+                                        <Trash2 className="w-4 h-4" />
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                />
             </div>
 
             {/* Modal Add/Edit — Apple HIG Sheet */}
@@ -520,6 +716,44 @@ export default function ClientsManagement() {
                         </div>
                         
                         <div className="p-6 bg-slate-50/50 dark:bg-slate-900/50 overflow-y-auto">
+                            {similarMatches.length > 0 && (
+                                <div className="mb-4 p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-700/60">
+                                    <div className="flex items-center gap-2 text-xs font-extrabold text-amber-800 dark:text-amber-300 mb-2">
+                                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                                        <span>{t('clients.similar_warning_title', 'Client(s) similaire(s) déjà existant(s) dans la base :')}</span>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        {similarMatches.slice(0, 3).map(match => (
+                                            <div key={match.id} className="flex items-center justify-between gap-2 bg-white/80 dark:bg-slate-900/70 px-3 py-1.5 rounded-xl border border-amber-200/80 dark:border-amber-800/50">
+                                                <div className="min-w-0">
+                                                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                                        {match.name}
+                                                        <span className="ml-1.5 font-normal text-slate-500">({match.work_orders_count} {t('clients.merge_orders_short', 'devis')})</span>
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-500 truncate">
+                                                        {[match.cui, match.phone, match.email].filter(Boolean).join(' · ') || t('clients.merge_no_contact', 'Sans contact')}
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const fullClient = clients.find(c => c.id === match.id)
+                                                        if (fullClient) {
+                                                            handleOpenModal(fullClient)
+                                                        } else {
+                                                            handleCloseModal()
+                                                            navigate(`/admin/clients/${match.id}`)
+                                                        }
+                                                    }}
+                                                    className="px-2.5 py-1 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0"
+                                                >
+                                                    {t('clients.use_existing_btn', 'Ouvrir')}
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                             <form onSubmit={handleSubmit} className="space-y-4">
                                 {/* Toggle Fizica/Juridica */}
                                 <div className="flex gap-2 mb-4 bg-slate-100 dark:bg-slate-800 p-1 rounded-full">
@@ -795,6 +1029,14 @@ export default function ClientsManagement() {
                     </div>
                 </div>
             , document.body)}
+
+            {/* Duplicates & Safe Merge Modal */}
+            <ClientDuplicatesModal
+                isOpen={showDuplicatesModal}
+                onClose={() => { setShowDuplicatesModal(false); setManualMergeIds(null); }}
+                onClientsChanged={handleAfterMerge}
+                manualClientIds={manualMergeIds}
+            />
         </div>
     )
 }

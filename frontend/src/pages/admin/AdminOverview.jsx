@@ -308,7 +308,7 @@ export default function AdminOverview() {
     const [quickEditForm, setQuickEditForm] = useState(null)
     const [quickEditSaving, setQuickEditSaving] = useState(false)
     const [quickCreateStep, setQuickCreateStep] = useState(1) // 1 = General, 2 = Resurse, 'new-client' = formular client nou
-    const [quickCreateClientForm, setQuickCreateClientForm] = useState({ name: '', phone: '', email: '', type: 'fizica', identifier: '', country: 'BE', address: '', internal_notes: '' })
+    const [quickCreateClientForm, setQuickCreateClientForm] = useState({ name: '', phone: '', email: '', type: 'fizica', identifier: '', country: 'BE', address: '', internal_notes: '', preferred_language: 'fr' })
     const [quickCreateSaving, setQuickCreateSaving] = useState(false)
     
     // Autocomplete states
@@ -317,15 +317,50 @@ export default function AdminOverview() {
     const [placesSearchResults, setPlacesSearchResults] = useState([])
     const [isSearchingClients, setIsSearchingClients] = useState(false)
     const [showClientDropdown, setShowClientDropdown] = useState(false)
+    const [quickSimilarClients, setQuickSimilarClients] = useState([])
 
     const resetQuickCreateClientState = useCallback(() => {
-        setQuickCreateClientForm({ name: '', phone: '', email: '', type: 'fizica', identifier: '', country: 'BE', address: '', internal_notes: '' })
+        setQuickCreateClientForm({ name: '', phone: '', email: '', type: 'fizica', identifier: '', country: 'BE', address: '', internal_notes: '', preferred_language: 'fr' })
         setClientSearchQuery('')
         setClientSearchResults([])
         setPlacesSearchResults([])
         setShowClientDropdown(false)
+        setQuickSimilarClients([])
         setKboDetails(null)
     }, [])
+
+    useEffect(() => {
+        if (quickCreateStep !== 'new-client') {
+            setQuickSimilarClients([])
+            return
+        }
+        const nameVal = (quickCreateClientForm.name || '').trim()
+        const phoneVal = (quickCreateClientForm.phone || '').trim()
+        const emailVal = (quickCreateClientForm.email || '').trim()
+        const cuiVal = (quickCreateClientForm.identifier || '').trim()
+        if (nameVal.length < 3 && phoneVal.length < 8 && !emailVal.includes('@') && cuiVal.length < 6) {
+            setQuickSimilarClients([])
+            return
+        }
+        let cancelled = false
+        const timer = setTimeout(async () => {
+            try {
+                const params = new URLSearchParams()
+                if (nameVal) params.set('name', nameVal)
+                if (phoneVal) params.set('phone', phoneVal)
+                if (emailVal) params.set('email', emailVal)
+                if (cuiVal) params.set('cui', cuiVal)
+                const res = await api.get(`/admin/clients/check-similar?${params.toString()}`)
+                if (!cancelled) setQuickSimilarClients(res.data?.matches || [])
+            } catch {
+                if (!cancelled) setQuickSimilarClients([])
+            }
+        }, 320)
+        return () => {
+            cancelled = true
+            clearTimeout(timer)
+        }
+    }, [quickCreateStep, quickCreateClientForm.name, quickCreateClientForm.phone, quickCreateClientForm.email, quickCreateClientForm.identifier])
 
     useEffect(() => {
         if (!quickCreateData) {
@@ -978,6 +1013,7 @@ export default function AdminOverview() {
                 address: quickCreateClientForm.address || null,
                 phone: quickCreateClientForm.phone || null,
                 email: quickCreateClientForm.email || null,
+                preferred_language: quickCreateClientForm.preferred_language || 'fr',
                 internal_notes: quickCreateClientForm.internal_notes || null,
                 // Also pass the director as contact_person if we have it from KBO
                 contact_person: kboDetails?.director || null,
@@ -2362,6 +2398,31 @@ export default function AdminOverview() {
                                     </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                            {t('dashboard.quick_create.client_language', 'Langue du client')}
+                                        </label>
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {[
+                                                { code: 'fr', label: 'FR · Français' },
+                                                { code: 'nl', label: 'NL · Nederlands' },
+                                                { code: 'en', label: 'EN · English' },
+                                            ].map(lang => (
+                                                <button
+                                                    key={lang.code}
+                                                    type="button"
+                                                    onClick={() => setQuickCreateClientForm(p => ({ ...p, preferred_language: lang.code }))}
+                                                    className={`h-10 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                                        (quickCreateClientForm.preferred_language || 'fr') === lang.code
+                                                            ? 'bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#FFFFFF)] border-transparent shadow-xs'
+                                                            : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                                    }`}
+                                                >
+                                                    {lang.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                                             {t('dashboard.quick_create.reference_note', 'Référence / Ancien devis / Surnom (Optionnel)')}
                                         </label>
                                         <input
@@ -2430,35 +2491,74 @@ export default function AdminOverview() {
                                                 {clientSearchResults.map(client => (
                                                     <div 
                                                         key={client.id}
-                                                        className="px-3 py-2 border-b border-slate-100 dark:border-slate-800/50 hover:bg-blue-50 dark:hover:bg-slate-800 cursor-pointer"
+                                                        className="px-3 py-2 border-b border-slate-100 dark:border-slate-800/50 hover:bg-blue-50 dark:hover:bg-slate-800 cursor-pointer flex items-center justify-between gap-2"
                                                         onMouseDown={(e) => {
                                                             e.preventDefault();
-                                                            setQuickCreateClientForm({
-                                                                name: client.name,
-                                                                type: client.client_type || 'juridica',
-                                                                identifier: client.cui || '',
-                                                                country: client.country || 'BE',
-                                                                address: client.address || '',
-                                                                phone: client.phone || '',
-                                                                email: client.email || '',
-                                                                internal_notes: client.internal_notes || ''
-                                                            });
-                                                            setClientSearchQuery('');
-                                                            setClientSearchResults([]);
-                                                            setShowClientDropdown(false);
-                                                            setKboDetails(null);
+                                                            if (!clients.some(c => c.id === client.id)) {
+                                                                setClients(prev => [...prev, client]);
+                                                            }
+                                                            setQuickCreateForm(p => ({
+                                                                ...p,
+                                                                clientId: client.id,
+                                                                title: !p.title ? client.name : p.title,
+                                                            }));
+                                                            resetQuickCreateClientState();
+                                                            setQuickCreateStep(1);
                                                         }}
                                                     >
-                                                        <div className="font-semibold text-sm text-slate-800 dark:text-slate-200">{client.name}</div>
-                                                        <div className="text-[10px] text-slate-500 flex gap-2">
-                                                            {client.cui && <span>{client.country || 'BE'} {client.cui}</span>}
-                                                            {client.address && <span className="truncate">{client.address}</span>}
+                                                        <div className="min-w-0">
+                                                            <div className="font-semibold text-sm text-slate-800 dark:text-slate-200 truncate">{client.name}</div>
+                                                            <div className="text-[10px] text-slate-500 flex gap-2">
+                                                                {client.cui && <span>{client.country || 'BE'} {client.cui}</span>}
+                                                                {client.address && <span className="truncate">{client.address}</span>}
+                                                            </div>
                                                         </div>
+                                                        <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-bold whitespace-nowrap shrink-0">
+                                                            {t('clients.use_existing_short', 'Utiliser')}
+                                                        </span>
                                                     </div>
                                                 ))}
                                             </div>
                                         )}
                                     </div>
+                                    {quickSimilarClients.length > 0 && (
+                                        <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-700/60 space-y-1.5">
+                                            <div className="text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
+                                                {t('clients.similar_warning_title', 'Client(s) similaire(s) déjà existant(s) dans la base :')}
+                                            </div>
+                                            {quickSimilarClients.slice(0, 3).map(match => (
+                                                <div key={match.id} className="flex items-center justify-between gap-2 bg-white/90 dark:bg-slate-900/80 px-2.5 py-1.5 rounded-lg border border-amber-200/80 dark:border-amber-800/50">
+                                                    <div className="min-w-0">
+                                                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                                            {match.name}
+                                                            <span className="ml-1.5 font-normal text-slate-500">({match.work_orders_count} {t('clients.merge_orders_short', 'devis')})</span>
+                                                        </div>
+                                                        <div className="text-[10px] text-slate-500 truncate">
+                                                            {[match.cui, match.phone, match.email].filter(Boolean).join(' · ') || t('clients.merge_no_contact', 'Sans contact')}
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (!clients.some(c => c.id === match.id)) {
+                                                                setClients(prev => [...prev, match]);
+                                                            }
+                                                            setQuickCreateForm(p => ({
+                                                                ...p,
+                                                                clientId: match.id,
+                                                                title: !p.title ? match.name : p.title,
+                                                            }));
+                                                            resetQuickCreateClientState();
+                                                            setQuickCreateStep(1);
+                                                        }}
+                                                        className="px-2.5 py-1 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0"
+                                                    >
+                                                        {t('clients.use_existing_short', 'Utiliser')}
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                     <div>
                                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{quickCreateClientForm.type === 'fizica' ? t('dashboard.quick_create.cnp', 'NISS (Optionnel)') : t('dashboard.quick_create.cui', 'N° TVA (Optionnel)')}</label>
                                         <div className="flex gap-2">
@@ -2589,6 +2689,31 @@ export default function AdminOverview() {
                                         <div>
                                             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">{t('dashboard.quick_create.email', 'Email')}</label>
                                             <input type="email" value={quickCreateClientForm.email} onChange={e => setQuickCreateClientForm(p => ({...p, email: e.target.value}))} className="w-full h-11 px-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-blue-500" />
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                            {t('dashboard.quick_create.client_language', 'Langue du client')}
+                                        </label>
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {[
+                                                { code: 'fr', label: 'FR · Français' },
+                                                { code: 'nl', label: 'NL · Nederlands' },
+                                                { code: 'en', label: 'EN · English' },
+                                            ].map(lang => (
+                                                <button
+                                                    key={lang.code}
+                                                    type="button"
+                                                    onClick={() => setQuickCreateClientForm(p => ({ ...p, preferred_language: lang.code }))}
+                                                    className={`h-10 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                                        (quickCreateClientForm.preferred_language || 'fr') === lang.code
+                                                            ? 'bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#FFFFFF)] border-transparent shadow-xs'
+                                                            : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                                    }`}
+                                                >
+                                                    {lang.label}
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
                                     <div>

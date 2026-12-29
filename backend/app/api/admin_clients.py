@@ -24,7 +24,7 @@ class ClientBase(BaseModel):
     contact_person: Optional[str] = Field(None, max_length=255)
     phone: Optional[str] = Field(None, max_length=50)
     email: Optional[EmailStr] = None
-    preferred_language: str = Field("ro", max_length=10)
+    preferred_language: str = Field("fr", max_length=10)
     bank_name: Optional[str] = Field(None, max_length=100)
     iban: Optional[str] = Field(None, max_length=50)
     swift: Optional[str] = Field(None, max_length=20)
@@ -140,6 +140,92 @@ def create_client(
     db.refresh(client)
     
     return client
+
+
+class ClientMergeRequest(BaseModel):
+    primary_id: str = Field(..., min_length=1)
+    duplicate_ids: List[str] = Field(..., min_length=1)
+
+
+@router.get("/duplicates")
+def get_client_duplicates(
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """Detect exact and similar duplicate client groups safely (read-only)."""
+    from app.services.client_dedupe import find_duplicate_groups
+    return find_duplicate_groups(db, current_admin.organization_id)
+
+
+@router.get("/check-similar")
+def check_similar_clients(
+    name: Optional[str] = Query(None),
+    phone: Optional[str] = Query(None),
+    email: Optional[str] = Query(None),
+    cui: Optional[str] = Query(None),
+    exclude_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """Fast live check for similar existing clients before creating a new one."""
+    from app.services.client_dedupe import find_similar_clients
+    return {
+        "matches": find_similar_clients(
+            db,
+            current_admin.organization_id,
+            name=name,
+            phone=phone,
+            email=email,
+            cui=cui,
+            exclude_id=exclude_id,
+        )
+    }
+
+
+@router.post("/merge")
+def merge_clients(
+    payload: ClientMergeRequest,
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """Atomically merge duplicate clients into a primary client with full FK preservation."""
+    from app.services.client_dedupe import merge_clients_atomic
+    return merge_clients_atomic(
+        db,
+        current_admin.organization_id,
+        primary_id=payload.primary_id,
+        duplicate_ids=payload.duplicate_ids,
+    )
+
+
+@router.get("/batch-stats")
+def get_clients_batch_stats(
+    ids: str = Query(..., min_length=1),
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """Return safe stats + suggested primary for manually selected clients before merging."""
+    from app.services.client_dedupe import _get_client_stats, _serialize_candidate, _suggest_primary_id
+    id_list = [x.strip() for x in ids.split(",") if x.strip()]
+    if not id_list:
+        return {"clients": [], "suggested_primary_id": None}
+    q = db.query(Client).filter(Client.id.in_(id_list))
+    if current_admin.organization_id:
+        q = q.filter(Client.organization_id == current_admin.organization_id)
+    found = q.all()
+    if not found:
+        return {"clients": [], "suggested_primary_id": None}
+    stats = _get_client_stats(db, [c.id for c in found])
+    suggested_id = _suggest_primary_id(found, stats)
+    found_sorted = sorted(
+        found,
+        key=lambda c: (0 if c.id == suggested_id else 1, -stats[c.id]["work_orders_count"], (c.name or "").lower()),
+    )
+    return {
+        "suggested_primary_id": suggested_id,
+        "clients": [_serialize_candidate(c, stats) for c in found_sorted],
+    }
+
 
 @router.put("/{client_id}", response_model=ClientResponse)
 def update_client(

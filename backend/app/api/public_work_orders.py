@@ -409,19 +409,34 @@ def request_reschedule(token: str, payload: ReschedulePayload, request: Request,
     wo = db.query(WorkOrder).filter(WorkOrder.token == token).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Comanda nu a fost găsită.")
-        
-    wo.reschedule_requested = True
-    wo.reschedule_reason = payload.reason
+
+    disp_date = None
     if payload.requested_date:
         from datetime import datetime
         try:
-            wo.reschedule_requested_date = datetime.strptime(payload.requested_date, '%Y-%m-%d').date()
+            dt_req = datetime.strptime(payload.requested_date, '%Y-%m-%d').date()
+            wo.reschedule_requested_date = dt_req
+            disp_date = dt_req.strftime('%d/%m/%Y')
         except ValueError:
-            pass
-            
-    db.commit()
+            disp_date = payload.requested_date
+
+    try:
+        from app.services.translation_service import mark_work_order_reminder_issue
+        mark_work_order_reminder_issue(
+            wo,
+            db,
+            issue_type="reschedule",
+            requested_date_iso=payload.requested_date,
+            requested_date_display=disp_date,
+            client_message=(payload.reason or "").strip() or (f"Date demandée : {disp_date}" if disp_date else "Demande de nouvelle date"),
+            source="web",
+        )
+    except Exception:
+        wo.reschedule_requested = True
+        wo.reschedule_reason = payload.reason
+        db.commit()
+
     db.refresh(wo)
-    
     org = db.query(Organization).filter(Organization.id == wo.organization_id).first()
     return _public_serialize(wo, org)
 

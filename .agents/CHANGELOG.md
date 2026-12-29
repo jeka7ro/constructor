@@ -1,5 +1,98 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 15:16 — Sistem complet Detectare & Unificare (Merge) Clienți Duplicati + Prevenire Live la Creare
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/client_dedupe.py` & `backend/app/api/admin_clients.py`:
+    - Adăugat `GET /admin/clients/duplicates` (detectare grupuri **exacte** și **similare**, fără înlănțuire oarbă prin emailurile/telefoanele interne de admin), `GET /admin/clients/check-similar` (verificare live anti-duplicate), `GET /admin/clients/batch-stats` (statistici pentru unire manuală) și `POST /admin/clients/merge` (tranzacție atomică sigură).
+    - Garanții de integritate la unire: mută toate `WorkOrder` (păstrând `client_name`, `prices`, `proforma_data` și `invoice_number` înghețate pe facturile deja emise), `ConstructionSite`, `Admin` (conturi partener) și `PricingSetting` (protecție `CASCADE` + blocare `409` dacă ambele fișe au tarife preferențiale diferite), completează câmpurile lipsă pe clientul principal, blochează orice merge cross-tenant (`400`) și verifică `0` referințe rămase înainte de ștergerea dublurii.
+  - `frontend/src/components/ClientDuplicatesModal.jsx`: modal Apple HIG (`createPortal(..., document.body)`, `z-[99999]`) cu tab-urile **Doublons exacts** / **Clients similaires**, mod **Fusion manuelle**, badge-uri live (`Devis`, `Tarifs préférentiels`, `Compte Partenaire`), selectare client principal + bife per dublură și confirmare inline în 2 pași.
+  - `frontend/src/pages/admin/ClientsManagement.jsx`: buton **Doublons** cu contor, bife pe rânduri pentru **Fusionner (N)** manual (păstrând `0px` scroll overflow pe iPad 11"/13") și avertisment live în modalul de client nou.
+  - `frontend/src/pages/admin/AdminOverview.jsx`: avertisment live anti-duplicate în QuickCreate cu buton 1-click **Utiliser** + reparat bug-ul prin care click-ul pe un client existent din dropdown-ul QuickCreate crea o dublură în loc să îl selecteze direct.
+  - `frontend/src/i18n/{fr,ro,en,nl,de}.json`: adăugate toate traducerile pentru unificare și prevenire duplicate.
+- **Fișiere:** `backend/app/services/client_dedupe.py`, `backend/app/api/admin_clients.py`, `frontend/src/components/ClientDuplicatesModal.jsx`, `frontend/src/pages/admin/ClientsManagement.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/i18n/{fr,ro,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** Test izolat SQLite in-memory (`merge_clients_atomic` — cross-org 400, conflict tarife 409, preservare FK & facturi) PASS + `npm run build` PASS + Playwright iPad 13" (`0px` overflow, 4/4 Actions vizibile, modal Doublons, unire manuală, avertisment live) PASS.
+
+### 2026-12-29 14:38 — Pagina Clienți: `<DataTable compact>` + layout fără spațiu pierdut și toate acțiunile vizibile fără scroll pe iPad 11"/13"
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/DataTable.jsx`: adăugat prop opțional `compact` (default `false`) pentru padding compact (`px-2.5 py-2.5`) fără impact pe alte tabele.
+  - `frontend/src/pages/admin/ClientsManagement.jsx`:
+    - Migrat pe `<DataTable compact tableClassName="table-fixed">` cu sortare pe coloane (`Client`, `TVA / BCE`, `Contact / Tél. / Email`, `Statut`) și selector rânduri/pagină (`10 / 25 / 50 / 100 / Toate`).
+    - Eliminat sub-headerul duplicat „Clientèle” care ocupa spațiu vertical în interiorul cardului; căutarea, badge-ul cu numărul total și butonul `+ Nouveau Client` stau acum pe un singur rând sus.
+    - Comasat coloana goală `Contact` cu `Tél. / Email` pe verticală (`Contact / Tél. / Email`), eliminat afișarea dublă `- / -` pentru `TVA / BCE` goale și dimensionat coloanele cu `truncate` + `Actions` (`144px`/`160px`), astfel încât **toate cele 4 butoane de acțiune** să fie 100% vizibile fără scroll orizontal pe iPad 11" (`834px`), iPad 13" Portrait (`1024px`, cu sidebar restrâns sau deschis) și iPad 13" Landscape (`1366px`).
+  - `frontend/src/i18n/{fr,ro,en,nl,de}.json`: adăugat cheia `clients.col_contact_info` în cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/admin/ClientsManagement.jsx`, `frontend/src/components/DataTable.jsx`, `frontend/src/i18n/fr.json`, `frontend/src/i18n/ro.json`, `frontend/src/i18n/en.json`, `frontend/src/i18n/nl.json`, `frontend/src/i18n/de.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + Playwright iPad 11"/13" (`834px`, `1024px` collapsed & expanded sidebar, `1366px`): `0px` scroll overflow, 4/4 butoane Actions vizibile, 0 erori JS.
+
+### 2026-12-29 14:38 — Pagina Clienți: `<DataTable compact>` + layout fără spațiu pierdut și toate acțiunile vizibile fără scroll pe iPad 11"/13"
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/DataTable.jsx`: adăugat prop opțional `compact` (default `false`) pentru padding compact (`px-2.5 py-2.5`) fără impact pe alte tabele.
+  - `frontend/src/pages/admin/ClientsManagement.jsx`:
+    - Migrat pe `<DataTable compact tableClassName="table-fixed">` cu sortare pe coloane (`Client`, `TVA / BCE`, `Contact / Tél. / Email`, `Statut`) și selector rânduri/pagină (`10 / 25 / 50 / 100 / Toate`).
+    - Eliminat sub-headerul duplicat „Clientèle” care ocupa spațiu vertical în interiorul cardului; căutarea, badge-ul cu numărul total și butonul `+ Nouveau Client` stau acum pe un singur rând sus.
+    - Comasat coloana goală `Contact` cu `Tél. / Email` pe verticală (`Contact / Tél. / Email`), eliminat afișarea dublă `- / -` pentru `TVA / BCE` goale și dimensionat coloanele cu `truncate` + `Actions` (`144px`/`160px`), astfel încât **toate cele 4 butoane de acțiune** să fie 100% vizibile fără scroll orizontal pe iPad 11" (`834px`), iPad 13" Portrait (`1024px`, cu sidebar restrâns sau deschis) și iPad 13" Landscape (`1366px`).
+  - `frontend/src/i18n/{fr,ro,en,nl,de}.json`: adăugat cheia `clients.col_contact_info` în cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/admin/ClientsManagement.jsx`, `frontend/src/components/DataTable.jsx`, `frontend/src/i18n/fr.json`, `frontend/src/i18n/ro.json`, `frontend/src/i18n/en.json`, `frontend/src/i18n/nl.json`, `frontend/src/i18n/de.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + Playwright iPad 11"/13" (`834px`, `1024px` collapsed & expanded sidebar, `1366px`): `0px` scroll overflow, 4/4 butoane Actions vizibile, 0 erori JS.
+
+### 2026-12-29 14:27 — Reset automat pe Luni (coloana 1, `scrollLeft = 0`) la schimbarea săptămânii în Planning
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/ShortWorksCalendar.jsx`: la schimbarea săptămânii (`navigateWeek` / swipe / butoane `< >`), setează ziua de referință pe **Luni** (`startOfWeek(..., { weekStartsOn: 1 })`) și resetează `containerRef.current.scrollLeft = 0`, astfel încât prima coloană vizibilă să fie întotdeauna **Luni**, niciodată Marți (când containerul rămânea scrollat spre dreapta).
+  - `frontend/src/components/MobileAgenda.jsx`: butoanele `< >` sar acum direct pe **Luni** al săptămânii următoare/anterioare și resetează `weekScrollRef.current.scrollLeft = 0` în modul Semaine.
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/components/MobileAgenda.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` PASS.
+
+### 2026-12-29 12:07 — Fix overflow URL în chat-ul paginii client `/confirm/:token` + buton Calendar direct pentru reprogramare dată
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/public/WorkOrderConfirm.jsx`:
+    - Adăugat `min-w-0 overflow-hidden` pe bula de mesaj și `break-words [overflow-wrap:anywhere]` pe textul mesajului, eliminând ieșirea URL-urilor lungi din containerul `COMMUNICATION`.
+    - Conectat butonul vizibil de **Calendar** (`Demander une autre date` / `Request another date` / `Vraag een andere datum aan`) atât sub data lucrării, cât și direct în bara de chat, care deschide fereastra cu selector de calendar (`<input type="date">`) ca clientul să aleagă data cu un click, fără să scrie manual.
+  - `backend/app/api/public_work_orders.py`: endpoint-ul `/public/work-orders/{token}/reschedule` apelează acum `mark_work_order_reminder_issue` (marchează alerta pe cardul din Planning, scrie în chat și anunță grupul WhatsApp al echipei cu data dorită).
+- **Fișiere:** `frontend/src/pages/public/WorkOrderConfirm.jsx`, `backend/app/api/public_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + Audit Gatekeeper 🟢 VERDE 6/6.
+
+### 2026-12-29 12:04 — Fix limbă răspuns automat OK/Report/Cancel pe WhatsApp + rutare corectă la retrimitere reminder
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/ShortWorksCalendar.jsx`: trimite acum `reminder_lang: reminderLang` la `POST /messages` și resetează starea confirmată locală când se retrimite un reminder.
+  - `backend/app/api/admin_work_orders.py`: la `is_reminder=True`, salvează `reminder_lang` în `wo.prices` (sincronizând și `wo.client_language` + limba emailului de notificare) și curăță vechiul `reminder_confirmed_at` / `reminder_issue_*`, astfel încât răspunsul `OK` al clientului să confirme lucrarea curentă, nu o lucrare veche.
+  - `backend/app/services/translation_service.py`: răspunsurile automate WhatsApp la `OK` / `REPORT` / `CANCEL` folosesc exact `wo.prices["reminder_lang"]` (EN → EN, NL → NL, FR → FR).
+  - `backend/app/api/webhooks.py`: `_find_best_work_order_for_phone` prioritizează lucrările active/viitoare (`start_date >= azi`) și verifică `reminder_sent_at > reminder_confirmed_at`, eliminând riscul să confirme o lucrare veche din luna trecută.
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `backend/app/api/admin_work_orders.py`, `backend/app/services/translation_service.py`, `backend/app/api/webhooks.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE 6/6.
+
+### 2026-12-29 12:04 — Fix limbă răspuns automat OK/Report/Cancel pe WhatsApp + rutare corectă la retrimitere reminder
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/ShortWorksCalendar.jsx`: trimite acum `reminder_lang: reminderLang` la `POST /messages` și resetează starea confirmată locală când se retrimite un reminder.
+  - `backend/app/api/admin_work_orders.py`: la `is_reminder=True`, salvează `reminder_lang` în `wo.prices` (sincronizând și `wo.client_language` + limba emailului de notificare) și curăță vechiul `reminder_confirmed_at` / `reminder_issue_*`, astfel încât răspunsul `OK` al clientului să confirme lucrarea curentă, nu o lucrare veche.
+  - `backend/app/services/translation_service.py`: răspunsurile automate WhatsApp la `OK` / `REPORT` / `CANCEL` folosesc exact `wo.prices["reminder_lang"]` (EN → EN, NL → NL, FR → FR).
+  - `backend/app/api/webhooks.py`: `_find_best_work_order_for_phone` prioritizează lucrările active/viitoare (`start_date >= azi`) și verifică `reminder_sent_at > reminder_confirmed_at`, eliminând riscul să confirme o lucrare veche din luna trecută.
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `backend/app/api/admin_work_orders.py`, `backend/app/services/translation_service.py`, `backend/app/api/webhooks.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + `npm run build` + Audit Gatekeeper 🟢 VERDE 6/6.
+
+### 2026-12-29 12:00 — Default limbă client schimbat din RO în FR + selector FR/NL/EN în QuickCreate Client Nou + gardă anti-RO pe WhatsApp/Email client
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Schimbat toate valorile implicite de limbă client din `"ro"` în **`"fr"`** în `backend/app/models.py`, `backend/app/api/admin_clients.py`, `backend/app/api/admin_work_orders.py` și `frontend/src/pages/admin/WorkOrderForm.jsx`.
+  - În `frontend/src/pages/admin/AdminOverview.jsx`: adăugat selectorul de limbă (**`FR · Français`** implicit | `NL · Nederlands` | `EN · English`) în formularul QuickCreate Client Nou (`preferred_language`).
+  - În `backend/app/services/whatsapp_service.py` și `admin_work_orders.py`: normalizat limba mesajelor către clienți strict la `fr | nl | en` (fallback `"fr"` pentru orice `"ro"` vechi rămas din trecut, astfel încât niciun client belgian să nu mai primească vreodată WhatsApp sau link `?lang=ro`).
+  - Actualizat `preferred_language` pe clientul **Hidrolis** din `ro` în `fr` (cu aprobarea utilizatorului).
+- **Fișiere:** `backend/app/models.py`, `backend/app/api/admin_clients.py`, `backend/app/api/admin_work_orders.py`, `backend/app/services/whatsapp_service.py`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `py_compile` + `npm run build` PASS.
+
 ### 2026-12-29 11:40 — Pastilă dublă WhatsApp + Mail pe cardurile din Planning pentru status trimis (cu detectare separată per canal)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

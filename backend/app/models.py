@@ -400,7 +400,7 @@ class Client(Base):
     contact_person = Column(String(255), nullable=True)
     phone = Column(String(50), nullable=True)
     email = Column(String(255), nullable=True)
-    preferred_language = Column(String(10), default="ro", nullable=False)
+    preferred_language = Column(String(10), default="fr", nullable=False)
     bank_name = Column(String(100), nullable=True)
     iban = Column(String(50), nullable=True)
     swift = Column(String(20), nullable=True)
@@ -1087,7 +1087,7 @@ class WorkOrder(Base):
     client_name     = Column(String(255), nullable=True)    # Nume client (ad-hoc sau cache)
     client_email    = Column(String(255), nullable=True)    # Email la care se trimite link-ul
     client_phone    = Column(String(50), nullable=True)
-    client_language = Column(String(10), default="ro", nullable=False)
+    client_language = Column(String(10), default="fr", nullable=False)
     client_notified = Column(Boolean, default=False, nullable=False, server_default='0')
 
     # ── Conținut comandă (JSON arrays) ───────────────────────────────────────

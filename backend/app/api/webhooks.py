@@ -32,15 +32,24 @@ def _find_best_work_order_for_phone(db: Session, phone_suffix: str):
     if len(candidates) == 1:
         return candidates[0]
 
-    # 1. Prioritize any candidate with an active unconfirmed reminder_sent_at
+    # 1. Prioritize any active/upcoming candidate with a pending unconfirmed reminder
+    #    (reminder_sent_at set and either no reminder_confirmed_at or reminder_sent_at > reminder_confirmed_at)
+    from datetime import date as _date
+    today_iso = _date.today().isoformat()
     with_pending_reminder = []
     for wo in candidates:
+        if wo.status in ("done", "completed", "cancelled"):
+            continue
         p = wo.prices if isinstance(wo.prices, dict) else {}
-        if p.get("reminder_sent_at") and not p.get("reminder_confirmed_at"):
-            with_pending_reminder.append((str(p.get("reminder_sent_at")), wo))
+        sent_at = p.get("reminder_sent_at")
+        conf_at = p.get("reminder_confirmed_at")
+        if sent_at and (not conf_at or str(sent_at) > str(conf_at)):
+            wo_date_iso = str(wo.start_date or wo.deadline_date or "").split("T")[0]
+            is_upcoming = 1 if (not wo_date_iso or wo_date_iso >= today_iso) else 0
+            with_pending_reminder.append((is_upcoming, str(sent_at), wo))
     if with_pending_reminder:
-        with_pending_reminder.sort(key=lambda x: x[0], reverse=True)
-        return with_pending_reminder[0][1]
+        with_pending_reminder.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        return with_pending_reminder[0][2]
 
     # 2. Prioritize the candidate with the most recent admin message
     cand_ids = [wo.id for wo in candidates]

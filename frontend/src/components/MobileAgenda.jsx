@@ -237,6 +237,13 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
         return [...Array(7)].map((_, i) => addDays(startOfWeek(currentDate, { weekStartsOn: 1 }), i));
     }, [currentDate]);
 
+    const weekStartKey = format(weekDays[0], 'yyyy-MM-dd');
+    useEffect(() => {
+        if (weekScrollRef.current) {
+            weekScrollRef.current.scrollLeft = 0;
+        }
+    }, [weekStartKey, viewMode]);
+
     const days = [currentDate];
 
     const ordersByDay = useMemo(() => {
@@ -329,7 +336,10 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                 <div className="flex items-center gap-1.5 min-w-0">
                     <button 
                         type="button"
-                        onClick={() => setCurrentDate(d => addWeeks(d, -1))}
+                        onClick={() => {
+                            setCurrentDate(d => startOfWeek(addWeeks(d, -1), { weekStartsOn: 1 }));
+                            if (weekScrollRef.current) weekScrollRef.current.scrollLeft = 0;
+                        }}
                         className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors shrink-0"
                         aria-label="Semaine précédente"
                     >
@@ -347,7 +357,10 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
 
                     <button 
                         type="button"
-                        onClick={() => setCurrentDate(d => addWeeks(d, 1))}
+                        onClick={() => {
+                            setCurrentDate(d => startOfWeek(addWeeks(d, 1), { weekStartsOn: 1 }));
+                            if (weekScrollRef.current) weekScrollRef.current.scrollLeft = 0;
+                        }}
                         className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors shrink-0"
                         aria-label="Semaine suivante"
                     >

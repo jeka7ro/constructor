@@ -159,7 +159,7 @@ class WorkOrderCreate(BaseModel):
     client_name: Optional[str] = None
     client_email: Optional[str] = None
     client_phone: Optional[str] = None
-    client_language: Optional[str] = "ro"
+    client_language: Optional[str] = "fr"
     client_type: Optional[str] = "fizica"
     client_country: Optional[str] = "RO"
     client_contact_person: Optional[str] = None
@@ -1260,7 +1260,7 @@ def create_work_order(
                 country=getattr(payload, 'client_country', 'RO'),
                 contact_person=getattr(payload, 'client_contact_person', None),
                 address=getattr(payload, 'client_address', None),
-                preferred_language=getattr(payload, 'client_language', 'ro'),
+                preferred_language=getattr(payload, 'client_language', None) or 'fr',
                 reg_com=getattr(payload, 'client_company_reg_number', None),
                 cui=getattr(payload, 'client_company_vat', None),
                 bank_name=getattr(payload, 'client_company_bank', None),
@@ -1310,7 +1310,15 @@ def create_work_order(
         client_name=client_name,
         client_email=client_email,
         client_phone=client_phone,
-        client_language=getattr(payload, 'client_language', 'ro'),
+        client_language=(
+            getattr(payload, 'client_language', None)
+            if getattr(payload, 'client_language', None) in ('fr', 'nl', 'en')
+            else (
+                getattr(cl, 'preferred_language', None)
+                if cl and getattr(cl, 'preferred_language', None) in ('fr', 'nl', 'en')
+                else 'fr'
+            )
+        ),
         requirements=payload.requirements or [],
         materials=payload.materials or [],
         volumes=payload.volumes or [],
@@ -1778,7 +1786,7 @@ def update_work_order(
             if "client_phone" not in update_data:
                 wo.client_phone = cl.phone
             if "client_language" not in update_data:
-                wo.client_language = wo.client_language or cl.preferred_language or 'ro'
+                wo.client_language = wo.client_language or cl.preferred_language or 'fr'
     elif wo.client_name:
         # Create client automatically if missing
         cl = db.query(Client).filter(
@@ -1795,7 +1803,7 @@ def update_work_order(
                 country=getattr(payload, 'client_country', 'RO'),
                 contact_person=getattr(payload, 'client_contact_person', None),
                 address=getattr(payload, 'client_address', None),
-                preferred_language=getattr(payload, 'client_language', 'ro'),
+                preferred_language=getattr(payload, 'client_language', None) or 'fr',
                 reg_com=getattr(payload, 'client_company_reg_number', None),
                 cui=getattr(payload, 'client_company_vat', None),
                 bank_name=getattr(payload, 'client_company_bank', None),
@@ -1966,7 +1974,8 @@ def update_work_order(
             from app.services.email_service import send_planning_update_email
             from app.services.whatsapp_service import send_planning_update_whatsapp
             
-            client_lang = getattr(wo, 'client_language', 'fr') or 'fr'
+            raw_cl_lang = (getattr(wo, 'client_language', 'fr') or 'fr').lower().split('-')[0].strip()
+            client_lang = raw_cl_lang if raw_cl_lang in ('fr', 'nl', 'en') else 'fr'
             confirm_url = f"https://davidechape.pontaj.app/confirm/{wo.token}?lang={client_lang}"
             if hasattr(wo.start_date, 'strftime'):
                 formatted_date = wo.start_date.strftime("%d/%m/%Y")
@@ -3528,6 +3537,7 @@ class MessageCreate(BaseModel):
     translations: Optional[dict] = None
     attachments: Optional[list] = []
     is_reminder: Optional[bool] = False
+    reminder_lang: Optional[str] = None
 
 class TranslateRequest(BaseModel):
     text: str
@@ -3703,7 +3713,9 @@ def post_work_order_message(
             from app.services.email_service import send_chat_notification_email
             import os
             frontend_url = os.getenv("FRONTEND_URL", "https://davidechape.pontaj.app")
-            client_lang = getattr(wo, 'client_language', 'fr') or 'fr'
+            req_rem_lang = (getattr(payload, 'reminder_lang', None) or '').lower().split('-')[0].strip()
+            raw_chat_lang = (req_rem_lang if req_rem_lang in ('fr', 'nl', 'en') else (getattr(wo, 'client_language', 'fr') or 'fr').lower().split('-')[0].strip())
+            client_lang = raw_chat_lang if raw_chat_lang in ('fr', 'nl', 'en') else 'fr'
             chat_url = f"{frontend_url}/confirm/{wo.token}?lang={client_lang}"
             
             email_preview = payload.message.strip() if payload.message else None
@@ -3754,6 +3766,16 @@ def post_work_order_message(
         p_dict = dict(wo.prices or {})
         p_dict["reminder_sent_at"] = reminder_sent_at_val
         p_dict["reminder_channels"] = reminder_channels_val
+        # Clear any previous confirmation/issue so re-sending a reminder cleanly awaits a fresh reply on THIS work order
+        for _rk in ("reminder_confirmed_at", "reminder_issue_type", "reminder_issue_at", "reminder_issue_message", "reminder_requested_date"):
+            p_dict.pop(_rk, None)
+        req_rem_lang = (getattr(payload, 'reminder_lang', None) or '').lower().split('-')[0].strip()
+        if req_rem_lang in ('fr', 'nl', 'en'):
+            p_dict["reminder_lang"] = req_rem_lang
+            wo.client_language = req_rem_lang
+        else:
+            existing_lang = (getattr(wo, 'client_language', 'fr') or 'fr').lower().split('-')[0].strip()
+            p_dict["reminder_lang"] = existing_lang if existing_lang in ('fr', 'nl', 'en') else 'fr'
         wo.prices = p_dict
         flag_modified(wo, "prices")
         hist = list(wo.date_history) if isinstance(wo.date_history, list) else []
@@ -3762,6 +3784,7 @@ def post_work_order_message(
             "timestamp": reminder_sent_at_val,
             "by": current_admin.full_name or "Admin",
             "channels": reminder_channels_val,
+            "lang": p_dict["reminder_lang"],
         })
         wo.date_history = hist
         flag_modified(wo, "date_history")

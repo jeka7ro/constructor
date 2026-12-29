@@ -330,7 +330,7 @@ export default function WorkOrderForm() {
                         client_name: wo.client_name ?? '',
                         client_email: wo.client_email ?? '',
                         client_phone: wo.client_phone ?? '',
-                        client_language: wo.client_language || 'ro',
+                        client_language: (wo.client_language && wo.client_language !== 'ro') ? wo.client_language : 'fr',
                         site_mode: wo.site_id ? 'existing' : 'new',
                         site_id: wo.site_id ?? '',
                         site_address: wo.site_address ?? '',
@@ -461,7 +461,7 @@ export default function WorkOrderForm() {
         client_name: form.client_name,
         client_email: form.client_email,
         client_phone: form.client_phone,
-        client_language: form.client_language || 'ro',
+        client_language: form.client_language || 'fr',
         site_id: form.site_mode === 'existing' ? form.site_id || null : null,
         site_address: form.site_mode === 'new' ? form.site_address : null,
         site_latitude: form.site_mode === 'new' ? (form.site_latitude || null) : null,
@@ -759,7 +759,7 @@ export default function WorkOrderForm() {
                                                             client_name: cl?.name ?? '',
                                                             client_email: cl?.email ?? '',
                                                             client_phone: cl?.phone ?? '',
-                                                            client_language: cl?.preferred_language || 'ro',
+                                                            client_language: (cl?.preferred_language && cl.preferred_language !== 'ro') ? cl.preferred_language : 'fr',
                                                         }))
                                                     }} className={SELECT}>
                                                         <option value="">— {t('work_order_form.select_client', 'Choisir client')} —</option>
