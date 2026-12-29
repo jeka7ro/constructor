@@ -228,16 +228,14 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
             const effectiveFiberRate = totalChapeSurface > fiberLargeThreshold ? fiberLargeRate : fiberRate;
             const extraThick = Math.max(0, thickness - standardThickness);
             
-            const chapeVolM3 = (surface * thickness / 100).toFixed(2);
             chapeItems.push({ 
                 id: `chape_base_${idx}`, 
                 type: 'chape', 
-                desc: `${chapeLabel} - Base (${surface} m² × ${thickness} cm · ${chapeVolM3} m³)`, 
+                desc: `${chapeLabel} - Base (${surface} m² × ${thickness} cm)`, 
                 qty: surface, 
                 unit: 'm²', 
                 price: effectiveBaseRate,
                 thickness: thickness,
-                volumeM3: parseFloat(chapeVolM3),
                 chapeIndex: chapeIdx,
                 isMultipleChape: chapeCount > 1
             });

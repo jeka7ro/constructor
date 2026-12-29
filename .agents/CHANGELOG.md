@@ -1,5 +1,39 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 19:37 — Numerotare `DEV2027-0001` (4 cifre an) (`sequence_service.py`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/sequence_service.py`: schimbat formatul din `DEV27-0001` în **`DEV2027-0001`** (`max(2027, datetime.utcnow().year)`), cu rollover automat la `DEV2028-0001` în 2028.
+- **Fișiere:** `backend/app/services/sequence_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main`
+- **Build / Teste:** `get_next_quote_number()` → `DEV2027-0001` + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 19:35 — Mesaj WhatsApp imediat de follow-up după deviz (FR / NL / EN din limba linkului)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/whatsapp_service.py`: adăugat `_send_quote_followup_question_whatsapp()` apelat automat la 1.5s după trimiterea devizului pe WhatsApp (detectând limba din `?lang=` al linkului / `client_language`, în FR, NL sau EN) — întreabă clientul dacă are nevoie de ajutor și îl invită să răspundă direct acolo.
+  - `backend/app/api/public_calculator.py`: adăugat `?lang={effective_lang}` și pe `proforma_url` ca linkul și mesajul de follow-up să fie mereu sincronizate pe limba clientului.
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `backend/app/api/public_calculator.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** test unitar mock FR / NL / EN + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-29 19:30 — Fix dublare materiale la Șef de Șantier (`WorkerOrdersPage.jsx`) + fix scroll/spațiu gol Pasul 2 (`DevisOnline.jsx` & `PublicCalculator.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/employee/WorkerOrdersPage.jsx`: eliminat blocul duplicat `Matériaux (Estimé)` care repeta `Métallique / Plastique` deasupra formularului cu toggle-uri; înlocuit cu un singur rând compact de referință (`Estimé devis : X m² · Y cm · Z T sable`) deasupra câmpurilor reale + cele 2 toggle-uri.
+  - `frontend/src/pages/DevisOnline.jsx` & `frontend/src/pages/PublicCalculator.jsx`: adăugat `window.scrollTo(0, 0)` automat la fiecare schimbare de pas (`step`), schimbat `justify-center` → `justify-start`, eliminat `min-h-[520px]` și scos padding-ul gigant `pb-48 sm:pb-60` de pe Pasul 2 (Adresă) ca pagina să se deschidă mereu sus, fără spațiu gol.
+- **Fișiere:** `frontend/src/pages/employee/WorkerOrdersPage.jsx`, `frontend/src/pages/DevisOnline.jsx`, `frontend/src/pages/PublicCalculator.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright mobil `390×844` pe `/devisonline` și `/public/calculator` (`scrollY: 0`, `h1Top: 198/233`, `docHeight: 844`, `errors: 0`) PASS.
+
+### 2026-12-29 19:20 — Scoate `m³` și de la Chape (păstrat `m³` exclusiv la Isolation EPS)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/utils/pricingEngine.js`, `frontend/src/pages/admin/DevisView.jsx`, `backend/app/services/pdf_generator.py`, `backend/app/services/pricing_engine.py`: eliminat `· X.XX m³` de pe rândurile **Chape** (afișează curat `m² × cm`), astfel încât **`m³`** rămâne afișat exclusiv pe **Isolation EPS**.
+- **Fișiere:** `frontend/src/utils/pricingEngine.js`, `frontend/src/pages/admin/DevisView.jsx`, `backend/app/services/pdf_generator.py`, `backend/app/services/pricing_engine.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + test unitar (`Pose de chape (120 m² × 8 cm)`, `Isolation PUR (120 m² × 10 cm)`, `Isolation EPS (150 m² × 12 cm · 18.00 m³)`) PASS.
+
 ### 2026-12-29 19:09 — Grup WhatsApp dedicat `Chat - Davide Chape` (`120363433622725886@g.us`) + fix devize We-R în `Devize - Davide Chape`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

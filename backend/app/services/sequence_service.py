@@ -9,12 +9,12 @@ logger = logging.getLogger(__name__)
 def get_next_quote_number(db: Session, organization_id: str = None, prefix: str = "DEV") -> str:
     """
     Computes the strictly next annual sequential quote number:
-    DEV27-0001, DEV27-0002, ... (starting immediately with series 27 for 2027,
-    and automatically rolling over to DEV28-0001 in 2028, etc.).
-    Legacy quote numbers (e.g. DEV1097) remain untouched in the database.
+    DEV2027-0001, DEV2027-0002, ... (starting immediately with 2027,
+    and automatically rolling over to DEV2028-0001 in 2028, etc.).
+    Legacy quote numbers (e.g. DEV1097, DEV27-0001) remain untouched in the database.
     """
-    year_yy = max(27, datetime.utcnow().year % 100)
-    year_prefix = f"{prefix}{year_yy}-"
+    year_yyyy = max(2027, datetime.utcnow().year)
+    year_prefix = f"{prefix}{year_yyyy}-"
 
     query = db.query(WorkOrder.quote_number).filter(
         WorkOrder.quote_number.like(f"{year_prefix}%")

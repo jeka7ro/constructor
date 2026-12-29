@@ -830,44 +830,24 @@ function TabMatériaux({
     setActualHasFoil,
 }) {
     const sandTons = (parseFloat(order.route_sand_kg) || 0) / 1000;
-
-    const estMaterials = [...(order.materials || [])].filter(m =>
-        !m.name.toLowerCase().includes('duramit') &&
-        !m.name.toLowerCase().includes('fibre') &&
-        !m.name.toLowerCase().includes('metalic') &&
-        !m.name.toLowerCase().includes('plastic')
-    );
-
-    const specialMats = [
-        { name: 'Métallique', quantity: (actualHasMesh ?? order.has_mesh) ? 'OUI' : 'NON', unit: '' },
-        { name: 'Plastique', quantity: (actualHasFoil ?? order.has_foil) ? 'OUI' : 'NON', unit: '' },
-    ];
-
-    if (sandTons > 0 && !estMaterials.find(m => m.name.toLowerCase().includes('nisip') || m.name.toLowerCase().includes('sable'))) {
-        estMaterials.unshift({ name: 'Sable (Estimé)', quantity: sandTons.toFixed(1), unit: 'T' });
-        estMaterials.splice(1, 0, ...specialMats);
-    } else {
-        estMaterials.push(...specialMats);
-    }
-
+    const estSurf = parseFloat(order.surface_m2 || 0) || (Array.isArray(order.volumes) ? order.volumes.reduce((s, v) => s + (parseFloat(v?.quantity || 0) || 0), 0) : 0);
+    const estThick = parseFloat(order.thickness_cm || 0) || (Array.isArray(order.volumes) && order.volumes[0] ? (parseFloat(order.volumes[0]?.thickness || 0) || 0) : 0);
     const parsedSurf = parseFloat(actualSurface) || 0;
 
     return (
         <div className="pb-28 px-4 pt-4 space-y-4">
-            {/* Matériaux estimés */}
-            {estMaterials.length > 0 && (
-                <Section label="Matériaux (Estimé)">
-                    <div className="space-y-2">
-                        {estMaterials.map((m, i) => (
-                            <div key={i} className="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-3 py-2.5">
-                                <span className="text-sm font-medium text-slate-700">{m.name}</span>
-                                <span className="text-sm font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded-lg">
-                                    {m.quantity} {m.unit}
-                                </span>
-                            </div>
-                        ))}
-                    </div>
-                </Section>
+            {/* Compact 1-line reference of estimated quantities (no duplicate Métallique/Plastique block) */}
+            {(estSurf > 0 || sandTons > 0) && (
+                <div className="flex items-center justify-between gap-2 bg-slate-100/90 border border-slate-200/80 rounded-2xl px-3.5 py-2.5 text-xs font-bold text-slate-600 tabular-nums">
+                    <span className="uppercase tracking-wider text-[10.5px] text-slate-400">Estimé devis</span>
+                    <span className="text-slate-800">
+                        {[
+                            estSurf > 0 ? `${estSurf} m²` : null,
+                            estThick > 0 ? `${estThick} cm` : null,
+                            sandTons > 0 ? `${sandTons.toFixed(1)} T sable` : null,
+                        ].filter(Boolean).join(' · ')}
+                    </span>
+                </div>
             )}
 
             {/* Date reale + toggle-uri rapide Métallique / Plastique */}

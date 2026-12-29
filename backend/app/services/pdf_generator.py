@@ -128,8 +128,7 @@ def _compute_pdf_data(work_order, client, is_invoice=False):
                     base_rate = float(prices.get('base', 12.5))
                     if prices.get('base_large') is not None and prices.get('base_threshold') is not None:
                         base_rate = float(prices['base_large']) if total_chape_surf > float(prices['base_threshold']) else float(prices.get('base_price_sqm', prices.get('base', 12.5)))
-                    chape_vol_m3 = (surface * thick) / 100.0
-                    chape_items.append({"desc": f"{_t['chape_pose']}{chape_num_suffix} ({surface:g} m² × {thick:g} cm · {chape_vol_m3:.2f} m³)", "qty": surface, "price": base_rate})
+                    chape_items.append({"desc": f"{_t['chape_pose']}{chape_num_suffix} ({surface:g} m² × {thick:g} cm)", "qty": surface, "price": base_rate})
                     if extra_thick > 0:
                         extra_rate = float(prices.get('extra', prices.get('extra_thickness_price_per_cm', 1.25)))
                         if prices.get('extra_large') is not None and prices.get('extra_threshold') is not None:

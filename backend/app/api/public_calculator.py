@@ -509,7 +509,7 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
         
     signature_url = f"{webflow_base}/confirmation-contact?token={wo.token}&lang={wo.client_language}"
     pdf_url = f"https://davidechape.pontaj.app/api/proforma/download/{wo.id}"
-    proforma_url = f"https://davidechape.pontaj.app/confirm/{wo.token}"
+    proforma_url = f"https://davidechape.pontaj.app/confirm/{wo.token}?lang={effective_lang}"
     
     # 5. Fire webhook to Jordi's Make/n8n
     def fire_webhook():

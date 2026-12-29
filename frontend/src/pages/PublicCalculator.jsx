@@ -19,6 +19,15 @@ export default function PublicCalculator() {
     const [config, setConfig] = useState(null);
     const [availableDates, setAvailableDates] = useState({});
     const [step, setStep] = useState(1);
+
+    // Always scroll cleanly to top whenever switching steps (prevents Step 2 Address appearing off-screen in empty whitespace)
+    useEffect(() => {
+        if (typeof window !== 'undefined') {
+            window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+            if (document.documentElement) document.documentElement.scrollTop = 0;
+            if (document.body) document.body.scrollTop = 0;
+        }
+    }, [step]);
     const [photos, setPhotos] = useState([]);
     const [formData, setFormData] = useState({
         service_category: 'chape', // 'chape' | 'isolation' — separate quotes like DevisOnline
@@ -458,7 +467,7 @@ export default function PublicCalculator() {
                 </header>
             )}
 
-            <main className="flex-1 w-full max-w-xl mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-center mt-6">
+            <main className="flex-1 w-full max-w-xl mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-start mt-2 sm:mt-4">
 
                 {/* ── STEP INDICATOR ── */}
                 <div className="mb-8 px-1">
@@ -939,7 +948,7 @@ export default function PublicCalculator() {
                         {/* ÉTAPE 2 — ADRESSE DU CHANTIER      */}
                         {/* ═══════════════════════════════════ */}
                         {step === 2 && (
-                            <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-5 pb-48 sm:pb-60">
+                            <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-5 pb-6">
                                 <div>
                                     <h1 className="text-2xl sm:text-3xl font-extrabold mb-1 text-slate-900 tracking-tight">
                                         {t('calculator.site_address', 'Adresse du chantier')}

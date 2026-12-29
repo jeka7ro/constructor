@@ -1,4 +1,5 @@
 import os
+import time
 import httpx
 import logging
 import re
@@ -137,10 +138,12 @@ def send_quote_whatsapp(
                 }, timeout=15.0)
                 if doc_resp.status_code < 400:
                     logger.info(f"Quote PDF document sent via UltraMsg to {formatted_phone}")
+                    _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
                     return True
             success = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number)
             if success:
                 logger.info(f"Quote WhatsApp successfully sent via UltraMsg to {formatted_phone}")
+                _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
                 return True
             else:
                 logger.warning(f"UltraMsg quote send failed for {formatted_phone}, trying Meta fallback...")
@@ -230,18 +233,75 @@ def send_quote_whatsapp(
             doc_res = httpx.post(url, json=doc_payload, headers=headers, timeout=15.0)
             if doc_res.status_code < 400:
                 logger.info(f"Meta WhatsApp direct document quote sent successfully to {formatted_phone}: {doc_res.json()}")
+                _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
                 return True
             else:
                 logger.error(f"Meta WhatsApp direct document also failed ({doc_res.status_code}): {doc_res.json()}")
                 logger.info(f"Falling back to UltraMsg quote for {formatted_phone}...")
-                return send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number)
+                ok = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number)
+                if ok:
+                    _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
+                return ok
 
         logger.info(f"Meta WhatsApp quote sent successfully to {formatted_phone}: {res_data}")
+        _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
         return True
     except Exception as e:
         logger.error(f"Failed to send Meta WhatsApp quote to {formatted_phone}: {e}")
         logger.info(f"Falling back to UltraMsg quote for {formatted_phone}...")
-        return send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number)
+        ok = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number)
+        if ok:
+            _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
+        return ok
+
+
+def _send_quote_followup_question_whatsapp(phone_number: str, client_language: str = "fr", signing_url: str = None) -> bool:
+    """
+    Immediately sends a short, natural follow-up WhatsApp message right after the quote
+    in the client's exact language (FR / NL / EN, reading ?lang= from signing_url if present),
+    inviting them to reply directly here if they need help or have any questions.
+    """
+    instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
+    api_token = os.getenv("ULTRAMSG_API_TOKEN")
+    if not instance_id or not api_token or not phone_number:
+        return False
+
+    # Prefer explicit ?lang= in signing_url, fallback to client_language
+    lang_clean = str(client_language or "fr").lower().split("-")[0].strip()
+    if signing_url:
+        try:
+            parsed_q = urllib.parse.parse_qs(urllib.parse.urlparse(str(signing_url)).query)
+            url_lang = (parsed_q.get("lang") or [None])[0]
+            if url_lang and str(url_lang).lower().split("-")[0].strip() in ("fr", "nl", "en"):
+                lang_clean = str(url_lang).lower().split("-")[0].strip()
+        except Exception:
+            pass
+    if lang_clean not in ("fr", "nl", "en"):
+        lang_clean = "fr"
+
+    followup_texts = {
+        "fr": "💬 Avez-vous une question ou pouvons-nous vous aider avec quoi que ce soit concernant votre devis ? N'hésitez pas à nous écrire directement ici, notre équipe vous répondra dans les plus brefs délais.",
+        "nl": "💬 Heeft u een vraag of kunnen wij u ergens mee helpen rond uw offerte? Stuur ons gerust hier een berichtje, ons team reageert zo snel mogelijk.",
+        "en": "💬 Do you have any questions or is there anything we can help you with regarding your quote? Feel free to reply directly here and our team will get back to you as soon as possible.",
+    }
+    body_text = followup_texts[lang_clean]
+    formatted_phone = str(phone_number).replace("+", "").replace(" ", "").replace("-", "")
+    url = f"https://api.ultramsg.com/{instance_id}/messages/chat"
+
+    try:
+        # Short pause so WhatsApp always orders this message strictly AFTER the quote message
+        time.sleep(1.5)
+        res = httpx.post(url, data={
+            "token": api_token,
+            "to": formatted_phone,
+            "body": body_text,
+        }, timeout=10.0)
+        res.raise_for_status()
+        logger.info(f"Quote follow-up question ({lang_clean}) sent via UltraMsg to {formatted_phone}")
+        return True
+    except Exception as e:
+        logger.warning(f"Failed to send quote follow-up question to {formatted_phone}: {e}")
+        return False
 
 
 def send_whatsapp_message(phone_number: str, client_name: str, client_language: str, signing_url: str, quote_number: str = None):

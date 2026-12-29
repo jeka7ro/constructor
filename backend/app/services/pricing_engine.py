@@ -93,9 +93,8 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             lbl = f"Chape {s_idx + 1}" if has_mult_surfaces else ""
         lbl_prefix = f"{lbl} - " if lbl else ""
         
-        s_vol_m3 = (s_area * s_thick) / 100.0
         base_cost += base_rate * s_area
-        items.append({'label': f'{lbl_prefix}Pose de chape ({s_area:g} m² × {s_thick:g} cm · {s_vol_m3:.2f} m³)', 'quantity': s_area, 'unit': 'm²', 'price': base_rate, 'total': base_rate * s_area})
+        items.append({'label': f'{lbl_prefix}Pose de chape ({s_area:g} m² × {s_thick:g} cm)', 'quantity': s_area, 'unit': 'm²', 'price': base_rate, 'total': base_rate * s_area})
         
         extra_thick = max(0.0, s_thick - standard_thickness)
         if extra_thick > 0:

@@ -415,8 +415,7 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
                 if (isChapeBase) {
                     const thick = parseFloat(item.thickness || 5);
                     const chapeNumStr = item.isMultipleChape ? ` ${item.chapeIndex}` : '';
-                    const volM3 = ((parseFloat(item.qty || 0) * thick) / 100).toFixed(2);
-                    const dimStr = `(${item.qty} m² × ${thick} cm · ${volM3} m³)`;
+                    const dimStr = `(${item.qty} m² × ${thick} cm)`;
                     if (lang === 'nl') desc = `Dekvloer leggen${chapeNumStr} ${dimStr}`;
                     else if (lang === 'en') desc = `Screed laying${chapeNumStr} ${dimStr}`;
                     else desc = `Pose de chape${chapeNumStr} ${dimStr}`;
