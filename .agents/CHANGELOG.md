@@ -1,5 +1,13 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 20:35 — 5 Carduri KPI Smart combinate pe Bază de Calcul (`InvoicingManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/InvoicingManagement.jsx`: comasate cele 7 carduri din Bază de Calcul în 5 carduri executive echilibrate: **Total Producție** (Net/TTC + `Ø €/m²` + `Ø €/șantier`), **Suprafață & Volum** (`m²` + `Ø cm` + `Ø m²` + `m³`), **Nisip & Ciment** (tone + kg + **dozaj real `kg ciment/m³`**), **Armare** (Metalic + Plastic + `%` din suprafață) și **Control Șantiere** (progres `%` închise cu bară + click filtru direct), traduse în toate cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/i18n/{fr,ro,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright `0` texte tăiate PASS.
+
 ### 2026-12-29 20:32 — Buline culoare echipe + Modal confirmare Facturează/Peppol/Storno + Watchdog anti-spam Deno (`InvoicingManagement.jsx`, `watchdog.py`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

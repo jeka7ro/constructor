@@ -4045,6 +4045,17 @@
     "prev_month": "Vorige maand",
     "next_month": "Volgende maand",
     "col_surface_thickness": "Oppervlakte / Dikte",
-    "total_amount": "Totaal"
+    "total_amount": "Totaal",
+    "kpi_production": "Totale Productie",
+    "kpi_surface_vol": "Oppervlakte & Vol.",
+    "kpi_materials": "Zand & Cement",
+    "kpi_reinforcement": "Wapening",
+    "kpi_control_title": "Werfcontrole",
+    "closed_short": "afgesloten",
+    "dosage_unit": "kg cement/m³",
+    "sand_short": "zand",
+    "cement_short": "cement",
+    "mesh_short": "net",
+    "foil_short": "folie"
   }
 }

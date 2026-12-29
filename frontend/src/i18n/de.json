@@ -3963,6 +3963,17 @@
     "prev_month": "Vorheriger Monat",
     "next_month": "Nächster Monat",
     "col_surface_thickness": "Fläche / Stärke",
-    "total_amount": "Gesamt"
+    "total_amount": "Gesamt",
+    "kpi_production": "Gesamtproduktion",
+    "kpi_surface_vol": "Fläche & Volumen",
+    "kpi_materials": "Sand & Zement",
+    "kpi_reinforcement": "Bewehrung",
+    "kpi_control_title": "Baustellenkontrolle",
+    "closed_short": "abgeschl.",
+    "dosage_unit": "kg Zement/m³",
+    "sand_short": "Sand",
+    "cement_short": "Zement",
+    "mesh_short": "Stahl",
+    "foil_short": "Folie"
   }
 }

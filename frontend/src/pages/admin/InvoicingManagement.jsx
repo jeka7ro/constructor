@@ -1153,7 +1153,12 @@ export default function InvoicingManagement() {
             else if (!r._bc.isFuture) acc.openCount += 1
             if (!r._bc.hasMachinePhoto && !r._bc.isFuture) acc.missingPhotoCount += 1
             acc.surface += r._bc.realSurface
-            if (r._bc.realSurface > 0) acc.surfaceCount += 1
+            if (r._bc.realSurface > 0) {
+                acc.surfaceCount += 1
+                if (r._bc.realThickness > 0) {
+                    acc.volumeM3 += (r._bc.realSurface * r._bc.realThickness) / 100
+                }
+            }
             if (r._bc.realThickness > 0) {
                 acc.thicknessSum += r._bc.realThickness
                 acc.thicknessCount += 1
@@ -1165,12 +1170,18 @@ export default function InvoicingManagement() {
             acc.net += r._bc.realNet
             acc.gross += r._bc.realGross
             return acc
-        }, { count: 0, closedCount: 0, openCount: 0, missingPhotoCount: 0, surface: 0, surfaceCount: 0, thicknessSum: 0, thicknessCount: 0, sandKg: 0, cementKg: 0, metalicM2: 0, plasticM2: 0, net: 0, gross: 0 })
+        }, { count: 0, closedCount: 0, openCount: 0, missingPhotoCount: 0, surface: 0, surfaceCount: 0, volumeM3: 0, thicknessSum: 0, thicknessCount: 0, sandKg: 0, cementKg: 0, metalicM2: 0, plasticM2: 0, net: 0, gross: 0 })
         return {
             ...raw,
+            volumeM3: Math.round(raw.volumeM3),
             avgSurface: raw.surfaceCount > 0 ? Math.round(raw.surface / raw.surfaceCount) : 0,
             avgThickness: raw.thicknessCount > 0 ? Number((raw.thicknessSum / raw.thicknessCount).toFixed(1)) : 0,
             avgPricePerSqm: raw.surface > 0 ? Number((raw.net / raw.surface).toFixed(1)) : 0,
+            avgNetPerJob: raw.surfaceCount > 0 ? Math.round(raw.net / raw.surfaceCount) : (raw.count > 0 ? Math.round(raw.net / raw.count) : 0),
+            cementPerM3: raw.volumeM3 > 0 ? Math.round(raw.cementKg / raw.volumeM3) : 0,
+            metalicPct: raw.surface > 0 ? Math.round((raw.metalicM2 / raw.surface) * 100) : 0,
+            plasticPct: raw.surface > 0 ? Math.round((raw.plasticM2 / raw.surface) * 100) : 0,
+            closedPct: raw.count > 0 ? Math.round((raw.closedCount / raw.count) * 100) : 0,
         }
     }, [filteredBaseCalculRows])
 
@@ -1952,51 +1963,129 @@ export default function InvoicingManagement() {
 
             {activeTab === 'base_calcul' ? (
                 <>
-                    {/* ── BASE DE CALCUL: TOTALS SUMMARY STRIP (aligned with Badea monthly Excel + smart averages) ── */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
-                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_surface', 'Surface réelle')}</p>
-                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.surface.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²</p>
-                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">
-                                {baseCalculTotals.count} {t('base_calcul.jobs', 'chantiers')}
-                                {baseCalculTotals.avgSurface > 0 && ` · Ø ${baseCalculTotals.avgSurface.toLocaleString('de-DE')} m²`}
-                                {baseCalculTotals.avgThickness > 0 && ` · ${baseCalculTotals.avgThickness} cm`}
-                            </p>
-                        </div>
-                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_sand', 'Sable total')}</p>
-                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5 whitespace-nowrap">{Math.round(baseCalculTotals.sandKg).toLocaleString('de-DE')} kg</p>
-                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{(baseCalculTotals.sandKg / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t</p>
-                        </div>
-                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_cement', 'Ciment total')}</p>
-                            <p className="text-[20px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5 whitespace-nowrap">{Math.round(baseCalculTotals.cementKg).toLocaleString('de-DE')} kg</p>
-                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">{(baseCalculTotals.cementKg / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t</p>
-                        </div>
-                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_mesh', 'Métallique')}</p>
-                            <p className="text-[20px] font-black text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.metalicM2.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²</p>
-                        </div>
-                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_foil', 'Plastique')}</p>
-                            <p className="text-[20px] font-black text-amber-700 dark:text-amber-300 tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.plasticM2.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m²</p>
-                        </div>
-                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-                            <div className="flex items-center justify-between gap-1">
-                                <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.total_amount', 'Total')}</p>
+                    {/* ── BASE DE CALCUL: 5 SMART EXECUTIVE PRODUCTION KPI CARDS ── */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
+                        {/* 1. Total Production (€) */}
+                        <div
+                            onClick={() => setBaseCalculFilter('all')}
+                            className="bg-white dark:bg-slate-900 p-4 rounded-[20px] border border-slate-200/90 dark:border-slate-800 hover:border-slate-300 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all min-w-0"
+                        >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                                <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{t('base_calcul.kpi_production', 'Total Production')}</p>
                                 {baseCalculTotals.avgPricePerSqm > 0 && (
-                                    <span className="text-[10.5px] font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                                    <span className="text-[11.5px] font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
                                         Ø {baseCalculTotals.avgPricePerSqm.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} €/m²
                                     </span>
                                 )}
                             </div>
-                            <p className="text-[20px] font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5 whitespace-nowrap">{baseCalculTotals.net.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
-                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums whitespace-nowrap">TTC: {baseCalculTotals.gross.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
+                            <p className="text-[24px] font-black text-emerald-700 dark:text-emerald-400 leading-none tabular-nums my-2 whitespace-nowrap">
+                                {Math.round(baseCalculTotals.net).toLocaleString('de-DE')} <span className="text-[14px] font-bold text-emerald-600/70">€</span>
+                            </p>
+                            <div className="flex items-center justify-between gap-1.5 text-[11px] font-bold text-slate-500 tabular-nums">
+                                <span className="whitespace-nowrap">TTC: {Math.round(baseCalculTotals.gross).toLocaleString('de-DE')} €</span>
+                                {baseCalculTotals.avgNetPerJob > 0 && (
+                                    <span className="text-slate-600 dark:text-slate-300 whitespace-nowrap">Ø {baseCalculTotals.avgNetPerJob.toLocaleString('de-DE')} €</span>
+                                )}
+                            </div>
                         </div>
-                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[18px] border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{t('base_calcul.control', 'Contrôle')}</p>
-                            <p className="text-[15px] font-black text-rose-600 dark:text-rose-400 tabular-nums mt-1">{baseCalculTotals.openCount} {t('base_calcul.open_short', 'non clôturés')}</p>
-                            <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 mt-0.5 tabular-nums">{baseCalculTotals.missingPhotoCount} {t('base_calcul.no_photo_short', 'sans photo camion')}</p>
+
+                        {/* 2. Surface & Volume */}
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[20px] border border-slate-200/90 dark:border-slate-800 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between min-w-0">
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                                <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{t('base_calcul.kpi_surface_vol', 'Surface & Volume')}</p>
+                                {baseCalculTotals.avgThickness > 0 && (
+                                    <span className="text-[11.5px] font-extrabold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                                        Ø {baseCalculTotals.avgThickness.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} cm
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-[24px] font-black text-slate-950 dark:text-white leading-none tabular-nums my-2 whitespace-nowrap">
+                                {Math.round(baseCalculTotals.surface).toLocaleString('de-DE')} <span className="text-[14px] font-bold text-slate-400">m²</span>
+                            </p>
+                            <div className="flex items-center justify-between gap-1.5 tabular-nums">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/25 whitespace-nowrap">
+                                    Ø {baseCalculTotals.avgSurface.toLocaleString('de-DE')} m²
+                                </span>
+                                <span className="text-[11.5px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                    {baseCalculTotals.volumeM3.toLocaleString('de-DE')} m³ · {baseCalculTotals.count}
+                                </span>
+                            </div>
+                        </div>
+
+                        {/* 3. Sand & Cement + Real Dosage */}
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[20px] border border-slate-200/90 dark:border-slate-800 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between min-w-0">
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                                <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{t('base_calcul.kpi_materials', 'Sable & Ciment')}</p>
+                                {baseCalculTotals.cementPerM3 > 0 && (
+                                    <span className="text-[11px] font-extrabold text-[color:var(--tenant-bg)] tabular-nums whitespace-nowrap">
+                                        {baseCalculTotals.cementPerM3} {t('base_calcul.dosage_unit', 'kg ciment/m³')}
+                                    </span>
+                                )}
+                            </div>
+                            <div className="flex items-baseline justify-between gap-2 my-2 tabular-nums">
+                                <span className="text-[20px] font-black text-slate-950 dark:text-white leading-none whitespace-nowrap">
+                                    {(baseCalculTotals.sandKg / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} <span className="text-[12px] font-bold text-slate-400">t {t('base_calcul.sand_short', 'sable')}</span>
+                                </span>
+                                <span className="text-[17px] font-black text-slate-700 dark:text-slate-200 leading-none whitespace-nowrap">
+                                    {(baseCalculTotals.cementKg / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} <span className="text-[12px] font-bold text-slate-400">t</span>
+                                </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-500 tabular-nums">
+                                <span className="whitespace-nowrap">{Math.round(baseCalculTotals.sandKg).toLocaleString('de-DE')} kg</span>
+                                <span className="whitespace-nowrap">{Math.round(baseCalculTotals.cementKg).toLocaleString('de-DE')} kg {t('base_calcul.cement_short', 'ciment')}</span>
+                            </div>
+                        </div>
+
+                        {/* 4. Reinforcement: Metallic + Plastic combined */}
+                        <div className="bg-white dark:bg-slate-900 p-4 rounded-[20px] border border-slate-200/90 dark:border-slate-800 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between min-w-0">
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                                <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{t('base_calcul.kpi_reinforcement', 'Armature')}</p>
+                                <span className="text-[11px] font-extrabold text-slate-400 tabular-nums whitespace-nowrap">
+                                    {baseCalculTotals.metalicPct}% / {baseCalculTotals.plasticPct}%
+                                </span>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-2 my-2 tabular-nums">
+                                <span className="text-[20px] font-black text-indigo-700 dark:text-indigo-300 leading-none whitespace-nowrap">
+                                    {Math.round(baseCalculTotals.metalicM2).toLocaleString('de-DE')} <span className="text-[12px] font-bold text-indigo-400">m²</span>
+                                </span>
+                                <span className="text-[20px] font-black text-amber-700 dark:text-amber-300 leading-none whitespace-nowrap">
+                                    {Math.round(baseCalculTotals.plasticM2).toLocaleString('de-DE')} <span className="text-[12px] font-bold text-amber-500/80">m²</span>
+                                </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-1 text-[11px] font-bold tabular-nums">
+                                <span className="text-indigo-600 dark:text-indigo-400 whitespace-nowrap">{t('base_calcul.mesh_short', 'métallique')} ({baseCalculTotals.metalicPct}%)</span>
+                                <span className="text-amber-600 dark:text-amber-400 whitespace-nowrap">{t('base_calcul.foil_short', 'plastique')} ({baseCalculTotals.plasticPct}%)</span>
+                            </div>
+                        </div>
+
+                        {/* 5. Interactive Site Control */}
+                        <div
+                            onClick={() => {
+                                const target = baseCalculTotals.openCount > 0 ? 'open' : (baseCalculTotals.missingPhotoCount > 0 ? 'missing_photo' : 'all')
+                                setBaseCalculFilter(baseCalculFilter === target ? 'all' : target)
+                            }}
+                            className={`bg-white dark:bg-slate-900 p-4 rounded-[20px] border shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] flex flex-col justify-between cursor-pointer transition-all min-w-0 ${
+                                baseCalculFilter === 'open' || baseCalculFilter === 'missing_photo'
+                                    ? 'border-[color:var(--tenant-bg)] ring-1 ring-sky-500/20'
+                                    : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300'
+                            }`}
+                        >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                                <p className="text-[13.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{t('base_calcul.kpi_control_title', 'Contrôle Chantiers')}</p>
+                                <span className="text-[12px] font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">{baseCalculTotals.closedPct}%</span>
+                            </div>
+                            <p className="text-[22px] font-black text-slate-950 dark:text-white leading-none tabular-nums my-2 whitespace-nowrap">
+                                {baseCalculTotals.closedCount}<span className="text-[14px] font-bold text-slate-400">/{baseCalculTotals.count}</span> <span className="text-[12px] font-semibold text-slate-400">{t('base_calcul.closed_short', 'clôturés')}</span>
+                            </p>
+                            <div className="space-y-1">
+                                <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                    <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${baseCalculTotals.closedPct}%` }} />
+                                </div>
+                                <div className="flex items-center justify-between gap-1 text-[11px] font-bold tabular-nums">
+                                    <span className="text-rose-600 dark:text-rose-400 whitespace-nowrap">{baseCalculTotals.openCount} {t('base_calcul.open_short', 'non clôturés')}</span>
+                                    <span className="text-amber-700 dark:text-amber-400 whitespace-nowrap">{baseCalculTotals.missingPhotoCount} {t('base_calcul.no_photo_short', 'sans photo')}</span>
+                                </div>
+                            </div>
                         </div>
                     </div>
 

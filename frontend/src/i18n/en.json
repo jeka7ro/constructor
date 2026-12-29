@@ -4074,6 +4074,17 @@
     "prev_month": "Previous month",
     "next_month": "Next month",
     "col_surface_thickness": "Surface / Thickness",
-    "total_amount": "Total"
+    "total_amount": "Total",
+    "kpi_production": "Total Production",
+    "kpi_surface_vol": "Surface & Volume",
+    "kpi_materials": "Sand & Cement",
+    "kpi_reinforcement": "Reinforcement",
+    "kpi_control_title": "Site Control",
+    "closed_short": "closed",
+    "dosage_unit": "kg cement/m³",
+    "sand_short": "sand",
+    "cement_short": "cement",
+    "mesh_short": "mesh",
+    "foil_short": "foil"
   }
 }

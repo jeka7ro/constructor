@@ -4151,6 +4151,17 @@
     "prev_month": "Luna anterioară",
     "next_month": "Luna următoare",
     "col_surface_thickness": "Suprafață / Grosime",
-    "total_amount": "Total"
+    "total_amount": "Total",
+    "kpi_production": "Total Producție",
+    "kpi_surface_vol": "Suprafață & Volum",
+    "kpi_materials": "Nisip & Ciment",
+    "kpi_reinforcement": "Armare",
+    "kpi_control_title": "Control Șantiere",
+    "closed_short": "închise",
+    "dosage_unit": "kg ciment/m³",
+    "sand_short": "nisip",
+    "cement_short": "ciment",
+    "mesh_short": "metalic",
+    "foil_short": "plastic"
   }
 }

@@ -4175,6 +4175,17 @@
     "prev_month": "Mois précédent",
     "next_month": "Mois suivant",
     "col_surface_thickness": "Surface / Épaisseur",
-    "total_amount": "Total"
+    "total_amount": "Total",
+    "kpi_production": "Total Production",
+    "kpi_surface_vol": "Surface & Volume",
+    "kpi_materials": "Sable & Ciment",
+    "kpi_reinforcement": "Armature",
+    "kpi_control_title": "Contrôle Chantiers",
+    "closed_short": "clôturés",
+    "dosage_unit": "kg ciment/m³",
+    "sand_short": "sable",
+    "cement_short": "ciment",
+    "mesh_short": "métallique",
+    "foil_short": "plastique"
   }
 }
