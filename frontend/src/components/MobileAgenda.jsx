@@ -656,19 +656,20 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                                     if (woDateStrOnly && woDateStrOnly < todayStrOnly) return null;
                                                                     const gpsState = (woDateStrOnly === todayStrOnly && todayPresence) ? todayPresence[String(wo.id)]?.state : null;
                                                                     if (gpsState === 'departed' || gpsState === 'at_site') return null;
-                                                                    const { isConfirmed, isSent, issueType } = getOrderReminderState(wo);
+                                                                    const { isConfirmed, isSent, sentWhatsapp, sentEmail, issueType } = getOrderReminderState(wo);
+                                                                    const showDualSent = isSent && !isConfirmed && !issueType;
                                                                     return (
                                                                         <button
                                                                             type="button"
                                                                             onClick={(e) => onOpenReminderModal(wo, e)}
-                                                                            className={`w-8.5 h-8.5 rounded-full flex items-center justify-center transition-all shadow-2xs border shrink-0 cursor-pointer ${
+                                                                            className={`rounded-full flex items-center justify-center transition-all shadow-2xs border shrink-0 cursor-pointer ${
                                                                                 issueType
-                                                                                    ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
+                                                                                    ? 'w-8.5 h-8.5 bg-rose-600 text-white border-rose-700 animate-pulse'
                                                                                     : isConfirmed
-                                                                                        ? 'bg-emerald-600 text-white border-emerald-700'
-                                                                                        : isSent
-                                                                                            ? 'bg-sky-500 text-white border-sky-600'
-                                                                                            : 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 border-emerald-500'
+                                                                                        ? 'w-8.5 h-8.5 bg-emerald-600 text-white border-emerald-700'
+                                                                                        : showDualSent
+                                                                                            ? 'h-8 px-1.5 gap-1 bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'
+                                                                                            : 'w-8.5 h-8.5 bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 border-emerald-500'
                                                                             }`}
                                                                             title="Rappel WhatsApp & Email"
                                                                         >
@@ -676,11 +677,25 @@ export default function MobileAgenda({ orders, onOrderClick, currentDate, setCur
                                                                                 <AlertTriangle className="w-4 h-4 stroke-[2.5]" />
                                                                             ) : isConfirmed ? (
                                                                                 <CheckCheck className="w-4 h-4 stroke-[2.8]" />
-                                                                            ) : isSent ? (
-                                                                                <div className="relative flex items-center justify-center">
-                                                                                    <Mail className="w-3.5 h-3.5 stroke-[2.4]" />
-                                                                                    <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-white">
-                                                                                        <Check className="w-2 h-2 stroke-[3.5]" />
+                                                                            ) : showDualSent ? (
+                                                                                <div className="flex items-center gap-1.5">
+                                                                                    <span className={`relative w-[20px] h-[20px] rounded-full flex items-center justify-center ${sentWhatsapp ? 'bg-emerald-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-300 dark:text-slate-600'}`}>
+                                                                                        <svg className="w-3 h-3 fill-current" viewBox="0 0 24 24">
+                                                                                            <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12 0 2.126.556 4.122 1.532 5.854l-1.532 5.596 5.736-1.505c1.694.922 3.633 1.447 5.698 1.447 6.627 0 12-5.373 12-12 0-6.627-5.373-12-12-12z"/>
+                                                                                        </svg>
+                                                                                        {sentWhatsapp && (
+                                                                                            <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-white">
+                                                                                                <Check className="w-1.5 h-1.5 stroke-[4]" />
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </span>
+                                                                                    <span className={`relative w-[20px] h-[20px] rounded-full flex items-center justify-center ${sentEmail ? 'bg-sky-500 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-300 dark:text-slate-600'}`}>
+                                                                                        <Mail className="w-2.5 h-2.5 stroke-[2.6]" />
+                                                                                        {sentEmail && (
+                                                                                            <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-white">
+                                                                                                <Check className="w-1.5 h-1.5 stroke-[4]" />
+                                                                                            </span>
+                                                                                        )}
                                                                                     </span>
                                                                                 </div>
                                                                             ) : (

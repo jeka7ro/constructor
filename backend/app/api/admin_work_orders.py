@@ -1724,7 +1724,7 @@ def update_work_order(
         wo.date_confirmed_ip = None
 
         p_reset = dict(wo.prices or {})
-        for k in ("reminder_sent_at", "reminder_confirmed_at", "reminder_issue_type", "reminder_issue_at", "reminder_issue_message", "reminder_requested_date"):
+        for k in ("reminder_sent_at", "reminder_confirmed_at", "reminder_channels", "reminder_issue_type", "reminder_issue_at", "reminder_issue_message", "reminder_requested_date"):
             p_reset.pop(k, None)
         wo.prices = p_reset
         from sqlalchemy.orm.attributes import flag_modified
@@ -1928,7 +1928,7 @@ def update_work_order(
         try:
             from sqlalchemy.orm.attributes import flag_modified
             p_copy = dict(wo.prices or {})
-            for k in ("reminder_sent_at", "reminder_confirmed_at", "reminder_issue_type", "reminder_issue_at", "reminder_issue_message", "reminder_requested_date"):
+            for k in ("reminder_sent_at", "reminder_confirmed_at", "reminder_channels", "reminder_issue_type", "reminder_issue_at", "reminder_issue_message", "reminder_requested_date"):
                 p_copy.pop(k, None)
             wo.prices = p_copy
             wo.date_confirmed_at = None
@@ -1976,16 +1976,29 @@ def update_work_order(
             else:
                 formatted_date = "À déterminer"
 
+            email_ok = False
+            whatsapp_ok = False
             if wo.client_email:
                 try:
                     send_planning_update_email(wo.client_email, wo.client_name, getattr(wo, 'client_language', 'fr'), confirm_url, formatted_date, org_id=wo.organization_id, wo_id=wo.id)
+                    email_ok = True
                 except Exception as e:
                     print(f"Failed to send planning update email: {e}")
             if wo.client_phone:
                 try:
-                    send_planning_update_whatsapp(wo.client_phone, wo.client_name, getattr(wo, 'client_language', 'fr'), confirm_url, formatted_date)
+                    wa_res = send_planning_update_whatsapp(wo.client_phone, wo.client_name, getattr(wo, 'client_language', 'fr'), confirm_url, formatted_date)
+                    whatsapp_ok = bool(wa_res) if wa_res is not None else True
                 except Exception as e:
                     print(f"Failed to send planning update whatsapp: {e}")
+
+            try:
+                p_ch = dict(wo.prices or {})
+                p_ch["reminder_channels"] = {"whatsapp": whatsapp_ok, "email": email_ok}
+                wo.prices = p_ch
+                flag_modified(wo, "prices")
+                db.commit()
+            except Exception:
+                pass
             
             # Adauga un mesaj in chat (fără ora internă din planning)
             try:
@@ -3683,6 +3696,7 @@ def post_work_order_message(
             logger.error(f"Failed to send chat WhatsApp notification: {e}")
 
     # Always send Email notification to Client alongside WhatsApp when admin replies in chat
+    email_sent = False
     client_email = getattr(wo, 'client_email', None) or (wo.client.email if getattr(wo, 'client', None) else None)
     if client_email:
         try:
@@ -3707,6 +3721,7 @@ def post_work_order_message(
                 wo_id=wo.id,
                 message_preview=email_preview
             )
+            email_sent = True
             if not whatsapp_sent:
                 delivery_channel = "email"
                 delivery_status = "email_sent"
@@ -3731,18 +3746,22 @@ def post_work_order_message(
     db.add(msg)
 
     reminder_sent_at_val = None
+    reminder_channels_val = None
     if getattr(payload, 'is_reminder', False):
         from sqlalchemy.orm.attributes import flag_modified
         reminder_sent_at_val = datetime.utcnow().isoformat() + "Z"
+        reminder_channels_val = {"whatsapp": bool(whatsapp_sent), "email": bool(email_sent)}
         p_dict = dict(wo.prices or {})
         p_dict["reminder_sent_at"] = reminder_sent_at_val
+        p_dict["reminder_channels"] = reminder_channels_val
         wo.prices = p_dict
         flag_modified(wo, "prices")
         hist = list(wo.date_history) if isinstance(wo.date_history, list) else []
         hist.append({
             "action": "reminder_sent",
             "timestamp": reminder_sent_at_val,
-            "by": current_admin.full_name or "Admin"
+            "by": current_admin.full_name or "Admin",
+            "channels": reminder_channels_val,
         })
         wo.date_history = hist
         flag_modified(wo, "date_history")
@@ -3762,7 +3781,8 @@ def post_work_order_message(
         "delivery_channel": delivery_channel,
         "delivery_status": delivery_status,
         "wamid": wamid,
-        "reminder_sent_at": reminder_sent_at_val
+        "reminder_sent_at": reminder_sent_at_val,
+        "reminder_channels": reminder_channels_val,
     }
 
 

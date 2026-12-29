@@ -1,5 +1,14 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 11:40 — Pastilă dublă WhatsApp + Mail pe cardurile din Planning pentru status trimis (cu detectare separată per canal)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_work_orders.py`: salvat individual `reminder_channels: { whatsapp: bool, email: bool }` în `wo.prices` la trimiterea de notificări/rappel (și curățat la schimbarea zilei).
+  - `frontend/src/components/ShortWorksCalendar.jsx` & `frontend/src/components/MobileAgenda.jsx`: când o notificare este trimisă (`isSent`), butonul de pe card afișează o **pastilă dublă compactă** cu **ambele iconițe** (`WhatsApp` verde + `Mail` albastru), fiecare având propria **mini-bifă galbenă individuală `✓`** atunci când s-a trimis pe acel canal (și gri fără bifă dacă nu s-a trimis).
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/components/MobileAgenda.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `py_compile` PASS.
+
 ### 2026-12-29 11:34 — Audit complet și blocare 100% a notificărilor automate către client la orice salvare/editare admin
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

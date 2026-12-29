@@ -175,6 +175,7 @@ export default function ShortWorksCalendar({
     const [sendingReminder, setSendingReminder] = useState(false);
     const [togglingConfirm, setTogglingConfirm] = useState(false);
     const [remindedOrderIds, setRemindedOrderIds] = useState(new Set());
+    const [remindedChannelsById, setRemindedChannelsById] = useState({});
     const [confirmedOrderIds, setConfirmedOrderIds] = useState(new Set());
     const [unconfirmedOrderIds, setUnconfirmedOrderIds] = useState(new Set());
     const [copiedQuickLiveLink, setCopiedQuickLiveLink] = useState(false);
@@ -236,7 +237,26 @@ export default function ShortWorksCalendar({
             validReminderSentAt ||
             currentHist.some(h => h && h.action === 'reminder_sent')
         );
-        return { isConfirmed, isSent, issueType, requestedDate, issueMessage };
+        const rawChannels = remindedChannelsById[wo.id] || wo.prices?.reminder_channels || null;
+        const sentWhatsapp = isSent
+            ? (rawChannels && typeof rawChannels.whatsapp === 'boolean'
+                ? rawChannels.whatsapp
+                : Boolean(wo.client_phone))
+            : false;
+        const sentEmail = isSent
+            ? (rawChannels && typeof rawChannels.email === 'boolean'
+                ? rawChannels.email
+                : Boolean(wo.client_email))
+            : false;
+        return {
+            isConfirmed,
+            isSent,
+            sentWhatsapp: isSent && !sentWhatsapp && !sentEmail ? true : sentWhatsapp,
+            sentEmail: isSent && !sentWhatsapp && !sentEmail ? true : sentEmail,
+            issueType,
+            requestedDate,
+            issueMessage
+        };
     };
 
     // Notify parent when user navigates to another month/date so it can lazy-load that window on demand
@@ -404,13 +424,16 @@ export default function ShortWorksCalendar({
         setSendingReminder(true);
         try {
             const isLiveMode = reminderMode === 'live_track';
-            await apiClient.post(`/admin/work-orders/${reminderModalOrder.id}/messages`, {
+            const res = await apiClient.post(`/admin/work-orders/${reminderModalOrder.id}/messages`, {
                 message: reminderText.trim(),
                 target_lang: 'none',
                 is_reminder: !isLiveMode
             });
             if (!isLiveMode) {
                 setRemindedOrderIds(prev => new Set(prev).add(reminderModalOrder.id));
+                if (res.data?.reminder_channels) {
+                    setRemindedChannelsById(prev => ({ ...prev, [reminderModalOrder.id]: res.data.reminder_channels }));
+                }
             }
             showToast(
                 isLiveMode
@@ -2133,22 +2156,28 @@ export default function ShortWorksCalendar({
                                                 })()}
                                             </div>
 
-                                            {/* WhatsApp Reminder Button — hidden on past, completed/closed, cancelled, or GPS-arrived/done orders */}
+                                            {/* WhatsApp & Email Reminder Button — hidden on past, completed/closed, cancelled, or GPS-arrived/done orders */}
                                             {!isPartner && !isCompleted && wo.status !== 'done' && wo.status !== 'cancelled' && !isPast && gpsPres?.state !== 'departed' && gpsPres?.state !== 'at_site' && (() => {
-                                                const { isConfirmed, isSent, issueType, requestedDate } = getOrderReminderState(wo);
+                                                const { isConfirmed, isSent, sentWhatsapp, sentEmail, issueType, requestedDate } = getOrderReminderState(wo);
+                                                const showDualSent = isSent && !isConfirmed && !issueType;
+                                                const sentChannelsLabel = sentWhatsapp && sentEmail
+                                                    ? t('planning.reminder_status_sent_both', 'Envoyé via WhatsApp ✓ + Email ✓ (en attente de confirmation)')
+                                                    : sentWhatsapp
+                                                        ? t('planning.reminder_status_sent_wa', 'Envoyé via WhatsApp ✓ uniquement (en attente de confirmation)')
+                                                        : t('planning.reminder_status_sent_email', 'Envoyé via Email ✓ uniquement (en attente de confirmation)');
                                                 return (
                                                     <button
                                                         type="button"
                                                         onMouseDown={(e) => e.stopPropagation()}
                                                         onClick={(e) => handleOpenReminderModal(wo, e)}
-                                                        className={`absolute right-0 top-[47px] z-20 w-[26px] h-[26px] rounded-lg flex items-center justify-center transition-all shadow-sm cursor-pointer border ${
+                                                        className={`absolute right-0.5 top-[46px] z-20 flex items-center justify-center transition-all shadow-sm cursor-pointer border ${
                                                             issueType
-                                                                ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 ring-1 ring-white/90 animate-pulse'
+                                                                ? 'w-[26px] h-[26px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white border-rose-700 ring-1 ring-white/90 animate-pulse'
                                                                 : isConfirmed
-                                                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 ring-1 ring-white/90 dark:ring-slate-900/90'
-                                                                    : isSent
-                                                                        ? 'bg-sky-500 hover:bg-sky-600 text-white border-sky-600 ring-1 ring-white/90 dark:ring-slate-900/90'
-                                                                        : 'bg-white/95 hover:bg-emerald-500 dark:bg-slate-900/90 dark:hover:bg-emerald-500 text-emerald-600 hover:text-white dark:text-emerald-400 dark:hover:text-white border-[1.5px] border-emerald-500/90'
+                                                                    ? 'w-[26px] h-[26px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 ring-1 ring-white/90 dark:ring-slate-900/90'
+                                                                    : showDualSent
+                                                                        ? 'h-[26px] px-1 gap-1 rounded-full bg-white/95 hover:bg-white dark:bg-slate-900/95 border-slate-300/90 dark:border-slate-600 ring-1 ring-white/90 dark:ring-slate-900/90'
+                                                                        : 'w-[26px] h-[26px] rounded-lg bg-white/95 hover:bg-emerald-500 dark:bg-slate-900/90 dark:hover:bg-emerald-500 text-emerald-600 hover:text-white dark:text-emerald-400 dark:hover:text-white border-[1.5px] border-emerald-500/90'
                                                         }`}
                                                         title={
                                                             issueType === 'cancel'
@@ -2157,8 +2186,8 @@ export default function ShortWorksCalendar({
                                                                     ? `${t('planning.reminder_status_reschedule', 'ALERTĂ: Clientul cere REPROGRAMARE')}${requestedDate ? ` (${requestedDate})` : ''}`
                                                                     : isConfirmed
                                                                         ? t('planning.reminder_status_confirmed', 'CONFIRMÉ par le client ✓✓ — Cliquez pour les détails / renvoyer')
-                                                                        : isSent
-                                                                            ? t('planning.reminder_status_sent', 'Rappel ENVOYÉ ✉️✓ (en attente de confirmation du client)')
+                                                                        : showDualSent
+                                                                            ? sentChannelsLabel
                                                                             : t('planning.send_whatsapp_reminder', 'Non envoyé — Cliquez pour envoyer un rappel WhatsApp & Email au client')
                                                         }
                                                     >
@@ -2166,11 +2195,37 @@ export default function ShortWorksCalendar({
                                                             <AlertTriangle className="w-4 h-4 stroke-[2.6]" />
                                                         ) : isConfirmed ? (
                                                             <CheckCheck className="w-4 h-4 stroke-[2.8]" />
-                                                        ) : isSent ? (
-                                                            <div className="relative flex items-center justify-center">
-                                                                <Mail className="w-3.5 h-3.5 stroke-[2.4]" />
-                                                                <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-white">
-                                                                    <Check className="w-2 h-2 stroke-[3.5]" />
+                                                        ) : showDualSent ? (
+                                                            <div className="flex items-center gap-1.5">
+                                                                <span
+                                                                    className={`relative w-[19px] h-[19px] rounded-full flex items-center justify-center ${
+                                                                        sentWhatsapp
+                                                                            ? 'bg-emerald-500 text-white'
+                                                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-300 dark:text-slate-600'
+                                                                    }`}
+                                                                >
+                                                                    <svg className="w-3 h-3 fill-current" viewBox="0 0 24 24">
+                                                                        <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12 0 2.126.556 4.122 1.532 5.854l-1.532 5.596 5.736-1.505c1.694.922 3.633 1.447 5.698 1.447 6.627 0 12-5.373 12-12 0-6.627-5.373-12-12-12z"/>
+                                                                    </svg>
+                                                                    {sentWhatsapp && (
+                                                                        <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-white">
+                                                                            <Check className="w-1.5 h-1.5 stroke-[4]" />
+                                                                        </span>
+                                                                    )}
+                                                                </span>
+                                                                <span
+                                                                    className={`relative w-[19px] h-[19px] rounded-full flex items-center justify-center ${
+                                                                        sentEmail
+                                                                            ? 'bg-sky-500 text-white'
+                                                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-300 dark:text-slate-600'
+                                                                    }`}
+                                                                >
+                                                                    <Mail className="w-2.5 h-2.5 stroke-[2.6]" />
+                                                                    {sentEmail && (
+                                                                        <span className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-white">
+                                                                            <Check className="w-1.5 h-1.5 stroke-[4]" />
+                                                                        </span>
+                                                                    )}
                                                                 </span>
                                                             </div>
                                                         ) : (
