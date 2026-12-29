@@ -895,12 +895,16 @@ export default function ShortWorksCalendar({
         return dict;
     }, [weeklyOrders]);
 
-    // Pre-sort orders to prevent re-sorting on every render frame
+    // Pre-sort orders to prevent re-sorting on every render frame (time, then team name for deterministic grouping)
     const sortedWeeklyOrders = useMemo(() => {
         return [...weeklyOrders].sort((a, b) => {
             const tA = a.start_time ? String(a.start_time) : '07:00';
             const tB = b.start_time ? String(b.start_time) : '07:00';
-            return tA.localeCompare(tB);
+            const cmp = tA.localeCompare(tB);
+            if (cmp !== 0) return cmp;
+            const teamA = String(a.assigned_team_name || a.team?.name || 'zzz');
+            const teamB = String(b.assigned_team_name || b.team?.name || 'zzz');
+            return teamA.localeCompare(teamB);
         });
     }, [weeklyOrders]);
 
@@ -1086,10 +1090,55 @@ export default function ShortWorksCalendar({
         const [hours] = timeStr.split(':').map(Number);
         if (isNaN(hours)) return 2;
         const row = hours - dynamicStartHour + 1;
-        const numRows = END_HOUR - dynamicStartHour;
-        const finalRow = Math.max(1, Math.min(numRows, row));
+        const finalRow = Math.max(1, row);
         return isNaN(finalRow) ? 2 : finalRow;
     };
+
+    // Vertical-only stacking layout: NEVER place 2 orders side-by-side in the same slot (each card keeps 100% column width)
+    const { renderableOrders, totalGridRows } = useMemo(() => {
+        const occupied = {}; // dayIndex -> Set(rowStart)
+        const placed = [];
+        let maxRowUsed = 0;
+
+        sortedWeeklyOrders.forEach(wo => {
+            if (deletedIds.has(wo.id)) return;
+            const dateStr = wo.start_date || wo.deadline_date;
+            if (!dateStr) return;
+            try {
+                const datePart = dateStr.split('T')[0];
+                const [year, month, day] = datePart.split('-').map(Number);
+                const woDate = new Date(year, month - 1, day, 12, 0, 0);
+                const dayIndex = weekDays.findIndex(d => isSameDay(d, woDate));
+                if (dayIndex === -1) return;
+
+                const currentDuration = resizingOrder?.id === wo.id ? resizingOrder.duration : (wo.duration_days || 1);
+                const spanDays = Math.max(1, Math.min(currentDuration, numDays - dayIndex));
+
+                let rowStart = getGridRowFromTime(wo.start_time);
+                const isRowFree = (r) => {
+                    for (let d = dayIndex; d < dayIndex + spanDays; d++) {
+                        if (occupied[d] && occupied[d].has(r)) return false;
+                    }
+                    return true;
+                };
+                while (!isRowFree(rowStart)) {
+                    rowStart += 1;
+                }
+                for (let d = dayIndex; d < dayIndex + spanDays; d++) {
+                    if (!occupied[d]) occupied[d] = new Set();
+                    occupied[d].add(rowStart);
+                }
+                if (rowStart > maxRowUsed) maxRowUsed = rowStart;
+                placed.push({ ...wo, dayIndex, rowStart });
+            } catch (e) {}
+        });
+
+        const baseRows = END_HOUR - dynamicStartHour;
+        return {
+            renderableOrders: placed,
+            totalGridRows: Math.max(baseRows, maxRowUsed + 1),
+        };
+    }, [sortedWeeklyOrders, deletedIds, weekDays, numDays, resizingOrder, dynamicStartHour, END_HOUR]);
 
     const lastResetScrollWeekRef = useRef(null);
     useEffect(() => {
@@ -1474,7 +1523,7 @@ export default function ShortWorksCalendar({
                 {/* Time Gutter */}
                 <div className="w-11 flex-shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 sticky left-0 z-20">
                     <div className="h-14 border-b border-slate-200 dark:border-slate-800 sticky top-0 bg-slate-50 dark:bg-slate-900/80 z-20" />
-                    {Array.from({ length: END_HOUR - dynamicStartHour }).map((_, i) => (
+                    {Array.from({ length: totalGridRows }).map((_, i) => (
                         <div key={i} className="h-[136px] border-b border-slate-200 dark:border-slate-800 flex items-start justify-center text-[12px] text-slate-700 dark:text-slate-300 font-extrabold pt-1.5 bg-slate-50/50 dark:bg-slate-900/50 tabular-nums">
                             {`${(i + dynamicStartHour).toString().padStart(2, '0')}:00`}
                         </div>
@@ -1550,7 +1599,7 @@ export default function ShortWorksCalendar({
                     </div>
 
                     {/* Events Grid */}
-                    <div className="relative grid bg-slate-50/30 dark:bg-slate-900/30" style={{ gridTemplateColumns: gridColsTemplate, gridTemplateRows: `repeat(${END_HOUR - dynamicStartHour}, minmax(136px, 136px))` }}>
+                    <div className="relative grid bg-slate-50/30 dark:bg-slate-900/30" style={{ gridTemplateColumns: gridColsTemplate, gridTemplateRows: `repeat(${totalGridRows}, minmax(136px, 136px))` }}>
                         {weeklyOrders.length === 0 && (
                             <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
                                 <span className="text-slate-400 text-sm">{t('admin_overview.no_orders_week', 'Nicio comandă în această săptămână')}</span>
@@ -1558,7 +1607,7 @@ export default function ShortWorksCalendar({
                         )}
                         
                         {/* Grid Lines acting as Drop Zones */}
-                        {Array.from({ length: (END_HOUR - dynamicStartHour) * numDays }).map((_, i) => {
+                        {Array.from({ length: totalGridRows * numDays }).map((_, i) => {
                             const dayIndex = i % numDays;
                             const hourIndex = Math.floor(i / numDays);
                             const cellDayStr = format(weekDays[dayIndex], 'yyyy-MM-dd');
@@ -1698,41 +1747,11 @@ export default function ShortWorksCalendar({
                             );
                         })}
 
-                        {/* Events overlay */}
-                        {(() => {
-                            const renderableOrders = [];
-                            const dayOccupancy = {};
-                            
-                            const sortedOrders = sortedWeeklyOrders;
-                            
-                            sortedOrders.forEach(wo => {
-                                const dateStr = wo.start_date || wo.deadline_date;
-                                if (!dateStr) return;
-                                try {
-                                    const datePart = dateStr.split('T')[0];
-                                    const [year, month, day] = datePart.split('-').map(Number);
-                                    const woDate = new Date(year, month - 1, day, 12, 0, 0);
-                                    
-                                    const dayIndex = weekDays.findIndex(d => isSameDay(d, woDate));
-                                    if (dayIndex === -1) return;
-                                    
-                                    let rowStart = getGridRowFromTime(wo.start_time);
-                                    
-                                    if (!dayOccupancy[dayIndex]) dayOccupancy[dayIndex] = {};
-                                    if (!dayOccupancy[dayIndex][rowStart]) dayOccupancy[dayIndex][rowStart] = [];
-                                    
-                                    dayOccupancy[dayIndex][rowStart].push(wo.id);
-                                    
-                                    if (!deletedIds.has(wo.id)) {
-                                        renderableOrders.push({ ...wo, dayIndex, rowStart });
-                                    }
-                                } catch (e) {}
-                            });
-                            
-                            return renderableOrders.map(wo => {
+                        {/* Events overlay — 100% full column width, stacked vertically (never 2 cards side-by-side) */}
+                        {renderableOrders.map(wo => {
                                 const colorHex = wo.team?.color || wo.assigned_team_color || '#93c5fd';
                                 
-                                // Calculate offset to avoid overlap for custom 7-day or 14-day grid
+                                // Full day column width (never halved for side-by-side overlap)
                                 const totalFr = showTwoWeeks ? 13.2 : 6.6;
                                 const getColFr = (dIdx) => (dIdx % 7 === 6 ? 0.6 : 1);
                                 let startFr = 0;
@@ -1749,20 +1768,8 @@ export default function ShortWorksCalendar({
                                 }
                                 
                                 const baseLeftPercent = (startFr / totalFr) * 100;
-                                let leftValue = `calc(${baseLeftPercent}% + 3px)`;
-                                let widthValue = `calc(${(spanFr / totalFr) * 100}% - 6px)`;
-                                
-                                const overlappingWos = (dayOccupancy[wo.dayIndex] && dayOccupancy[wo.dayIndex][wo.rowStart]) || [wo.id];
-                                const overlapCount = overlappingWos.length;
-                                const overlapIndex = overlappingWos.indexOf(wo.id);
-                                
-                                if (overlapCount > 1 && maxDurationVis <= 1) {
-                                    const baseWidthPercent = (getColFr(wo.dayIndex) / totalFr) * 100;
-                                    const adjustedLeftPercent = baseLeftPercent + (baseWidthPercent * (overlapIndex / overlapCount));
-                                    leftValue = `calc(${adjustedLeftPercent}% + 3px)`;
-                                    const adjustedWidthPercent = baseWidthPercent / overlapCount;
-                                    widthValue = `calc(${adjustedWidthPercent}% - 6px)`;
-                                }
+                                const leftValue = `calc(${baseLeftPercent}% + 3px)`;
+                                const widthValue = `calc(${(spanFr / totalFr) * 100}% - 6px)`;
                                 
                                 const isThisDragged = draggedOrder === wo.id;
                                 const isCompleted = wo.status === 'completed';
@@ -2268,10 +2275,14 @@ export default function ShortWorksCalendar({
                                                     
                                                     if (finalVols.length > 0) {
                                                         const isSingleVol = finalVols.length === 1;
+                                                        const isGenericChape = (raw) => !raw || /^(chape|[sșş]ap[aăâ])(\s*\d+)?$/i.test(String(raw).trim());
+                                                        const chapeCount = finalVols.filter(v => isGenericChape(v.name || v.label)).length;
+                                                        let chapeIdx = 0;
                                                         return finalVols.slice(0, 2).map((vol, idx) => {
-                                                            let displayName = vol.name || vol.label;
-                                                            if (!displayName || displayName.toLowerCase() === 'chape') {
-                                                                displayName = isSingleVol ? 'Chape' : `Chape ${idx + 1}`;
+                                                            let displayName = String(vol.name || vol.label || '').trim();
+                                                            if (isGenericChape(displayName)) {
+                                                                chapeIdx += 1;
+                                                                displayName = chapeCount > 1 ? `Chape ${chapeIdx}` : 'Chape';
                                                             }
                                                             const qtyPart = (!isSingleVol && vol.quantity) ? `${vol.quantity}m²` : '';
                                                             const thickPart = vol.thickness ? (isSingleVol ? `• ${vol.thickness}cm` : `×${vol.thickness}cm`) : '';
@@ -2367,8 +2378,7 @@ export default function ShortWorksCalendar({
                                         </div>
                                     </div>
                                 );
-                            });
-                        })()}
+                            })}
                     </div>
                 </div>
             </div>

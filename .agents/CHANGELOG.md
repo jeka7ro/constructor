@@ -1,5 +1,39 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 18:29 — Buton Refresh în header (`AdminDashboard.jsx`) + normalizare `Chape` fără „Șapă 1” (`ShortWorksCalendar.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/AdminDashboard.jsx`: adăugat buton circular 1-tap Refresh (`RefreshCw`, `w-9 h-9 rounded-full`) în header lângă Căutare / Plein écran / Dark-Light, vizibil pe iPhone, iPad PWA și desktop, cu animație de rotire la click și `window.location.reload()`.
+  - `frontend/src/components/ShortWorksCalendar.jsx`: normalizat etichetele `Șapă` / `Șapă 1` / `Chape 1` prin Regex `/^(chape|[sșş]ap[aăâ])(\s*\d+)?$/i` — afișează simplu **`Chape`** când lucrarea are o singură șapă și **`Chape 1` / `Chape 2`** doar când există mai multe șape.
+- **Fișiere:** `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main`
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright iPad `1024×768` & Desktop `1440×900` (`refresh_box: 36×36`, `sapaMatches: 0`, `chape1: 0`, `chapeClean: 35`, `errors: 0`) PASS.
+
+### 2026-12-29 18:25 — Stivuire verticală 100% lățime în Planificare (`ShortWorksCalendar.jsx`, fără 2 carduri lipite pe orizontală)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/ShortWorksCalendar.jsx`: eliminat împărțirea la jumătate pe orizontală (`overlapCount > 1`) când două lucrări pică în același slot orar pe aceeași zi. Fiecare card păstrează acum **100% din lățimea coloanei zilei** și se stivuiește curat **unul sub altul**, iar grila își extinde automat rândurile (`totalGridRows`) pentru zilele aglomerate.
+- **Fișiere:** `frontend/src/components/ShortWorksCalendar.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright verificare `MIE 9 Decembrie` (KAIBO și RAFAEL stivuite vertical la 100% lățime, 0 suprapuneri) PASS.
+
+### 2026-12-29 18:22 — Fix dispariție bară navigare săptămâni pe iPad PWA la revenirea din Deviz în Planificare (`AdminDashboard.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/AdminDashboard.jsx`: adăugat `mainWorkspaceRef` pe `<main className="tps-main-workspace">` și resetat automat `scrollTop = 0` + `window.scrollTo(0, 0)` (imediat + în `requestAnimationFrame`) la fiecare schimbare de rută (`location.pathname`, `location.search`). Rezolvă definitiv bug-ul de pe iPad PWA unde scroll-ul rămas din `WorkOrderDetail` lăsa bara albastră cu `< săptămână >` împinsă la `-196px` deasupra ecranului.
+- **Fișiere:** `frontend/src/pages/admin/AdminDashboard.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright iPad `1024×768` & `820×1180` (`mainScrollTop: 0`, `headerClippedAboveMain: False`) PASS.
+
+### 2026-12-29 18:17 — Fix Planificare goală în prima jumătate a lunii (`AdminOverview.jsx`) + Salvare date reale Decembrie 2026 (Vitiok + Petrea)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/AdminOverview.jsx`: eliminat marcarea prematură a `currentMonthKey` în `loadedMonthKeysRef` pe fereastra parțială `-14d..+35d` și extins `getFastDateBounds()` să acopere minim ziua `1` a lunii curente (reparând afișarea goală „Nicio comandă în această săptămână” la navigarea înapoi în `01–14 Decembrie 2026`).
+  - Bază de date (cu aprobare explicită): actualizate datele reale pe Decembrie 2026 pentru **Echipa Vitiok** (24 potrivite + 1 nouă `KAIBO · Lennik` = 25/25: `4.611 m²`, `569.935 kg` nisip, `68.163 kg` ciment) și **Echipa Petrea** (40 potrivite + 1 mutată `23/12 THOMAS SAPIST` + 1 nouă `CIPRIAN · Dilbeek` = 42/42: `3.738 m²`, `469.853 kg` nisip, `55.016 kg` ciment).
+- **Fișiere:** `frontend/src/pages/admin/AdminOverview.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main`
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright Dec 7–13 Planning week PASS.
+
 ### 2026-12-29 18:17 — Fix Planificare goală în prima jumătate a lunii (`AdminOverview.jsx`) + Salvare date reale Decembrie 2026 (Vitiok + Petrea)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -11,7 +11,7 @@ import HeaderDynamicIsland from '../../components/HeaderDynamicIsland'
 import GlobalSearch from '../../components/GlobalSearch'
 import {
     LayoutDashboard, Users, Building2, FileText, Settings, LogOut,
-    ChevronLeft, Clock, Activity, Bell, ChevronRight, Camera, Sun, Moon, Truck, Package, Briefcase, Shield, HardHat, MessageSquareWarning, BedDouble, Wallet, PackageSearch, AlertTriangle, Megaphone, Globe, Navigation, ClipboardList, CalendarDays, Menu, BarChart3, Calculator, Radio, History, MessageSquare, Search, Mail, MapIcon, HardDrive, Handshake, Maximize2, Minimize2, Cloud, CloudSun, CloudRain, CloudSnow, CloudLightning
+    ChevronLeft, Clock, Activity, Bell, ChevronRight, Camera, Sun, Moon, Truck, Package, Briefcase, Shield, HardHat, MessageSquareWarning, BedDouble, Wallet, PackageSearch, AlertTriangle, Megaphone, Globe, Navigation, ClipboardList, CalendarDays, Menu, BarChart3, Calculator, Radio, History, MessageSquare, Search, Mail, MapIcon, HardDrive, Handshake, Maximize2, Minimize2, Cloud, CloudSun, CloudRain, CloudSnow, CloudLightning, RefreshCw
 } from 'lucide-react'
 
 const API_BASE = import.meta.env.VITE_API_URL?.replace('/api', '') || ''
@@ -31,15 +31,31 @@ export default function AdminDashboard() {
     const location = useLocation()
     const { t, i18n } = useTranslation()
     const [now, setNow] = useState(new Date())
+    const [isRefreshingPage, setIsRefreshingPage] = useState(false)
     const [isMobileNavCompact, setIsMobileNavCompact] = useState(false)
     const lastScrollYRef = useRef(0)
+    const mainWorkspaceRef = useRef(null)
     const touchStartYRef = useRef(null)
     const scrollPosMapRef = useRef(typeof WeakMap !== 'undefined' ? new WeakMap() : null)
 
-    // Always restore bottom navigation bar when navigating to a new route
+    // Always restore bottom navigation bar AND reset main workspace scroll to top on every route change
+    // (Fixes iPad PWA bug where returning from a scrolled WorkOrderDetail leaves Planning scrolled down, hiding the week-navigation bar)
     useEffect(() => {
         setIsMobileNavCompact(false)
-    }, [location.pathname])
+        const resetScroll = () => {
+            if (mainWorkspaceRef.current) {
+                mainWorkspaceRef.current.scrollTop = 0
+                mainWorkspaceRef.current.scrollLeft = 0
+            }
+            window.scrollTo(0, 0)
+            lastScrollYRef.current = 0
+        }
+        resetScroll()
+        const rafId = typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(resetScroll) : null
+        return () => {
+            if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(rafId)
+        }
+    }, [location.pathname, location.search])
 
     const handleWorkspaceScroll = useCallback((e) => {
         if (typeof window !== 'undefined' && window.innerWidth >= 768) return
@@ -1011,6 +1027,19 @@ export default function AdminDashboard() {
 
                            <button
                                type="button"
+                               onClick={() => {
+                                   setIsRefreshingPage(true)
+                                   window.location.reload()
+                               }}
+                               title={t('common.refresh', 'Actualiser la page')}
+                               aria-label={t('common.refresh', 'Actualiser la page')}
+                               className="w-9 h-9 rounded-full flex items-center justify-center border border-current/25 bg-black/10 hover:bg-black/20 transition-all duration-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer shrink-0"
+                           >
+                               <RefreshCw className={`w-4 h-4 shrink-0 ${isRefreshingPage ? 'animate-spin' : ''}`} aria-hidden="true" />
+                           </button>
+
+                           <button
+                               type="button"
                                onClick={() => setDarkMode(!darkMode)}
                                title={darkMode ? t('admin.light_mode', 'Mode Clair') : t('admin.dark_mode', 'Mode Sombre')}
                                aria-label={darkMode ? t('admin.light_mode', 'Mode Clair') : t('admin.dark_mode', 'Mode Sombre')}
@@ -1212,6 +1241,7 @@ export default function AdminDashboard() {
             {/* Main Content Area */}
                 {/* Main View Outlet */}
                 <main
+                    ref={mainWorkspaceRef}
                     onScroll={handleWorkspaceScroll}
                     className={`tps-main-workspace flex-1 overflow-y-auto overflow-x-hidden relative custom-scrollbar transition-colors ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}
                 >
