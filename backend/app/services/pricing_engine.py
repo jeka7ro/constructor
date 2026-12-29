@@ -93,13 +93,14 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             lbl = f"Chape {s_idx + 1}" if has_mult_surfaces else ""
         lbl_prefix = f"{lbl} - " if lbl else ""
         
+        s_vol_m3 = (s_area * s_thick) / 100.0
         base_cost += base_rate * s_area
-        items.append({'label': f'{lbl_prefix}Bază', 'quantity': s_area, 'unit': 'm²', 'price': base_rate, 'total': base_rate * s_area})
+        items.append({'label': f'{lbl_prefix}Pose de chape ({s_area:g} m² × {s_thick:g} cm · {s_vol_m3:.2f} m³)', 'quantity': s_area, 'unit': 'm²', 'price': base_rate, 'total': base_rate * s_area})
         
         extra_thick = max(0.0, s_thick - standard_thickness)
         if extra_thick > 0:
             extra_cost += extra_thick * extra_price * s_area
-            items.append({'label': f'{lbl_prefix}Grosime Extra ({extra_thick} cm)', 'quantity': s_area, 'unit': 'm²', 'price': extra_thick * extra_price, 'total': extra_thick * extra_price * s_area})
+            items.append({'label': f'{lbl_prefix}Épaisseur Extra (+{extra_thick:g} cm · {s_area:g} m² × {s_thick:g} cm)', 'quantity': s_area, 'unit': 'm²', 'price': extra_thick * extra_price, 'total': extra_thick * extra_price * s_area})
         
         if s.get('has_foil'):
             foil_rate = float(pricing.get('plastic_foil_price_sqm', 1.2))
@@ -150,7 +151,9 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
                 charge = float(matched_thresh.get("extra_charge", 0) or 0)
                 hidden_extra = charge
                 if charge > 0:
-                    items.append({'label': f'Taxă suprafață mică ({total_surface} m²)', 'quantity': 1, 'unit': 'buc', 'price': charge, 'total': charge})
+                    t_min = float(matched_thresh.get("min_sqm", 0) or 0)
+                    t_max = float(matched_thresh.get("max_sqm", 0) or 0)
+                    items.append({'label': f'Forfait ({t_min:g}–{t_max:g} m²)', 'quantity': 1, 'unit': 'Forfait', 'price': charge, 'total': charge})
 
     # 5. Truck Cost
     truck_cost = 0.0
@@ -161,7 +164,7 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             if distance_km > truck_distance_threshold:
                 truck_cost = float(pricing.get('truck_extra_price_flat', 0.0))
                 if truck_cost > 0:
-                    items.append({'label': 'Transport / Déplacement', 'quantity': 1, 'unit': 'Forfait', 'price': truck_cost, 'total': truck_cost})
+                    items.append({'label': f'Transport / Déplacement ({round(distance_km)} km)', 'quantity': 1, 'unit': 'Forfait', 'price': truck_cost, 'total': truck_cost})
 
     # 6. Isolation Cost
     isolation_cost = 0.0
@@ -199,10 +202,11 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             pur_lbl = f"Isolation PUR {pur_idx}" if pur_count > 1 else "Isolation PUR"
             pur_calc = calculate_pur_price(iso_surface, iso_thick, pricing)
             iso_pur_base += pur_calc["total"]
+            pur_vol_m3 = (iso_surface * iso_thick) / 100.0
             if pur_calc["total"] > 0:
                 if pur_calc["is_forfait"]:
                     items.append({
-                        'label': f'{pur_lbl} ({iso_thick:g} cm · {iso_surface:g} m²)',
+                        'label': f'{pur_lbl} ({iso_surface:g} m² × {iso_thick:g} cm · {pur_vol_m3:.2f} m³ — Forfait <50 m²)',
                         'quantity': 1,
                         'unit': 'Forfait',
                         'price': pur_calc["unit_price"],
@@ -210,7 +214,7 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
                     })
                 else:
                     items.append({
-                        'label': f'{pur_lbl} ({iso_thick:g} cm)',
+                        'label': f'{pur_lbl} ({iso_surface:g} m² × {iso_thick:g} cm · {pur_vol_m3:.2f} m³)',
                         'quantity': iso_surface,
                         'unit': 'm²',
                         'price': pur_calc["unit_price"],
@@ -259,7 +263,7 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             
             iso_eps_base += eps_cost
             if eps_cost > 0:
-                items.append({'label': f'{eps_lbl} ({iso_thick} cm)', 'quantity': iso_surface, 'unit': 'm²', 'price': eps_cost / iso_surface if iso_surface > 0 else 0, 'total': eps_cost})
+                items.append({'label': f'{eps_lbl} ({iso_surface:g} m² × {iso_thick:g} cm · {vol_m3:.2f} m³)', 'quantity': 1, 'unit': 'Forfait', 'price': eps_cost, 'total': eps_cost})
 
     pur_cost = (iso_pur_base + iso_pur_opt_total) if has_pur else 0.0
 

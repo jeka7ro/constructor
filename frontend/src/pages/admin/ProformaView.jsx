@@ -217,8 +217,9 @@ export default function ProformaView({ workOrderData = null, config = null, work
             if (item.isHeader || item.isSubtotal) return item;
             let desc = item.desc;
             if (desc) {
-                desc = desc.replace(/Chape - Baz[aăâ]/gi, 'Pose de chape');
-                desc = desc.replace(/Chape - Grosime Extra/gi, 'Épaisseur supplémentaire');
+                desc = desc.replace(/Chape(\s+\d+)?\s*-\s*Baz[aăâ]/gi, 'Pose de chape$1');
+                desc = desc.replace(/Chape(\s+\d+)?\s*-\s*Base/gi, 'Pose de chape$1');
+                desc = desc.replace(/Chape(\s+\d+)?\s*-\s*(?:Grosime|Épaisseur) Extra/gi, 'Épaisseur supplémentaire$1');
                 desc = desc.replace(/Ajustement prix minimum chantier/gi, 'Forfait minimum chantier');
             }
             return { ...item, desc };

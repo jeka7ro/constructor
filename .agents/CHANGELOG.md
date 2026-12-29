@@ -1,5 +1,64 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-29 15:54 — 3 corecții raportate de Jordi (`PublicCalculator` + Printare `WorkOrderConfirm`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/PublicCalculator.jsx`:
+    - Câmpul `Nom (ex: Rez-de-chaussée)` de pe prima suprafață pornește acum gol (`label: ''`) ca să afișeze placeholder-ul; dacă utilizatorul îl lasă necompletat, la submit trimite `'Chape'` în spate (compatibilitate 100%, fără a atinge `public_calculator.py`).
+    - Câmpul `Téléphone` blochează acum introducerea literelor/textului invalid (`replace(/[^0-9+\s\-().\/]/g, '')`), adaugă `inputMode="tel"`, `pattern` și validare strictă de 8–15 cifre la butonul `Continuer`.
+  - `frontend/src/pages/public/WorkOrderConfirm.jsx`:
+    - Eliminat `print:hidden` de pe containerul `<DevisView />` (care ascundea tot devizul la printare!) și adăugat `print:hidden` pe header-ul de navigare, cardurile de status/hartă, bara de confirmare, footer-ul `Powered by GetApp` și butonul flotant de chat, astfel încât `window.print()` să tipărească curat doar devizul pe A4 (și butonul de Print vizibil și pe mobil).
+- **Fișiere:** `frontend/src/pages/PublicCalculator.jsx`, `frontend/src/pages/public/WorkOrderConfirm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright (`PublicCalculator` + `@media print` pe `/confirm/:token`) PASS.
+
+### 2026-12-29 15:49 — Volum `m³` afișat în toate liniile de Deviz / Proformă / PDF & în cele 100 de teste
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat volumul exact `m³` (`(m² × cm) / 100`, 2 zecimale) pe liniile de **Chape**, **Isolation PUR** și **Isolation EPS** în `frontend/src/utils/pricingEngine.js`, `frontend/src/pages/admin/DevisView.jsx`, `backend/app/services/pricing_engine.py`, `backend/app/services/pdf_generator.py` și badge dedicat `m³` pe fiecare dintre cele 100 de scenarii din `frontend/src/pages/admin/PricingTestSuite50.jsx`.
+- **Fișiere:** `frontend/src/utils/pricingEngine.js`, `frontend/src/pages/admin/DevisView.jsx`, `frontend/src/pages/admin/PricingTestSuite50.jsx`, `backend/app/services/pricing_engine.py`, `backend/app/services/pdf_generator.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright 100/100 PASS.
+
+### 2026-12-29 15:46 — Extins pagina de test la 100 devize simulate (Lot 2 #51–#100: cazuri limită, zecimale, multi-zone) + Audit matematic 3-way
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/pricing_test_suite.py` & `frontend/src/pages/admin/PricingTestSuite50.jsx`: adăugate 50 de scenarii noi dificile (`#51–#100` — total **100 devize** 100% read-only): suprafețe zecimale (`39.9`, `40.99`, `60.5`, `119.5`, `250.5`, `49.99`, `50.01`, `99.9`, `100.1`, `199.9`, `200.1`, `399.9`, `400.1`), grosimi sub/peste standard (`3 cm`, `2 cm`, `15 cm`), multi-șapă cumulată exact pe praguri (`60 / 61 / 121 / 250 / 251 / 290 / 291`), 2 zone PUR în același deviz, toate granițele EPS (`10.0 / 10.1 / 20.0 / 20.1 / 40.0 / 40.1 m³`), transport fără șapă și cazuri limită `BV ISOFLEX` & `Ets Lemeer`.
+- **Fișiere:** `backend/app/services/pricing_test_suite.py`, `frontend/src/pages/admin/PricingTestSuite50.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** Audit independent 3-way (Formulă matematică == Backend Python == Frontend UI/PDF) pe tarifele live din DB: **100 / 100 identice (`0,00 €` diferență)** + `npm run build` PASS.
+
+### 2026-12-29 15:46 — Extins pagina de test la 100 devize simulate (Lot 2 #51–#100: cazuri limită, zecimale, multi-zone) + Audit matematic 3-way
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/pricing_test_suite.py` & `frontend/src/pages/admin/PricingTestSuite50.jsx`: adăugate 50 de scenarii noi dificile (`#51–#100` — total **100 devize** 100% read-only): suprafețe zecimale (`39.9`, `40.99`, `60.5`, `119.5`, `250.5`, `49.99`, `50.01`, `99.9`, `100.1`, `199.9`, `200.1`, `399.9`, `400.1`), grosimi sub/peste standard (`3 cm`, `2 cm`, `15 cm`), multi-șapă cumulată exact pe praguri (`60 / 61 / 121 / 250 / 251 / 290 / 291`), 2 zone PUR în același deviz, toate granițele EPS (`10.0 / 10.1 / 20.0 / 20.1 / 40.0 / 40.1 m³`), transport fără șapă și cazuri limită `BV ISOFLEX` & `Ets Lemeer`.
+- **Fișiere:** `backend/app/services/pricing_test_suite.py`, `frontend/src/pages/admin/PricingTestSuite50.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** Audit independent 3-way (Formulă matematică == Backend Python == Frontend UI/PDF) pe tarifele live din DB: **100 / 100 identice (`0,00 €` diferență)** + `npm run build` PASS.
+
+### 2026-12-29 15:38 — Detalii complete pe liniile de Deviz / Proformă / PDF (`suprafață × grosime`, `m³` EPS, interval Forfait, `km` Transport)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Unificat etichetele liniilor în `frontend/src/utils/pricingEngine.js`, `frontend/src/pages/admin/DevisView.jsx`, `frontend/src/pages/admin/ProformaView.jsx`, `backend/app/services/pricing_engine.py` și `backend/app/services/pdf_generator.py` (0 modificări la formulele matematice):
+    - **Chape Base:** `Pose de chape (25 m² × 8 cm)` (FR/NL/EN)
+    - **Chape Extra:** `Épaisseur supplémentaire (+3 cm · 25 m²)` (FR/NL/EN)
+    - **Isolation PUR:** `Isolation PUR (40 m² × 8 cm — Forfait <50 m²)` / `Isolation PUR (100 m² × 8 cm)` (FR/NL/EN)
+    - **Isolation EPS:** `Isolation EPS (150 m² × 10 cm · 15.0 m³)` (FR/NL/EN)
+    - **Forfait suprafață mică:** `Forfait (0–40 m²)` / `(41–60 m²)` / `(61–119 m²)`
+    - **Transport:** `Transport / Déplacement (160 km)`
+- **Fișiere:** `frontend/src/utils/pricingEngine.js`, `frontend/src/pages/admin/DevisView.jsx`, `frontend/src/pages/admin/ProformaView.jsx`, `backend/app/services/pricing_engine.py`, `backend/app/services/pdf_generator.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` + Playwright `/admin/test-calcul-50` (**50 / 50 identice, 0,00 € diferență**) PASS.
+
+### 2026-12-29 15:34 — Pagină temporară de test `/admin/test-calcul-50` (50 devize simulate 100% Read-Only)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/pricing_test_suite.py` & `backend/app/api/admin_pricing.py`: adăugat endpoint-ul 100% read-only `GET /api/admin/pricing-settings/simulate-50` (0 înregistrări în DB), care citește tarifele active din DB (Global + `BV ISOFLEX` + `Ets Lemeer`) și evaluează 50 de devize pe toate pragurile de forfait, grosimi, opțiuni, PUR 2026, EPS, mixte, transport și TVA.
+  - `frontend/src/pages/admin/PricingTestSuite50.jsx` & `frontend/src/App.jsx`: creată pagina temporară de test `/admin/test-calcul-50` care rulează live motorul Frontend (`buildQuoteItems`) pe aceleași 50 de scenarii și afișează comparația side-by-side **Backend vs UI/PDF** linie cu linie, cu filtre pe categorii, buton „Copier le lien” și vizualizare tarife active.
+- **Fișiere:** `backend/app/services/pricing_test_suite.py`, `backend/app/api/admin_pricing.py`, `frontend/src/pages/admin/PricingTestSuite50.jsx`, `frontend/src/App.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (doar local, necomis)
+- **Build / Teste:** `npm run build` PASS + Playwright live pe `/admin/test-calcul-50`: **50 / 50 identice (0,00 € diferență)**, `0px` overflow, `0` erori JS.
+
 ### 2026-12-29 15:16 — Sistem complet Detectare & Unificare (Merge) Clienți Duplicati + Prevenire Live la Creare
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

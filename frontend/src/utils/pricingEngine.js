@@ -228,14 +228,16 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
             const effectiveFiberRate = totalChapeSurface > fiberLargeThreshold ? fiberLargeRate : fiberRate;
             const extraThick = Math.max(0, thickness - standardThickness);
             
+            const chapeVolM3 = (surface * thickness / 100).toFixed(2);
             chapeItems.push({ 
                 id: `chape_base_${idx}`, 
                 type: 'chape', 
-                desc: `${chapeLabel} - Base`, 
+                desc: `${chapeLabel} - Base (${surface} m² × ${thickness} cm · ${chapeVolM3} m³)`, 
                 qty: surface, 
                 unit: 'm²', 
                 price: effectiveBaseRate,
                 thickness: thickness,
+                volumeM3: parseFloat(chapeVolM3),
                 chapeIndex: chapeIdx,
                 isMultipleChape: chapeCount > 1
             });
@@ -244,10 +246,12 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
                 chapeItems.push({ 
                     id: `chape_extra_${idx}`, 
                     type: 'chape', 
-                    desc: `${chapeLabel} - Épaisseur Extra (${extraThick} cm)`, 
+                    desc: `${chapeLabel} - Épaisseur Extra (+${extraThick} cm · ${surface} m² × ${thickness} cm)`, 
                     qty: surface, 
                     unit: 'm²', 
                     price: extraThick * effectiveExtraRate,
+                    thickness: thickness,
+                    extraThickness: extraThick,
                     chapeIndex: chapeIdx,
                     isMultipleChape: chapeCount > 1
                 });
@@ -293,14 +297,19 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
                 ? calculateLegacyPurPrice(surface, thickness, ps)
                 : calculatePurPrice(surface, thickness, ps);
             
+            const purVolM3 = (surface * thickness / 100).toFixed(2);
             if (purCalc.isForfait) {
                 isolationItems.push({ 
                     id: `pur_base_${idx}`, 
                     type: 'pur', 
-                    desc: `${purLabel} (${thickness} cm — Forfait <50 m², ${surface} m²)`, 
+                    desc: `${purLabel} (${surface} m² × ${thickness} cm · ${purVolM3} m³ — Forfait <50 m²)`, 
                     qty: 1, 
                     unit: 'forfait', 
                     price: purCalc.total,
+                    surface: surface,
+                    thickness: thickness,
+                    volumeM3: parseFloat(purVolM3),
+                    isForfait: true,
                     purIndex: purIdx,
                     isMultiplePur: purCount > 1
                 });
@@ -308,10 +317,13 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
                 isolationItems.push({ 
                     id: `pur_base_${idx}`, 
                     type: 'pur', 
-                    desc: `${purLabel} (${thickness} cm)`, 
+                    desc: `${purLabel} (${surface} m² × ${thickness} cm · ${purVolM3} m³)`, 
                     qty: surface, 
                     unit: 'm²', 
                     price: purCalc.unitPrice,
+                    surface: surface,
+                    thickness: thickness,
+                    volumeM3: parseFloat(purVolM3),
                     purIndex: purIdx,
                     isMultiplePur: purCount > 1
                 });
@@ -357,14 +369,16 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
             }
 
             // Allow custom surface multiplier
+            const epsThickVal = parseFloat(vol.thickness || 1);
+            const epsVolStr = `${epsVol.toFixed(2)} m³`;
             if (woP.custom_eps_price_per_m2 !== undefined && woP.custom_eps_price_per_m2 !== null && woP.custom_eps_price_per_m2 !== '' && !isNaN(woP.custom_eps_price_per_m2)) {
                 epsPrice = surface * parseFloat(woP.custom_eps_price_per_m2);
-                isolationItems.push({ id: `eps_${idx}`, type: 'eps', desc: `${epsLabel} (${parseFloat(vol.thickness || 1)} cm)`, qty: surface, unit: 'm²', price: parseFloat(woP.custom_eps_price_per_m2), epsIndex: epsIdx, isMultipleEps: epsCount > 1 });
+                isolationItems.push({ id: `eps_${idx}`, type: 'eps', desc: `${epsLabel} (${surface} m² × ${epsThickVal} cm · ${epsVolStr})`, qty: surface, unit: 'm²', price: parseFloat(woP.custom_eps_price_per_m2), epsIndex: epsIdx, isMultipleEps: epsCount > 1 });
             } else if (ps.custom_eps_price_per_m2 !== undefined && ps.custom_eps_price_per_m2 !== null && ps.custom_eps_price_per_m2 !== '' && !isNaN(ps.custom_eps_price_per_m2) && (woP.custom_eps_price_per_m2 === undefined || woP.custom_eps_price_per_m2 === null)) {
                 epsPrice = surface * parseFloat(ps.custom_eps_price_per_m2);
-                isolationItems.push({ id: `eps_${idx}`, type: 'eps', desc: `${epsLabel} (${parseFloat(vol.thickness || 1)} cm)`, qty: surface, unit: 'm²', price: parseFloat(ps.custom_eps_price_per_m2), epsIndex: epsIdx, isMultipleEps: epsCount > 1 });
+                isolationItems.push({ id: `eps_${idx}`, type: 'eps', desc: `${epsLabel} (${surface} m² × ${epsThickVal} cm · ${epsVolStr})`, qty: surface, unit: 'm²', price: parseFloat(ps.custom_eps_price_per_m2), epsIndex: epsIdx, isMultipleEps: epsCount > 1 });
             } else {
-                isolationItems.push({ id: `eps_${idx}`, type: 'eps', desc: `${epsLabel} (${surface} m², ${parseFloat(vol.thickness || 1)} cm)`, qty: 1, unit: 'forfait', price: epsPrice, epsIndex: epsIdx, isMultipleEps: epsCount > 1 });
+                isolationItems.push({ id: `eps_${idx}`, type: 'eps', desc: `${epsLabel} (${surface} m² × ${epsThickVal} cm · ${epsVolStr})`, qty: 1, unit: 'forfait', price: epsPrice, epsIndex: epsIdx, isMultipleEps: epsCount > 1 });
             }
         } else {
             otherItems.push({ id: `vol_${idx}`, type: 'other', desc: label || `Volume ${idx + 1}`, qty: surface, unit: 'm\u00b2', price: 0 });
@@ -411,7 +425,10 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
                 }
                 if (match) {
                     const charge = parseFloat(match.extra_charge || 0);
-                    if (charge > 0) chapeItems.push({ id: `threshold_${match.min_sqm || 0}`, type: 'chape', desc: 'Forfait', qty: 1, unit: 'Forfait', price: charge });
+                    if (charge > 0) {
+                        const rangeLabel = `${match.min_sqm ?? 0}–${match.max_sqm} m²`;
+                        chapeItems.push({ id: `threshold_${match.min_sqm || 0}`, type: 'chape', desc: `Forfait (${rangeLabel})`, qty: 1, unit: 'Forfait', price: charge });
+                    }
                 }
             }
         }

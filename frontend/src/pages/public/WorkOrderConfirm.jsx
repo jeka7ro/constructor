@@ -1023,9 +1023,9 @@ export default function WorkOrderConfirm({ hideMap = false }) {
     )
 
     return (
-        <div className="min-h-screen bg-[#F2F4F8]">
+        <div className="min-h-screen bg-[#F2F4F8] print:bg-white print:min-h-0">
             {/* Apple HIG Frosted Glass Navigation Bar */}
-            <div className="sticky top-0 z-30 w-full py-2.5 px-4 sm:py-3 sm:px-6 border-b border-slate-200/90 bg-white/90 backdrop-blur-2xl saturate-150 shadow-[0_4px_20px_-4px_rgba(15,23,42,0.05)]">
+            <div className="sticky top-0 z-30 w-full py-2.5 px-4 sm:py-3 sm:px-6 border-b border-slate-200/90 bg-white/90 backdrop-blur-2xl saturate-150 shadow-[0_4px_20px_-4px_rgba(15,23,42,0.05)] print:hidden">
                 <div className="max-w-2xl mx-auto flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                         {order?.org_logo || (order?.org_name || '').toLowerCase().includes('davide') ? (
@@ -1083,8 +1083,9 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                         <button 
                             type="button"
                             onClick={() => window.print()}
-                            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200/90 shadow-2xs transition-all cursor-pointer"
-                            title={t.downloadPdf || 'PDF'}
+                            className="flex items-center justify-center w-9 h-9 rounded-full bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200/90 shadow-2xs transition-all cursor-pointer"
+                            title={t.downloadPdf || 'Imprimer / PDF'}
+                            aria-label={t.downloadPdf || 'Imprimer / PDF'}
                         >
                             <FileText className="w-4 h-4" />
                         </button>
@@ -1105,7 +1106,7 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                 </div>
             </div>
 
-            <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+            <div className="max-w-2xl mx-auto px-4 py-4 space-y-4 print:max-w-none print:p-0 print:space-y-0">
                 {isSeller && (
                     <div className="bg-emerald-700 text-white rounded-[20px] p-3.5 shadow-md border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3 print:hidden">
                         <div className="flex items-center gap-2.5">
@@ -1126,7 +1127,7 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                 )}
 
                 {/* Apple HIG Equal-Height Paired Cards: Left = Status & Date Inset Grouped Card, Right = Location Map Card */}
-                <div className={`grid gap-4 mb-5 items-stretch ${(!hideMap && (order?.site_name || order?.site_address || order?.site_lat)) ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1 max-w-2xl mx-auto'}`}>
+                <div className={`grid gap-4 mb-5 items-stretch print:hidden ${(!hideMap && (order?.site_name || order?.site_address || order?.site_lat)) ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1 max-w-2xl mx-auto'}`}>
                     {/* Left Column: Apple HIG Inset Grouped Confirmation & Date Card */}
                     <div className="rounded-[22px] bg-white border-[1.5px] border-slate-200/95 shadow-[0_12px_32px_-12px_rgba(15,23,42,0.08)] p-4 flex flex-col justify-between">
                         {/* 1. Order Confirmation Section */}
@@ -1413,7 +1414,7 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                 {/* Action Bar & Language Switcher Removed (moved to header) */}
 
                 {/* Embed the PDF with integrated Signature */}
-                <div className="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden mb-4 w-full relative print:hidden">
+                <div className="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden mb-4 w-full relative print:shadow-none print:border-none print:rounded-none print:mb-0 print:overflow-visible">
                     <DevisView 
                         key={order?.updated_at || order?.id || 'devis'}
                         embeddedToken={token}
@@ -1445,7 +1446,7 @@ export default function WorkOrderConfirm({ hideMap = false }) {
 
                     {/* Full-width compact confirmation bar for Client only */}
                     {!confirmed && !isSeller && (
-                        <div className="px-5 sm:px-10 pb-6 pt-3 border-t border-slate-100 bg-slate-50/70 flex flex-col gap-3">
+                        <div className="px-5 sm:px-10 pb-6 pt-3 border-t border-slate-100 bg-slate-50/70 flex flex-col gap-3 print:hidden">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wide">{t.orAcceptWithout}</span>
                                 {!signature && !acceptedOffer && (
@@ -1816,7 +1817,7 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                     </div>
                 </div>
 
-                <div className="flex justify-center pb-8 mt-4">
+                <div className="flex justify-center pb-8 mt-4 print:hidden">
                     <a href="https://www.getapp.ro" target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-2 text-xs text-slate-500 hover:text-slate-700 transition-colors group">
                         <div className="flex items-center gap-2">
                             <span className="font-bold tracking-wide">Powered by</span>
@@ -1849,7 +1850,7 @@ export default function WorkOrderConfirm({ hideMap = false }) {
             {/* Floating Chat Icon */}
             <button 
                 onClick={handleOpenChat}
-                className="fixed bottom-6 right-6 w-14 h-14 bg-blue-600 hover:bg-blue-700 text-white rounded-full shadow-2xl flex items-center justify-center z-[9998] transition-transform hover:scale-110 active:scale-95 cursor-pointer"
+                className="fixed bottom-6 right-6 w-14 h-14 bg-blue-600 hover:bg-blue-700 text-white rounded-full shadow-2xl flex items-center justify-center z-[9998] transition-transform hover:scale-110 active:scale-95 cursor-pointer print:hidden"
             >
                 <MessageSquare className="w-6 h-6" />
                 {unreadClientCount > 0 && (

@@ -128,12 +128,13 @@ def _compute_pdf_data(work_order, client, is_invoice=False):
                     base_rate = float(prices.get('base', 12.5))
                     if prices.get('base_large') is not None and prices.get('base_threshold') is not None:
                         base_rate = float(prices['base_large']) if total_chape_surf > float(prices['base_threshold']) else float(prices.get('base_price_sqm', prices.get('base', 12.5)))
-                    chape_items.append({"desc": f"{_t['chape_pose']}{chape_num_suffix} {min(thick, std_thick)} cm", "qty": surface, "price": base_rate})
+                    chape_vol_m3 = (surface * thick) / 100.0
+                    chape_items.append({"desc": f"{_t['chape_pose']}{chape_num_suffix} ({surface:g} m² × {thick:g} cm · {chape_vol_m3:.2f} m³)", "qty": surface, "price": base_rate})
                     if extra_thick > 0:
                         extra_rate = float(prices.get('extra', prices.get('extra_thickness_price_per_cm', 1.25)))
                         if prices.get('extra_large') is not None and prices.get('extra_threshold') is not None:
                             extra_rate = float(prices['extra_large']) if total_chape_surf > float(prices['extra_threshold']) else float(prices.get('extra_thickness_price_per_cm', prices.get('extra', 1.25)))
-                        chape_items.append({"desc": f"{_t['extra_thick']}{chape_num_suffix} ({extra_thick} cm)", "qty": surface, "price": extra_thick * extra_rate})
+                        chape_items.append({"desc": f"{_t['extra_thick']}{chape_num_suffix} (+{extra_thick:g} cm · {surface:g} m²)", "qty": surface, "price": extra_thick * extra_rate})
                     if vol.get('has_foil'):
                         foil_desc = f"{_t['foil']} (Chape {c_idx})" if has_mult_chape else _t['foil']
                         chape_items.append({"desc": foil_desc, "qty": surface, "price": float(prices.get('foil', 1.2))})
@@ -171,10 +172,11 @@ def _compute_pdf_data(work_order, client, is_invoice=False):
                         opt_pon = get_pur_option_price(prices, 'pur_opt_poncage')
                         opt_pro = get_pur_option_price(prices, 'pur_opt_protection')
                     
+                    pur_vol_m3 = (surface * pur_thick) / 100.0
                     if pur_calc["is_forfait"]:
-                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} {pur_thick:g} cm ({surface:g} m² · Forfait)", "qty": 1, "price": pur_calc["unit_price"]})
+                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} ({surface:g} m² × {pur_thick:g} cm · {pur_vol_m3:.2f} m³ — Forfait <50 m²)", "qty": 1, "price": pur_calc["unit_price"]})
                     else:
-                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} {pur_thick:g} cm", "qty": surface, "price": pur_calc["unit_price"]})
+                        isolation_items.append({"desc": f"Isolation PUR{pur_num_suffix} ({surface:g} m² × {pur_thick:g} cm · {pur_vol_m3:.2f} m³)", "qty": surface, "price": pur_calc["unit_price"]})
                     if vol.get('pur_aspiration'):
                         isolation_items.append({"desc": f"{'Aspiration' if legacy_pur else 'Nettoyage'}{pur_num_suffix}", "qty": surface, "price": opt_asp})
                     if vol.get('pur_niveller'):
@@ -215,7 +217,7 @@ def _compute_pdf_data(work_order, client, is_invoice=False):
                                 else:
                                     eps_price = eps_vol * float(t.get('price_per_m3', 150))
                                 break
-                    isolation_items.append({"desc": f"Isolation EPS ({eps_vol:.2f} m3)", "qty": 1, "price": eps_price})
+                    isolation_items.append({"desc": f"Isolation EPS{eps_num_suffix} ({surface:g} m² × {thick:g} cm · {eps_vol:.2f} m³)", "qty": 1, "price": eps_price})
                     
                     eps_discount_pct = float(prices.get('eps_discount_pct', 0))
                     if eps_discount_pct > 0:
@@ -228,6 +230,7 @@ def _compute_pdf_data(work_order, client, is_invoice=False):
         if total_chape_surf > 0:
             custom_thresh = prices.get('custom_threshold')
             threshold_charge = 0
+            threshold_label = "Forfait"
             if custom_thresh not in (None, ""):
                 threshold_charge = float(custom_thresh)
             else:
@@ -237,9 +240,10 @@ def _compute_pdf_data(work_order, client, is_invoice=False):
                     max_s = float(t.get('max_sqm', 999999))
                     if min_s <= total_chape_surf <= max_s:
                         threshold_charge = float(t.get('extra_charge', 0))
+                        threshold_label = f"Forfait ({min_s:g}–{max_s:g} m²)"
                         break
             if threshold_charge > 0:
-                chape_items.append({"id": "threshold", "desc": "Forfait", "qty": 1, "price": threshold_charge})
+                chape_items.append({"id": "threshold", "desc": threshold_label, "qty": 1, "price": threshold_charge})
 
         has_chape = len(chape_items) > 0
         has_iso = len(isolation_items) > 0

@@ -88,6 +88,7 @@ const WorkOrderConfirm = lazy(() => import('./pages/public/WorkOrderConfirm'))
 const PublicLiveTrack = lazy(() => import('./pages/public/PublicLiveTrack'))
 const ShortRedirect = lazy(() => import('./pages/public/ShortRedirect'))
 const QuoteCalculator = lazy(() => import('./pages/public/QuoteCalculator'))
+const PricingTestSuite50 = lazy(() => import('./pages/admin/PricingTestSuite50'))
 import EmployeeLayout from './components/layout/EmployeeLayout'
 import { DialogOverlay } from './components/ui/DialogOverlay'
 import { ToastOverlay } from './components/ui/ToastOverlay'
@@ -355,6 +356,7 @@ function App() {
                         <Route path="timesheets" element={<TimesheetApprovalPage />} />
                         <Route path="screed-analytics" element={<WorkOrderCalculations />} />
                         <Route path="pricing-analytics" element={<PricingAnalytics />} />
+                        <Route path="test-calcul-50" element={<PricingTestSuite50 />} />
                             <Route path="activities" element={<ActivitiesManagement />} />
                             <Route path="settings" element={<SettingsPage />} />
                             <Route path="pricing-settings" element={<PricingSettingsPage />} />

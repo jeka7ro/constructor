@@ -415,27 +415,29 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
                 if (isChapeBase) {
                     const thick = parseFloat(item.thickness || 5);
                     const chapeNumStr = item.isMultipleChape ? ` ${item.chapeIndex}` : '';
-                    if (lang === 'nl') desc = `Dekvloer leggen${chapeNumStr} ${thick} cm`;
-                    else if (lang === 'en') desc = `Chape${chapeNumStr} ${thick} cm`;
-                    else desc = `Pose de chape${chapeNumStr} ${thick} cm`;
+                    const volM3 = ((parseFloat(item.qty || 0) * thick) / 100).toFixed(2);
+                    const dimStr = `(${item.qty} m² × ${thick} cm · ${volM3} m³)`;
+                    if (lang === 'nl') desc = `Dekvloer leggen${chapeNumStr} ${dimStr}`;
+                    else if (lang === 'en') desc = `Screed laying${chapeNumStr} ${dimStr}`;
+                    else desc = `Pose de chape${chapeNumStr} ${dimStr}`;
                 } else if (isChapeExtra) {
-                    const extraMatch = desc.match(/\((\d+(?:\.\d+)?)\s*cm\)/i);
-                    const cm = extraMatch ? extraMatch[1] : '';
+                    const extraMatch = desc.match(/\+?(\d+(?:\.\d+)?)\s*cm/i);
+                    const cm = item.extraThickness || (extraMatch ? extraMatch[1] : '');
                     const chapeNumStr = item.isMultipleChape ? ` (Chape ${item.chapeIndex})` : '';
-                    if (lang === 'nl') desc = `Extra dikte${chapeNumStr} (${cm} cm)`;
-                    else if (lang === 'en') desc = `Additional thickness${chapeNumStr} (${cm} cm)`;
-                    else desc = `Épaisseur supplémentaire${chapeNumStr} (${cm} cm)`;
+                    if (lang === 'nl') desc = `Extra dikte${chapeNumStr} (+${cm} cm · ${item.qty} m²)`;
+                    else if (lang === 'en') desc = `Additional thickness${chapeNumStr} (+${cm} cm · ${item.qty} m²)`;
+                    else desc = `Épaisseur supplémentaire${chapeNumStr} (+${cm} cm · ${item.qty} m²)`;
                 } else {
                     if (/Feuille de plastique/i.test(desc)) desc = T.foil;
                     if (/Armature/i.test(desc)) desc = T.mesh;
-                    if (/Fibre \+ Duramint/i.test(desc)) desc = T.fiber;
-                    const purMatch = desc.match(/Isolation PUR(?:\s+(\d+))?\s*\((\d+(?:\.\d+)?)\s*cm\)/i);
+                    if (/Fibre \+ Duramint|Fibre \/ Duramint/i.test(desc)) desc = T.fiber;
+                    const purMatch = desc.match(/Isolation PUR(?:\s+(\d+))?\s*\(([^)]+)\)/i);
                     if (purMatch) {
                         const pNum = purMatch[1] ? ` ${purMatch[1]}` : '';
-                        const pThick = purMatch[2];
-                        if (lang === 'nl') desc = `PUR Isolatie${pNum} ${pThick} cm`;
-                        else if (lang === 'en') desc = `PUR Insulation${pNum} ${pThick} cm`;
-                        else desc = `Isolation PUR${pNum} ${pThick} cm`;
+                        const pDetail = purMatch[2];
+                        if (lang === 'nl') desc = `PUR Isolatie${pNum} (${pDetail})`;
+                        else if (lang === 'en') desc = `PUR Insulation${pNum} (${pDetail.replace(/Forfait/i, 'Flat rate')})`;
+                        else desc = `Isolation PUR${pNum} (${pDetail})`;
                     }
                     if (/^Aspiration/i.test(desc)) desc = T.aspiration;
                     if (/^Nivellement/i.test(desc)) desc = T.nivellement;
@@ -449,8 +451,14 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
                         else if (lang === 'en') desc = `EPS Insulation${eNum} (${eText})`;
                         else desc = `Isolation EPS${eNum} (${eText})`;
                     }
-                    if (/^Transport/i.test(desc)) desc = 'Transport / Déplacement';
-                    if (/^Forfait$/i.test(desc)) desc = T.forfait || 'Forfait';
+                    if (/^Transport/i.test(desc)) {
+                        const kmMatch = desc.match(/\(([^)]+)\)/);
+                        desc = kmMatch ? `Transport / Déplacement (${kmMatch[1]})` : 'Transport / Déplacement';
+                    }
+                    if (/^Forfait(\s*\([^)]+\))?$/i.test(desc)) {
+                        const rangeMatch = desc.match(/\(([^)]+)\)/);
+                        desc = rangeMatch ? `${T.forfait || 'Forfait'} (${rangeMatch[1]})` : (T.forfait || 'Forfait');
+                    }
                     if (/Ajustement/i.test(desc)) desc = 'Forfait minimum chantier';
                 }
             }

@@ -494,3 +494,29 @@ def get_custom_clients(
     ).all()
     
     return [s[0] for s in settings]
+
+
+@router.get("/pricing-settings/simulate-50")
+def simulate_50_pricing_quotes(
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin)
+):
+    """100% READ-ONLY simulation of 50 edge-case quotes for team verification (0 DB writes)."""
+    from app.services.pricing_test_suite import run_50_quote_simulations
+
+    org_id = current_admin.organization_id
+    if not org_id and current_admin.is_super_admin:
+        from app.models import Organization
+        # Prefer Davide Chape org when SUPER_ADMIN accesses test suite
+        dc_org = db.query(Organization).filter(Organization.slug == "davidechape").first()
+        first_org = dc_org or db.query(Organization).first()
+        if first_org:
+            org_id = first_org.id
+
+    if not org_id:
+        raise HTTPException(status_code=400, detail="No organization assigned to admin")
+
+    try:
+        return run_50_quote_simulations(db, org_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))

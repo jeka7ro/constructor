@@ -34,7 +34,7 @@ export default function PublicCalculator() {
         site_address: '',
 
         // Multiple Surfaces
-        surfaces: [{ id: '1', label: 'Chape', surface: '', thickness: '', has_foil: false, has_mesh: false, has_duramint: true }],
+        surfaces: [{ id: '1', label: '', surface: '', thickness: '', has_foil: false, has_mesh: false, has_duramint: true }],
 
         // Legacy compatibility
         surface: '',
@@ -172,14 +172,18 @@ export default function PublicCalculator() {
         try {
             const domain = window.location.hostname;
             const urlSource = new URLSearchParams(window.location.search).get('source');
+            const normalizedSurfaces = (formData.surfaces || []).map((s, idx) => ({
+                ...s,
+                label: (s.label || '').trim() || (formData.surfaces.length > 1 ? `Chape ${idx + 1}` : 'Chape'),
+            }));
             const submitData = {
                 ...formData,
-                surfaces: formData.surfaces,
-                surface: formData.surface || (formData.surfaces?.[0]?.surface),
-                thickness: formData.thickness || (formData.surfaces?.[0]?.thickness),
-                has_foil: formData.surfaces?.[0]?.has_foil || formData.has_foil,
-                has_mesh: formData.surfaces?.[0]?.has_mesh || formData.has_mesh,
-                has_duramint: formData.surfaces?.[0]?.has_duramint || formData.has_duramint,
+                surfaces: normalizedSurfaces,
+                surface: formData.surface || (normalizedSurfaces?.[0]?.surface),
+                thickness: formData.thickness || (normalizedSurfaces?.[0]?.thickness),
+                has_foil: normalizedSurfaces?.[0]?.has_foil || formData.has_foil,
+                has_mesh: normalizedSurfaces?.[0]?.has_mesh || formData.has_mesh,
+                has_duramint: normalizedSurfaces?.[0]?.has_duramint || formData.has_duramint,
                 domain,
                 is_iframe: isIframe,
                 source: urlSource
@@ -758,10 +762,23 @@ export default function PublicCalculator() {
                                     </div>
                                 </div>
                                 <div>
-                                    <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.phone', 'Téléphone')}</label>
-                                    <input type="tel" required value={formData.client_phone}
-                                        onChange={e => setFormData({ ...formData, client_phone: e.target.value })}
-                                        className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-3 py-2.5 text-base focus:bg-white focus:border-yellow-400 outline-none transition-all" />
+                                    <label className={`block text-[11px] font-bold mb-1.5 uppercase ${errorField === 'client_phone' ? 'text-red-500' : 'text-slate-500'}`}>{t('clients.phone', 'Téléphone')}</label>
+                                    <input
+                                        type="tel"
+                                        inputMode="tel"
+                                        autoComplete="tel"
+                                        required
+                                        placeholder="+32 470 12 34 56"
+                                        pattern="^(\+|00)?[0-9\s\-\.\(\)\/]{8,20}$"
+                                        title={t('clients.phone_invalid', 'Veuillez entrer un numéro de téléphone valide (ex: +32 470 12 34 56)')}
+                                        value={formData.client_phone}
+                                        onChange={e => {
+                                            const sanitized = e.target.value.replace(/[^0-9+\s\-().\/]/g, '');
+                                            setFormData({ ...formData, client_phone: sanitized });
+                                            if (errorField === 'client_phone') { setErrorField(''); setError(''); }
+                                        }}
+                                        className={`w-full bg-slate-50 border-2 rounded-xl px-3 py-2.5 text-base focus:bg-white outline-none transition-all ${errorField === 'client_phone' ? 'border-red-400 text-red-600 focus:border-red-500 bg-red-50/30' : 'border-slate-100 focus:border-yellow-400 focus:invalid:border-red-400'}`}
+                                    />
                                 </div>
                                 <div>
                                     <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.email', 'Email')}</label>
@@ -784,8 +801,16 @@ export default function PublicCalculator() {
                                         {t('calculator.back', 'Retour')}
                                     </button>
                                     <button type="button" onClick={(e) => {
+                                        const phoneDigits = (formData.client_phone || '').replace(/\D/g, '');
+                                        if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+                                            setErrorField('client_phone');
+                                            setError(t('clients.phone_invalid', 'Veuillez entrer un numéro de téléphone valide (8 à 15 chiffres, ex: +32 470 12 34 56).'));
+                                            return;
+                                        }
                                         const form = e.target.closest('form');
                                         if (!form.checkValidity()) { form.reportValidity(); return; }
+                                        setErrorField('');
+                                        setError('');
                                         setStep(5);
                                     }} className="w-2/3 bg-yellow-400 hover:bg-yellow-500 text-slate-900 py-3 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 shadow-sm">
                                         {t('calculator.continue', 'Continuer')} <ChevronRight className="w-5 h-5" />
