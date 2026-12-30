@@ -213,9 +213,11 @@ const EmailLogs = () => {
                                     <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
                                 </div>
                             ) : (
-                                <div 
-                                    className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 email-preview-container"
-                                    dangerouslySetInnerHTML={{ __html: modalHtml }}
+                                <iframe
+                                    title={selectedLog.subject || 'Email preview'}
+                                    srcDoc={modalHtml || ''}
+                                    sandbox=""
+                                    className="w-full h-[65vh] bg-white rounded-xl shadow-sm border border-slate-200"
                                 />
                             )}
                         </div>

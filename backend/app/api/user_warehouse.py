@@ -294,6 +294,8 @@ def return_tool(
     ).first()
     if not db_item:
         raise HTTPException(status_code=404, detail="Articol negasit")
+    if body.quantity is None or body.quantity <= 0:
+        raise HTTPException(status_code=400, detail="Cantitatea consumată trebuie să fie mai mare decât 0.")
 
     if db_item.inventory_code:
         # SCULĂ UNICĂ — marcare ca predare în așteptare (admin trebuie să confirme)
@@ -304,7 +306,9 @@ def return_tool(
         return {"success": True, "pending": True, "message": "Predare trimisă spre confirmare admin"}
     else:
         # CONSUMABIL — returnare directă (fără confirmare admin)
-        qty = body.quantity or 1.0
+        qty = body.quantity if body.quantity is not None else 1.0
+        if qty <= 0:
+            raise HTTPException(status_code=400, detail="Cantitatea trebuie să fie mai mare decât 0.")
         returned_from_site = db_item.current_site_id
         tx = WarehouseTransaction(
             item_id=body.item_id,
@@ -334,14 +338,16 @@ def report_defective(
     ).first()
     if not db_item:
         raise HTTPException(status_code=404, detail="Articol negasit")
+    if body.quantity is None or body.quantity <= 0:
+        raise HTTPException(status_code=400, detail="Cantitatea consumată trebuie să fie mai mare decât 0.")
 
     if db_item.inventory_code:
         # PUNE ÎN AȘTEPTARE CONFIRMARE (Pending Return) cu mentiunea de defect
         db_item.pending_return = True
-        db_item.pending_return_by = current_user.id
+        db_item.pending_return_by_id = current_user.id
         db_item.pending_return_at = datetime.utcnow()
-        # Adaugam nota in denumire sau in notes ca adminul sa vada ca e defect
-        db_item.notes = (db_item.notes or "") + f" \n[RAPORTAT DEFECT DE {current_user.full_name} la {datetime.utcnow().strftime('%d.%m %H:%M')}]\nMotiv: {body.notes}"
+        defect_note = f"[RAPORTAT DEFECT DE {current_user.full_name} la {datetime.utcnow().strftime('%d.%m %H:%M')}] Motiv: {body.notes}"
+        db_item.description = f"{db_item.description or ''}\n{defect_note}".strip()
         db.commit()
         return {"success": True, "pending": True, "message": "Sculă raportată ca defectă. Așteaptă confirmarea adminului."}
     
@@ -367,6 +373,8 @@ def consume_item(
     
     if not db_item:
         raise HTTPException(status_code=404, detail="Articol negasit")
+    if body.quantity is None or body.quantity <= 0:
+        raise HTTPException(status_code=400, detail="Cantitatea consumată trebuie să fie mai mare decât 0.")
         
     db_tx = WarehouseTransaction(
         item_id=body.item_id,

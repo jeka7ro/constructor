@@ -421,7 +421,10 @@ def get_daily_compositions(
 ):
     """Get daily compositions for a team"""
     
-    team = db.query(Team).filter(Team.id == team_id).first()
+    team = db.query(Team).filter(
+        Team.id == team_id,
+        Team.organization_id == current_user.organization_id
+    ).first()
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
     
@@ -576,8 +579,12 @@ def get_team_status(
 ):
     """Get live status for all team members (who's working, on break, etc.)"""
     from app.models import Timesheet, TimesheetSegment, TimesheetLine, Role
+    from app.timezone import get_local_now, get_local_today
 
-    team = db.query(Team).filter(Team.id == team_id).first()
+    team = db.query(Team).filter(
+        Team.id == team_id,
+        Team.organization_id == current_user.organization_id
+    ).first()
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
 
@@ -587,8 +594,8 @@ def get_team_status(
         TeamMember.is_active == True
     ).all()
 
-    today = date.today()
-    now = datetime.utcnow()
+    today = get_local_today()
+    now = get_local_now()
     result = []
 
     for member, user in members_query:

@@ -219,12 +219,22 @@ async def lifespan(app: FastAPI):
     _scheduler_stop.set()
     print("👋 Shutting down Pontaj Digital API...")
 
+_IS_PRODUCTION = bool(
+    os.getenv("RAILWAY_ENVIRONMENT")
+    or os.getenv("RAILWAY_PROJECT_ID")
+    or os.getenv("RENDER")
+    or os.getenv("DISABLE_DOCS") == "1"
+)
+
 app = FastAPI(
     title="Pontaj Digital API",
     description="Enterprise Construction Timesheet System",
     version="1.0.0",
     lifespan=lifespan,
-    redirect_slashes=False
+    redirect_slashes=False,
+    docs_url=None if _IS_PRODUCTION else "/docs",
+    redoc_url=None if _IS_PRODUCTION else "/redoc",
+    openapi_url=None if _IS_PRODUCTION else "/openapi.json",
 )
 
 # CORS
@@ -243,13 +253,39 @@ from app.context import request_user_agent_ctx
 from app.services import watchdog as _watchdog
 from app.api.admin_auth import get_current_admin
 
+_PRIVATE_UPLOAD_PREFIXES = (
+    "/uploads/documents/",
+    "/api/uploads/documents/",
+    "/uploads/contracts/",
+    "/api/uploads/contracts/",
+    "/uploads/id_cards/",
+    "/api/uploads/id_cards/",
+    "/uploads/user_documents/",
+    "/api/uploads/user_documents/",
+    "/uploads/invoices/",
+    "/api/uploads/invoices/",
+    "/uploads/partner_attachments/",
+    "/api/uploads/partner_attachments/",
+)
+
 @app.middleware("http")
 async def capture_user_agent(request: Request, call_next):
+    from fastapi.responses import JSONResponse
+    req_path_lower = request.url.path.lower()
+    if any(req_path_lower.startswith(p) for p in _PRIVATE_UPLOAD_PREFIXES):
+        return JSONResponse(status_code=403, content={"detail": "Direct access to private documents is forbidden"})
+
     user_agent = request.headers.get("user-agent", "")
     token = request_user_agent_ctx.set(user_agent)
     _t0 = _keepalive_time.perf_counter()
     try:
         response = await call_next(request)
+        # Standard HTTP security headers (keeps iframe compatibility for public calculator/confirm embeds)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(self), geolocation=(self), microphone=()")
+        if request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         # Cache content-hashed Vite bundles aggressively in browsers so they aren't re-downloaded on every visit
         if request.url.path.startswith("/assets/") and response.status_code == 200:
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
@@ -328,8 +364,10 @@ _geocode_cache_lock = threading.Lock()
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 
 @app.get("/api/reverse-geocode")
-def reverse_geocode(lat: float, lon: float):
+def reverse_geocode(lat: float, lon: float, request: Request):
     """Proxy reverse geocoding to Google Maps (avoids browser CORS/referrer issues)"""
+    from app.services.rate_limiter import get_client_ip, check_rate_limit
+    check_rate_limit("maps_proxy", get_client_ip(request), limit=60, window_seconds=60)
     key = (round(lat, 3), round(lon, 3))
     now = _time.time()
     with _geocode_cache_lock:
@@ -369,8 +407,10 @@ _place_reverse_cache = {}
 _place_reverse_lock = threading.Lock()
 
 @app.get("/api/places/autocomplete")
-def places_autocomplete(input: str, types: str = None, lang: str = "ro"):
+def places_autocomplete(input: str, request: Request, types: str = None, lang: str = "ro"):
     """Proxy to Google Places Autocomplete API — no browser referrer restrictions with 24h cache"""
+    from app.services.rate_limiter import get_client_ip, check_rate_limit
+    check_rate_limit("maps_proxy", get_client_ip(request), limit=60, window_seconds=60)
     key = f"{input.strip().lower()}_{types}_{lang}"
     now = _time.time()
     with _places_cache_lock:
@@ -401,8 +441,10 @@ def places_autocomplete(input: str, types: str = None, lang: str = "ro"):
         return {"status": "ERROR", "predictions": [], "error": str(e)}
 
 @app.get("/api/places/details")
-def place_details(place_id: str, lang: str = "ro"):
+def place_details(place_id: str, request: Request, lang: str = "ro"):
     """Proxy to Google Place Details API — gets lat/lng for a place with permanent in-memory cache"""
+    from app.services.rate_limiter import get_client_ip, check_rate_limit
+    check_rate_limit("maps_proxy", get_client_ip(request), limit=60, window_seconds=60)
     if not place_id:
         return {"status": "ERROR", "error": "Missing place_id"}
     key = f"{place_id.strip()}_{lang}"
@@ -429,8 +471,10 @@ def place_details(place_id: str, lang: str = "ro"):
         return {"status": "ERROR", "error": str(e)}
 
 @app.get("/api/places/reverse")
-def place_reverse_geocode(lat: float, lng: float, lang: str = "ro"):
+def place_reverse_geocode(lat: float, lng: float, request: Request, lang: str = "ro"):
     """Proxy to Google Geocoding API — gets address from lat/lng with in-memory cache"""
+    from app.services.rate_limiter import get_client_ip, check_rate_limit
+    check_rate_limit("maps_proxy", get_client_ip(request), limit=60, window_seconds=60)
     key = (round(lat, 3), round(lng, 3), lang)
     with _place_reverse_lock:
         if key in _place_reverse_cache:
@@ -693,8 +737,8 @@ from app.storage import upload_file as storage_upload, get_content_type
 
 @app.post("/api/admin/upload-logo")
 async def upload_logo(file: UploadFile = File(...), current_admin: Admin = Depends(get_current_admin)):
-    """Upload organization logo"""
-    allowed = ('.jpg', '.jpeg', '.png', '.webp', '.svg', '.gif')
+    """Upload organization logo (raster images only to prevent same-origin SVG XSS)"""
+    allowed = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
     import os
     ext = os.path.splitext(file.filename)[1].lower()
     if ext not in allowed:
@@ -755,9 +799,14 @@ if frontend_dist.exists():
         # Files that must never be cached (SW, index.html)
         no_cache_files = {'sw.js', 'registerSW.js', 'index.html', 'manifest.webmanifest', 'workbox-8c29f6e4.js'}
         
-        # Try to serve the file directly first
-        file_path = frontend_dist / full_path
-        if full_path and file_path.exists() and file_path.is_file():
+        # Try to serve the file directly first (with strict path containment)
+        dist_root = frontend_dist.resolve()
+        file_path = (dist_root / full_path).resolve()
+        try:
+            is_inside = file_path.is_relative_to(dist_root)
+        except AttributeError:
+            is_inside = str(file_path).startswith(str(dist_root) + os.sep) or file_path == dist_root
+        if full_path and is_inside and file_path.exists() and file_path.is_file():
             headers = {}
             if full_path.split('/')[-1] in no_cache_files:
                 headers = {"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"}
@@ -767,6 +816,7 @@ if frontend_dist.exists():
         index_path = frontend_dist / "index.html"
         if index_path.exists():
             try:
+                import html as _html
                 host = request.headers.get("x-forwarded-host", request.headers.get("host", ""))
                 subdomain = host.split(".")[0].lower()
                 if ":" in subdomain:
@@ -780,19 +830,19 @@ if frontend_dist.exists():
                     html_content = f.read()
                     
                 if tenant:
-                    t_name = tenant.name or "Davide Chape"
+                    t_name = _html.escape(tenant.name or "Davide Chape", quote=True)
                     if tenant.slug == "davidechape":
                         t_desc = "Chape fluide, chape traditionnelle & isolation en Belgique"
                     else:
-                        t_desc = f"Portail & Gestion en ligne - {t_name}"
+                        t_desc = _html.escape(f"Portail & Gestion en ligne - {tenant.name or 'Davide Chape'}", quote=True)
 
                     # Replace title and OpenGraph title dynamically
-                    html_content = re.sub(r'<title>.*?</title>', f'<title>{t_name}</title>', html_content)
-                    html_content = re.sub(r'<meta property="og:title" content=".*?"\s*/?>', f'<meta property="og:title" content="{t_name}" />', html_content)
+                    html_content = re.sub(r'<title>.*?</title>', lambda _m: f'<title>{t_name}</title>', html_content)
+                    html_content = re.sub(r'<meta property="og:title" content=".*?"\s*/?>', lambda _m: f'<meta property="og:title" content="{t_name}" />', html_content)
                     
                     # Replace descriptions dynamically
-                    html_content = re.sub(r'<meta name="description" content=".*?"\s*/?>', f'<meta name="description" content="{t_desc}" />', html_content)
-                    html_content = re.sub(r'<meta property="og:description" content=".*?"\s*/?>', f'<meta property="og:description" content="{t_desc}" />', html_content)
+                    html_content = re.sub(r'<meta name="description" content=".*?"\s*/?>', lambda _m: f'<meta name="description" content="{t_desc}" />', html_content)
+                    html_content = re.sub(r'<meta property="og:description" content=".*?"\s*/?>', lambda _m: f'<meta property="og:description" content="{t_desc}" />', html_content)
                     
                     # Replace favicon & og:image dynamically
                     icon_url = tenant.favicon_url or tenant.logo_url
@@ -804,10 +854,11 @@ if frontend_dist.exists():
                             app_url = os.getenv("APP_URL", f"https://{host}")
                             icon_url = f"{app_url.rstrip('/')}/{icon_url.lstrip('/')}"
                         
+                        safe_icon_url = _html.escape(icon_url, quote=True)
                         mime_type = "image/svg+xml" if icon_url.endswith(".svg") else "image/png"
-                        html_content = re.sub(r'<link rel="icon"[^>]*>', f'<link rel="icon" type="{mime_type}" href="{icon_url}" />', html_content)
-                        html_content = re.sub(r'<link rel="apple-touch-icon"[^>]*>', f'<link rel="apple-touch-icon" href="{icon_url}" />', html_content)
-                        html_content = re.sub(r'<meta property="og:image" content=".*?"\s*/?>', f'<meta property="og:image" content="{icon_url}" />', html_content)
+                        html_content = re.sub(r'<link rel="icon"[^>]*>', lambda _m: f'<link rel="icon" type="{mime_type}" href="{safe_icon_url}" />', html_content)
+                        html_content = re.sub(r'<link rel="apple-touch-icon"[^>]*>', lambda _m: f'<link rel="apple-touch-icon" href="{safe_icon_url}" />', html_content)
+                        html_content = re.sub(r'<meta property="og:image" content=".*?"\s*/?>', lambda _m: f'<meta property="og:image" content="{safe_icon_url}" />', html_content)
                         
                 return HTMLResponse(content=html_content, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
             except Exception as e:

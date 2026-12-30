@@ -320,15 +320,18 @@ def update_partner_work_order(
     partner: Admin = Depends(get_current_partner),
     db: Session = Depends(get_db)
 ):
-    """Update a work order — only if it belongs to this partner"""
+    """Update a work order — only if it belongs to this partner and is not locked/invoiced"""
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
         WorkOrder.organization_id == partner.organization_id,
-        WorkOrder.client_id == partner.client_id
+        WorkOrder.client_id == partner.client_id,
+        WorkOrder.source_system == "partner"
     ).first()
     
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
+    if wo.is_invoiced or wo.status in ("in_progress", "completed", "done", "deleted"):
+        raise HTTPException(status_code=400, detail="Impossible de modifier une commande déjà en cours, terminée ou facturée.")
     
     if payload.site_address is not None:
         wo.site_address = payload.site_address
@@ -359,6 +362,15 @@ def update_partner_work_order(
         if payload.assigned_team_id == "":
             wo.assigned_team_id = None
         else:
+            team_obj = db.query(Team).filter(
+                Team.id == payload.assigned_team_id,
+                Team.organization_id == partner.organization_id
+            ).first()
+            if not team_obj:
+                raise HTTPException(status_code=400, detail="Invalid team for this organization")
+            allowed_teams = getattr(partner, "allowed_team_ids", None)
+            if isinstance(allowed_teams, list) and len(allowed_teams) > 0 and str(team_obj.id) not in [str(x) for x in allowed_teams]:
+                raise HTTPException(status_code=403, detail="Team not allowed for this partner")
             wo.assigned_team_id = payload.assigned_team_id
             
     if payload.duration_days is not None:
@@ -367,7 +379,7 @@ def update_partner_work_order(
     if payload.start_time is not None:
         wo.start_time = payload.start_time
         
-    if payload.status is not None:
+    if payload.status is not None and payload.status in ("pending", "planning", "cancelled"):
         wo.status = payload.status
     
     # Rebuild volumes if surfaces provided
@@ -406,15 +418,18 @@ def delete_partner_work_order(
     partner: Admin = Depends(get_current_partner),
     db: Session = Depends(get_db)
 ):
-    """Delete a work order — only if it belongs to this partner"""
+    """Delete a work order — only if it belongs to this partner and is not locked/invoiced"""
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
         WorkOrder.organization_id == partner.organization_id,
-        WorkOrder.client_id == partner.client_id
+        WorkOrder.client_id == partner.client_id,
+        WorkOrder.source_system == "partner"
     ).first()
     
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
+    if wo.is_invoiced or wo.status in ("in_progress", "completed", "done"):
+        raise HTTPException(status_code=400, detail="Impossible de supprimer une commande déjà en cours, terminée ou facturée.")
     
     # Audit before deletion
     from app.services.audit_service import log_audit
@@ -462,7 +477,8 @@ async def upload_partner_attachment(
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
         WorkOrder.organization_id == partner.organization_id,
-        WorkOrder.client_id == partner.client_id
+        WorkOrder.client_id == partner.client_id,
+        WorkOrder.source_system == "partner"
     ).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
@@ -522,7 +538,8 @@ def list_partner_attachments(
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
         WorkOrder.organization_id == partner.organization_id,
-        WorkOrder.client_id == partner.client_id
+        WorkOrder.client_id == partner.client_id,
+        WorkOrder.source_system == "partner"
     ).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
@@ -555,7 +572,8 @@ def delete_partner_attachment(
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
         WorkOrder.organization_id == partner.organization_id,
-        WorkOrder.client_id == partner.client_id
+        WorkOrder.client_id == partner.client_id,
+        WorkOrder.source_system == "partner"
     ).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
@@ -597,7 +615,8 @@ def get_partner_work_order_messages(
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
         WorkOrder.organization_id == partner.organization_id,
-        WorkOrder.client_id == partner.client_id
+        WorkOrder.client_id == partner.client_id,
+        WorkOrder.source_system == "partner"
     ).first()
     
     if not wo:
@@ -614,6 +633,7 @@ def get_partner_work_order_messages(
             "sender": m.sender,
             "sender_name": m.sender_name,
             "message": m.message,
+            "translations": m.translations or {},
             "created_at": (m.created_at.isoformat() + "Z") if m.created_at else "",
             "attachments": m.attachments or []
         } for m in messages
@@ -630,7 +650,8 @@ def post_partner_work_order_message(
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
         WorkOrder.organization_id == partner.organization_id,
-        WorkOrder.client_id == partner.client_id
+        WorkOrder.client_id == partner.client_id,
+        WorkOrder.source_system == "partner"
     ).first()
     
     if not wo:
@@ -640,7 +661,7 @@ def post_partner_work_order_message(
         raise HTTPException(status_code=403, detail="Chat is closed")
         
     client = db.query(Client).filter(Client.id == partner.client_id).first()
-    sender_name = client.name if client else partner.name
+    sender_name = client.name if client else (partner.full_name or "Partenaire")
 
     translations = {}
     

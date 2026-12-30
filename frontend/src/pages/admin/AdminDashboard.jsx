@@ -10,7 +10,6 @@ import HeaderNotifications from '../../components/HeaderNotifications'
 import HeaderDynamicIsland from '../../components/HeaderDynamicIsland'
 import GlobalSearch from '../../components/GlobalSearch'
 import HeaderWeatherPopover, {
-    SevereWeatherPopup,
     fetchDetailedForecast,
     detectSevereWeatherAlerts,
     buildTestSevereWeatherAlerts,
@@ -167,7 +166,7 @@ export default function AdminDashboard() {
     const [detailedForecast, setDetailedForecast] = useState(null)
     const [loadingForecast, setLoadingForecast] = useState(false)
     const [severeWeatherAlerts, setSevereWeatherAlerts] = useState([])
-    const [showSevereWeatherPopup, setShowSevereWeatherPopup] = useState(false)
+    const [weatherAlertTriggerId, setWeatherAlertTriggerId] = useState(0)
 
     const fetchUserLocationWeather = useCallback(async (forceGpsPrompt = false) => {
         // Hard 15-minute cache guard: never re-fetch on reload/remount when fresh coords + weather exist
@@ -770,10 +769,9 @@ export default function AdminDashboard() {
                     if (alerts.length > 0) {
                         const fp = getAlertFingerprint(alerts)
                         if (!isAlertDismissed(fp)) {
-                            setShowSevereWeatherPopup(true)
+                            dismissAlertFingerprint(fp)
+                            setWeatherAlertTriggerId((n) => n + 1)
                         }
-                    } else {
-                        setShowSevereWeatherPopup(false)
                     }
                 }
             }
@@ -793,20 +791,14 @@ export default function AdminDashboard() {
         if (!testKind) return
         const mockAlerts = buildTestSevereWeatherAlerts(testKind === '1' || testKind === 'true' ? 'frost' : testKind)
         setSevereWeatherAlerts(mockAlerts)
-        setShowSevereWeatherPopup(true)
+        setWeatherAlertTriggerId((n) => n + 1)
     }, [location.search])
 
     const handleToggleWeatherPopover = () => {
         const nextOpen = !weatherPopoverOpen
         setWeatherPopoverOpen(nextOpen)
-        if (nextOpen) {
-            if (showSevereWeatherPopup) {
-                dismissAlertFingerprint(getAlertFingerprint(severeWeatherAlerts))
-                setShowSevereWeatherPopup(false)
-            }
-            if (!detailedForecast) {
-                void loadDetailedWeather(false)
-            }
+        if (nextOpen && !detailedForecast) {
+            void loadDetailedWeather(false)
         }
     }
 
@@ -817,12 +809,10 @@ export default function AdminDashboard() {
 
     const handleDismissSevereWeather = () => {
         dismissAlertFingerprint(getAlertFingerprint(severeWeatherAlerts))
-        setShowSevereWeatherPopup(false)
     }
 
     const handleViewSevereWeatherForecast = () => {
         dismissAlertFingerprint(getAlertFingerprint(severeWeatherAlerts))
-        setShowSevereWeatherPopup(false)
         setWeatherPopoverOpen(true)
     }
 
@@ -1042,7 +1032,13 @@ export default function AdminDashboard() {
                     {/* Apple Dynamic Island — Starts as compact icon, expands to broadcast latest notifications, then retracts back to icon */}
                     {(isScreeds || currentSubdomain) && (
                         <div className="flex flex-1 items-center justify-center px-1.5 md:px-4 min-w-0 z-50">
-                            <HeaderDynamicIsland />
+                            <HeaderDynamicIsland
+                                severeWeatherAlerts={severeWeatherAlerts}
+                                weatherCity={userWeather?.city}
+                                weatherAlertTriggerId={weatherAlertTriggerId}
+                                onOpenWeatherForecast={handleViewSevereWeatherForecast}
+                                onDismissWeatherAlert={handleDismissSevereWeather}
+                            />
                         </div>
                     )}
 
@@ -1543,15 +1539,6 @@ export default function AdminDashboard() {
                 onClose={() => setWeatherPopoverOpen(false)}
                 onRefreshGps={handleRefreshWeatherGps}
             />
-
-            {showSevereWeatherPopup && !weatherPopoverOpen && (
-                <SevereWeatherPopup
-                    alerts={severeWeatherAlerts}
-                    city={userWeather?.city}
-                    onViewForecast={handleViewSevereWeatherForecast}
-                    onDismiss={handleDismissSevereWeather}
-                />
-            )}
         </div>
     )
 }

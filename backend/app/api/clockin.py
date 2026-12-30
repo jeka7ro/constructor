@@ -14,7 +14,7 @@ from app.timezone import get_local_now, get_local_today
 from app.database import get_db
 from app.models import User, ConstructionSite, Timesheet, TimesheetSegment, GeofencePause, Role, TimesheetLine, Activity, WorkOrder
 from app.api.auth import get_current_user
-from app.api.admin_auth import get_current_admin
+from app.api.admin_auth import get_current_admin, get_current_admin_or_user
 
 router = APIRouter()
 
@@ -34,8 +34,8 @@ class ClockOutRequest(BaseModel):
 
 
 class BreakRequest(BaseModel):
-    latitude: float
-    longitude: float
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
 
 
 class LocationPingRequest(BaseModel):
@@ -126,8 +126,19 @@ def clock_in(
 ):
     """Start a new work shift with GPS verification"""
     
-    # Check if user already has an active shift
+    # Check if user already has an active or finalized timesheet today
     today = get_local_today()
+    finalized_today = db.query(Timesheet).filter(
+        Timesheet.owner_user_id == current_user.id,
+        Timesheet.date == today,
+        Timesheet.status.in_(["SUBMITTED", "APPROVED"])
+    ).first()
+    if finalized_today:
+        raise HTTPException(
+            status_code=400,
+            detail="Pontajul pentru astăzi a fost deja trimis sau aprobat."
+        )
+
     active_timesheet = db.query(Timesheet).filter(
         Timesheet.owner_user_id == current_user.id,
         Timesheet.date == today,
@@ -883,8 +894,12 @@ def cleanup_zombie_segments(
     
     d = date.fromisoformat(target_date) if target_date else get_local_today()
     
-    # Find all timesheets for this date
-    timesheets = db.query(Timesheet).filter(Timesheet.date == d).all()
+    # Find only DRAFT timesheets for this date within the current user's organization
+    timesheets = db.query(Timesheet).filter(
+        Timesheet.date == d,
+        Timesheet.organization_id == current_user.organization_id,
+        Timesheet.status == "DRAFT",
+    ).all()
     
     deleted = 0
     for ts in timesheets:
@@ -1046,7 +1061,8 @@ def get_flespi_distances(token):
 
 @router.get("/admin/vehicles/live")
 def get_live_vehicles(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_actor = Depends(get_current_admin_or_user),
 ):
     """Admin citeste ultima pozitie GPS a tuturor userilor activi (vazuti in ultimele 10 min)."""
     from sqlalchemy import text as sqlt
@@ -1447,6 +1463,7 @@ def _compute_belgian_truck_limit(tags: dict) -> tuple[Optional[int], Optional[in
 def get_vehicle_road_speed_limit(
     lat: float,
     lng: float,
+    current_actor = Depends(get_current_admin_or_user),
 ):
     """
     Lightweight, zero-DB, in-memory cached lookup of the Belgian legal truck (>7.5T)
@@ -1554,7 +1571,10 @@ def get_vehicle_road_speed_limit(
 
 
 @router.get("/admin/work-orders/today-presence")
-def get_today_work_orders_gps_presence(db: Session = Depends(get_db)):
+def get_today_work_orders_gps_presence(
+    db: Session = Depends(get_db),
+    current_admin = Depends(get_current_admin),
+):
     """
     Ultra-lightweight endpoint (~300 bytes) for the Planning Calendar (TODAY only).
     Returns live GPS en_route (decreasing km), arrival ('at_site' -> green Live dot)

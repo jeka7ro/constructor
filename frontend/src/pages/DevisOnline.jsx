@@ -144,8 +144,9 @@ export default function DevisOnline() {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (submitting) return;
         setError('');
-        if (formData.honeypot) return;
+        if (formData.honeypot || formData.b_name) return;
         const isIsolationOnly = formData.service_category === 'isolation';
         const activeSurfaces = isIsolationOnly ? [] : (formData.surfaces || []);
         const activeIsolations = isIsolationOnly ? (formData.isolations || []) : [];
@@ -177,7 +178,16 @@ export default function DevisOnline() {
                 } else if (activeIsolations.length > 1) {
                     lbl = `${lbl} ${idx + 1}`;
                 }
-                return { ...iso, label: lbl };
+                return {
+                    ...iso,
+                    label: lbl,
+                    ...(iso.type === 'pur' ? {
+                        isolation_pur_aspiration: Boolean(iso.isolation_pur_aspiration || config?.pricing?.is_pur_aspiration_mandatory),
+                        isolation_pur_niveller: Boolean(iso.isolation_pur_niveller || config?.pricing?.is_pur_niveller_mandatory),
+                        isolation_pur_poncage: Boolean(iso.isolation_pur_poncage || config?.pricing?.is_pur_poncage_mandatory),
+                        isolation_pur_protection: Boolean(iso.isolation_pur_protection || config?.pricing?.is_pur_protection_mandatory),
+                    } : {})
+                };
             });
             const submitData = { 
                 ...formData, 
@@ -216,46 +226,6 @@ export default function DevisOnline() {
                         });
                     } catch (err) { console.error('Failed to upload photos', err); }
                 }
-                // Webhook n8n — fires AFTER backend so we have the token & signing_url
-                try {
-                    const signingUrl = `https://${domain}/public/proforma/${res.data.token}?lang=${chosenLang}`;
-                    await axios.post('https://n8n-uk6n.onrender.com/webhook/davide-chape-form', {
-                        first_name: formData.client_first_name,
-                        last_name: formData.client_last_name,
-                        email: formData.client_email,
-                        phone: formData.client_phone,
-                        client_language: chosenLang,
-                        company_name: formData.client_company_name,
-                        client_type: formData.client_type,
-                        surfaces: labeledSurfaces,
-                        isolations: labeledIsolations,
-                        // Legacy compatibility
-                        surface: formData.surface || (formData.surfaces?.[0]?.surface),
-                        thickness: formData.thickness || (formData.surfaces?.[0]?.thickness),
-                        work_type: formData.work_type,
-                        site_address: formData.site_address,
-                        approximate_date: formData.approximate_date,
-                        has_foil: formData.surfaces?.[0]?.has_foil || formData.has_foil,
-                        has_mesh: formData.surfaces?.[0]?.has_mesh || formData.has_mesh,
-                        has_duramint: formData.surfaces?.[0]?.has_duramint || formData.has_duramint,
-                        needs_isolation: formData.isolations?.length > 0 || formData.needs_isolation,
-                        isolation_type: formData.isolations?.[0]?.type || formData.isolation_type,
-                        isolation_surface: formData.isolations?.[0]?.surface || formData.isolation_surface,
-                        isolation_thickness: formData.isolations?.[0]?.thickness || formData.isolation_thickness,
-                        source_domain: domain,
-                        is_iframe: false,
-                        submitted_at: new Date().toISOString(),
-                        signing_url: signingUrl,
-                        pricing_details: {
-                            base_price_sqm: config?.pricing?.base_price_sqm || 0,
-                            extra_thickness_price_per_cm: config?.pricing?.extra_thickness_price_per_cm || 0,
-                            plastic_foil_price_sqm: config?.pricing?.plastic_foil_price_sqm || 0,
-                            metal_mesh_price_sqm: config?.pricing?.metal_mesh_price_sqm || 0,
-                            estimated_total_incl_vat: calculateEstimatedPrice(),
-                            vat_rate: formData.client_type === 'juridica' ? config?.pricing?.vat_legal_entity : (formData.work_type === 'repair' ? config?.pricing?.vat_physical_repair : config?.pricing?.vat_physical_new)
-                        }
-                    });
-                } catch (webhookErr) { console.error('Webhook n8n failed:', webhookErr); }
                 navigate(`/public/proforma/${res.data.token}?lang=${chosenLang}`);
             }
         } catch (err) {

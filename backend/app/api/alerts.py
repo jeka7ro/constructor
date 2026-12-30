@@ -7,6 +7,7 @@ from datetime import datetime
 from app.database import get_db
 from app.models import User, Alert, AlertAcknowledgement, ConstructionSite, Admin
 from app.api.auth import get_current_user
+from app.api.admin_auth import get_current_admin
 
 # Note: In a real app, Admin auth would be separate, but here we assume Admin calls are secured differently or we use a simple check.
 # For simplicity in this demo, we'll allow creating alerts without strict admin token validation (or assume it's handled via a middleware/dependency not fully defined here).
@@ -33,14 +34,15 @@ class AlertResponse(BaseModel):
 @router.post("/", response_model=AlertResponse)
 def create_alert(
     alert_in: AlertCreate,
-    db: Session = Depends(get_db)
-    # Ideally: current_admin: Admin = Depends(get_current_admin)
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin)
 ):
     """
     Create a new alert (Admin only)
     """
-    # Hardcoded organization ID for this prototype or fetch from admin context
-    org_id = db.query(Admin).first().organization_id
+    org_id = current_admin.organization_id
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context required")
     
     new_alert = Alert(
         organization_id=org_id,
@@ -48,8 +50,8 @@ def create_alert(
         target_type=alert_in.target_type,
         target_id=alert_in.target_id,
         expires_at=alert_in.expires_at,
-        is_active=True
-        # author_id=current_admin.id
+        is_active=True,
+        author_id=current_admin.id
     )
     db.add(new_alert)
     db.commit()
@@ -58,14 +60,15 @@ def create_alert(
 
 @router.get("/all", response_model=List[AlertResponse])
 def get_all_alerts(
-    db: Session = Depends(get_db)
-    # Ideally: current_admin: Admin = Depends(get_current_admin)
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin)
 ):
     """
     Get all alerts for the organization (Admin view).
     """
-    # Hardcoded organization ID for this prototype or fetch from admin context
-    org_id = db.query(Admin).first().organization_id
+    org_id = current_admin.organization_id
+    if not org_id:
+        return []
     alerts = db.query(Alert).filter(Alert.organization_id == org_id).order_by(Alert.created_at.desc()).all()
     return alerts
 

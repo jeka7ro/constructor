@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useAdminStore } from '../../store/adminStore'
 import { useUIStore } from '../../store/uiStore'
 import { useTranslation } from 'react-i18next'
+import apiClient from '../../lib/api'
 import DataTable from '../../components/DataTable'
 import {
     Users, Plus, Search, Trash2, Edit3, Building2,
@@ -35,17 +36,24 @@ export default function TeamsManagement() {
     const [expandedTeam, setExpandedTeam] = useState(null)
 
     const api = useCallback(async (url, opts = {}) => {
-        const r = await fetch(`/api${url}`, {
-            ...opts,
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...opts.headers },
-        })
-        if (!r.ok) {
-            const text = await r.text()
-            try { throw new Error(JSON.parse(text).detail || 'Eroare') }
-            catch (e) { throw new Error(text || 'Eroare') }
+        const method = (opts.method || 'GET').toLowerCase()
+        let data = undefined
+        if (opts.body !== undefined) {
+            data = typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body
         }
-        return r.json()
-    }, [token])
+        try {
+            const res = await apiClient({
+                url,
+                method,
+                data,
+                headers: opts.headers,
+            })
+            return res.data
+        } catch (err) {
+            const detail = err?.response?.data?.detail
+            throw new Error(typeof detail === 'string' ? detail : (err?.message || 'Eroare'))
+        }
+    }, [])
 
     const fetchTeams = useCallback(async () => {
         try {

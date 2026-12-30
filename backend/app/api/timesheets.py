@@ -73,18 +73,22 @@ def get_approver_for_user(db: Session, user: User):
             User.is_active == True
         ).first()
 
-def can_approve_timesheet(approver: User, timesheet: Timesheet, db: Session):
-    """Check if approver can approve this timesheet"""
+def can_approve_timesheet(approver, timesheet: Timesheet, db: Session):
+    """Check if approver (Admin or User manager) can approve this timesheet"""
+    from app.models import Admin as AdminModel
     owner = timesheet.owner_user
-    
-    # Site Manager can approve Team Lead timesheets
+    if isinstance(approver, AdminModel):
+        if approver.organization_id and owner and owner.organization_id != approver.organization_id:
+            return False
+        return True
+    if not owner or not getattr(approver, "role", None) or not getattr(owner, "role", None):
+        return False
+    if approver.organization_id != owner.organization_id:
+        return False
     if approver.role.code == "SITE_MANAGER" and owner.role.code == "TEAM_LEAD":
         return True
-    
-    # Team Lead can approve Worker timesheets
     if approver.role.code == "TEAM_LEAD" and owner.role.code == "WORKER":
         return True
-    
     return False
 
 # ============================================================================
@@ -262,6 +266,10 @@ def create_timesheet(
     # Create segment
     check_in_dt = datetime.strptime(f"{data.date} {data.check_in}", "%Y-%m-%d %H:%M")
     check_out_dt = datetime.strptime(f"{data.date} {data.check_out}", "%Y-%m-%d %H:%M")
+    if check_out_dt <= check_in_dt:
+        raise HTTPException(status_code=400, detail="Check-out time must be after check-in time")
+    if data.break_duration is not None and data.break_duration < 0:
+        raise HTTPException(status_code=400, detail="Break duration cannot be negative")
     
     segment = TimesheetSegment(
         timesheet_id=timesheet.id,
@@ -332,6 +340,8 @@ def update_timesheet(
     ).first()
     
     if segment:
+        if data.break_duration is not None and data.break_duration < 0:
+            raise HTTPException(status_code=400, detail="Break duration cannot be negative")
         if data.check_in:
             segment.check_in_time = datetime.strptime(
                 f"{timesheet.date.isoformat()} {data.check_in}", "%Y-%m-%d %H:%M"
@@ -340,6 +350,8 @@ def update_timesheet(
             segment.check_out_time = datetime.strptime(
                 f"{timesheet.date.isoformat()} {data.check_out}", "%Y-%m-%d %H:%M"
             )
+        if segment.check_in_time and segment.check_out_time and segment.check_out_time <= segment.check_in_time:
+            raise HTTPException(status_code=400, detail="Check-out time must be after check-in time")
         if data.break_duration is not None:
             if data.break_duration > 0:
                 break_start = datetime.strptime(f"{timesheet.date.isoformat()} 12:00", "%Y-%m-%d %H:%M")
@@ -439,8 +451,10 @@ def list_pending_timesheets(
     db: Session = Depends(get_db),
     current_admin: Admin = Depends(get_current_admin)
 ):
-    """List pending timesheets for approval (admin sees all)"""
-    query = db.query(Timesheet)
+    """List pending timesheets for approval (scoped to organization)"""
+    query = db.query(Timesheet).filter(
+        Timesheet.organization_id == current_admin.organization_id
+    )
     if status:
         query = query.filter(Timesheet.status == status)
     
@@ -519,7 +533,8 @@ def approve_timesheet(
     
     timesheet.status = "APPROVED"
     timesheet.locked_at = datetime.utcnow()
-    timesheet.locked_by_user_id = current_user.id
+    if isinstance(current_user, User):
+        timesheet.locked_by_user_id = current_user.id
     
     db.commit()
     
@@ -552,7 +567,8 @@ def reject_timesheet(
     timesheet.status = "DRAFT"  # Return to draft for editing
     timesheet.unlock_reason = action.reason or "Rejected by manager"
     timesheet.unlocked_at = datetime.utcnow()
-    timesheet.unlocked_by_user_id = current_user.id
+    if isinstance(current_user, User):
+        timesheet.unlocked_by_user_id = current_user.id
     
     db.commit()
     
@@ -576,6 +592,7 @@ def get_timesheet_stats(
     
     # Count all timesheets today
     ts_query = db.query(Timesheet).filter(
+        Timesheet.organization_id == current_admin.organization_id,
         Timesheet.date == today,
         Timesheet.owner_type == "USER"
     )
@@ -585,6 +602,7 @@ def get_timesheet_stats(
     
     # Total hours this week — BULK fetch
     week_ts_query = db.query(Timesheet).filter(
+        Timesheet.organization_id == current_admin.organization_id,
         Timesheet.date >= week_start,
         Timesheet.owner_type == "USER"
     )
@@ -607,8 +625,13 @@ def get_timesheet_stats(
                 hours -= (break_end - seg.break_start_time).total_seconds() / 3600
             total_hours_week += max(0, hours)
     
-    total_users = db.query(func.count(User.id)).filter(User.is_active == True).scalar()
-    total_sites = db.query(func.count(ConstructionSite.id)).scalar()
+    total_users = db.query(func.count(User.id)).filter(
+        User.organization_id == current_admin.organization_id,
+        User.is_active == True
+    ).scalar()
+    total_sites = db.query(func.count(ConstructionSite.id)).filter(
+        ConstructionSite.organization_id == current_admin.organization_id
+    ).scalar()
     
     return {
         "pending": today_count,
@@ -635,6 +658,7 @@ def get_dashboard_stats(
     # ── Bulk Fetch Last 7 Days ──
     start_date = today - timedelta(days=6)
     ts_query = db.query(Timesheet).filter(
+        Timesheet.organization_id == current_admin.organization_id,
         Timesheet.date >= start_date,
         Timesheet.date <= today,
         Timesheet.owner_type == "USER"
@@ -772,6 +796,7 @@ def get_active_workers(
     
     # ── BULK FETCH 1: All timesheets for the date ──
     ts_query = db.query(Timesheet).filter(
+        Timesheet.organization_id == current_admin.organization_id,
         Timesheet.date == query_date,
         Timesheet.owner_type == "USER"
     )
@@ -988,7 +1013,10 @@ def get_worker_history(
     """Get a worker's personal info and full timesheet history"""
     from app.models import Role
     
-    worker = db.query(User).filter(User.id == worker_id).first()
+    worker = db.query(User).filter(
+        User.id == worker_id,
+        User.organization_id == current_admin.organization_id
+    ).first()
     if not worker:
         raise HTTPException(status_code=404, detail="Worker not found")
     
@@ -1619,6 +1647,7 @@ def get_notification_feed(
     
     # ── Bulk fetch all data in 4 queries ──
     today_timesheets = db.query(Timesheet).filter(
+        Timesheet.organization_id == current_admin.organization_id,
         Timesheet.date == today,
         Timesheet.owner_type == "USER"
     ).all()
@@ -1741,6 +1770,7 @@ def export_timesheets_excel(
     end = date.fromisoformat(date_to) if date_to else today
 
     ts_query = db.query(Timesheet).filter(
+        Timesheet.organization_id == current_admin.organization_id,
         Timesheet.date >= start,
         Timesheet.date <= end,
         Timesheet.owner_type == "USER"

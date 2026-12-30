@@ -43,7 +43,9 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             "surface": float(payload.get('surface', 0)),
             "thickness": float(payload.get('thickness', 0)),
             "has_foil": payload.get('has_foil', False),
-            "has_mesh": payload.get('has_mesh', False)
+            "has_mesh": payload.get('has_mesh', False),
+            "has_fiber": payload.get('has_fiber', False),
+            "has_duramint": payload.get('has_duramint', False),
         }]
         
     total_surface = sum(float(s.get('surface', 0)) for s in surfaces_data)
@@ -101,20 +103,29 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
             extra_cost += extra_thick * extra_price * s_area
             items.append({'label': f'{lbl_prefix}Épaisseur Extra (+{extra_thick:g} cm · {s_area:g} m² × {s_thick:g} cm)', 'quantity': s_area, 'unit': 'm²', 'price': extra_thick * extra_price, 'total': extra_thick * extra_price * s_area})
         
+        def _opt_qty(custom_val, fallback):
+            try:
+                v = float(custom_val)
+                return min(fallback, v) if v > 0 else fallback
+            except (TypeError, ValueError):
+                return fallback
+
         if s.get('has_foil'):
             foil_rate = float(pricing.get('plastic_foil_price_sqm', 1.2))
-            foil_cost += foil_rate * s_area
-            items.append({'label': f'{lbl_prefix}Folie', 'quantity': s_area, 'unit': 'm²', 'price': foil_rate, 'total': foil_rate * s_area})
+            q = _opt_qty(s.get('foil_surface'), s_area)
+            foil_cost += foil_rate * q
+            items.append({'label': f'{lbl_prefix}Film plastique', 'quantity': q, 'unit': 'm²', 'price': foil_rate, 'total': foil_rate * q})
             
         if s.get('has_mesh'):
             mesh_rate = float(pricing.get('metal_mesh_price_sqm', 2.5))
-            mesh_cost += mesh_rate * s_area
-            items.append({'label': f'{lbl_prefix}Plasă', 'quantity': s_area, 'unit': 'm²', 'price': mesh_rate, 'total': mesh_rate * s_area})
+            q = _opt_qty(s.get('mesh_surface'), s_area)
+            mesh_cost += mesh_rate * q
+            items.append({'label': f'{lbl_prefix}Treillis métallique', 'quantity': q, 'unit': 'm²', 'price': mesh_rate, 'total': mesh_rate * q})
             
-        if fiber_rate > 0:
-            if s.get('has_fiber') or s.get('has_duramint'):
-                fiber_cost += fiber_rate * s_area
-                items.append({'label': f'{lbl_prefix}Fibră / Duramint', 'quantity': s_area, 'unit': 'm²', 'price': fiber_rate, 'total': fiber_rate * s_area})
+        if s.get('has_fiber') or s.get('has_duramint'):
+            q = _opt_qty(s.get('fiber_surface'), s_area)
+            fiber_cost += fiber_rate * q
+            items.append({'label': f'{lbl_prefix}Fibre / Duramint', 'quantity': q, 'unit': 'm²', 'price': fiber_rate, 'total': fiber_rate * q})
 
     # 4. Thresholds Cost
     hidden_extra = 0.0
@@ -219,23 +230,36 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
                         'total': pur_calc["total"],
                     })
             
-            # Options PUR (added per m² on top of base / forfait; 0 valid for preferential clients)
-            if iso.get('pur_aspiration') or iso.get('isolation_pur_aspiration') or payload.get('isolation_pur_aspiration'):
+            # Options PUR (added per m² on top of base / forfait; 0 valid for preferential clients; supports custom partial m² per option)
+            # Only fallback to top-level payload flags on single-zone payloads to prevent zone 1 bleeding into zone 2+
+            single_pur = (pur_count <= 1)
+            def _pur_opt_qty(custom_val):
+                try:
+                    v = float(custom_val)
+                    return min(iso_surface, v) if v > 0 else iso_surface
+                except (TypeError, ValueError):
+                    return iso_surface
+
+            if iso.get('pur_aspiration') or iso.get('isolation_pur_aspiration') or (single_pur and payload.get('isolation_pur_aspiration')) or (iso.get('pur_aspiration') is not False and pricing.get('is_pur_aspiration_mandatory')):
                 val = get_pur_option_price(pricing, 'pur_opt_aspiration')
-                iso_pur_opt_total += val * iso_surface
-                items.append({'label': f'Nettoyage ({pur_lbl})' if pur_count > 1 else 'Nettoyage PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
-            if iso.get('pur_niveller') or iso.get('isolation_pur_niveller') or payload.get('isolation_pur_niveller'):
+                q = _pur_opt_qty(iso.get('pur_aspiration_surface'))
+                iso_pur_opt_total += val * q
+                items.append({'label': f'Nettoyage ({pur_lbl})' if pur_count > 1 else 'Nettoyage PUR', 'quantity': q, 'unit': 'm²', 'price': val, 'total': val * q})
+            if iso.get('pur_niveller') or iso.get('isolation_pur_niveller') or (single_pur and payload.get('isolation_pur_niveller')) or (iso.get('pur_niveller') is not False and pricing.get('is_pur_niveller_mandatory')):
                 val = get_pur_option_price(pricing, 'pur_opt_niveller')
-                iso_pur_opt_total += val * iso_surface
-                items.append({'label': f'Projection PUR au laser ({pur_lbl})' if pur_count > 1 else 'Projection PUR au laser', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
-            if iso.get('pur_poncage') or iso.get('isolation_pur_poncage') or payload.get('isolation_pur_poncage'):
+                q = _pur_opt_qty(iso.get('pur_niveller_surface'))
+                iso_pur_opt_total += val * q
+                items.append({'label': f'Projection PUR au laser ({pur_lbl})' if pur_count > 1 else 'Projection PUR au laser', 'quantity': q, 'unit': 'm²', 'price': val, 'total': val * q})
+            if iso.get('pur_poncage') or iso.get('isolation_pur_poncage') or (single_pur and payload.get('isolation_pur_poncage')) or (iso.get('pur_poncage') is not False and pricing.get('is_pur_poncage_mandatory')):
                 val = get_pur_option_price(pricing, 'pur_opt_poncage')
-                iso_pur_opt_total += val * iso_surface
-                items.append({'label': f'Rabotage ({pur_lbl})' if pur_count > 1 else 'Rabotage PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
-            if iso.get('pur_protection') or iso.get('isolation_pur_protection') or payload.get('isolation_pur_protection'):
+                q = _pur_opt_qty(iso.get('pur_poncage_surface'))
+                iso_pur_opt_total += val * q
+                items.append({'label': f'Rabotage ({pur_lbl})' if pur_count > 1 else 'Rabotage PUR', 'quantity': q, 'unit': 'm²', 'price': val, 'total': val * q})
+            if iso.get('pur_protection') or iso.get('isolation_pur_protection') or (single_pur and payload.get('isolation_pur_protection')) or (iso.get('pur_protection') is not False and pricing.get('is_pur_protection_mandatory')):
                 val = get_pur_option_price(pricing, 'pur_opt_protection')
-                iso_pur_opt_total += val * iso_surface
-                items.append({'label': f'Protection ({pur_lbl})' if pur_count > 1 else 'Protection PUR', 'quantity': iso_surface, 'unit': 'm²', 'price': val, 'total': val * iso_surface})
+                q = _pur_opt_qty(iso.get('pur_protection_surface'))
+                iso_pur_opt_total += val * q
+                items.append({'label': f'Protection ({pur_lbl})' if pur_count > 1 else 'Protection PUR', 'quantity': q, 'unit': 'm²', 'price': val, 'total': val * q})
             
         elif iso_type == "eps":
             eps_idx += 1
@@ -284,7 +308,7 @@ def calculate_quote_price(payload: dict, pricing: dict) -> dict:
     min_invoice_adj = 0.0
     min_threshold = float(pricing.get('min_invoice_threshold_sqm') or 0.0)
     
-    if min_threshold > 0:
+    if min_threshold > 0 and total_surface > 0:
         fixed_under = float(pricing.get('min_invoice_fixed_price_under') or 0.0)
         min_over = float(pricing.get('min_invoice_min_price_over') or 0.0)
         

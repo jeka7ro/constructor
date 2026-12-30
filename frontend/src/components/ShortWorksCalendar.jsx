@@ -418,10 +418,8 @@ export default function ShortWorksCalendar({
         e.preventDefault();
         const rawLang = (wo.client_language || 'fr').toLowerCase().split('-')[0].trim();
         const initLang = ['fr', 'nl', 'en'].includes(rawLang) ? rawLang : 'fr';
-        const woDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0];
-        const todayStr = format(new Date(), 'yyyy-MM-dd');
-        const { isConfirmed } = getOrderReminderState(wo);
-        const initMode = (woDateStr === todayStr && isConfirmed) ? 'live_track' : 'reminder';
+        const { isConfirmed, issueType } = getOrderReminderState(wo);
+        const initMode = (isLiveLinkEligibleToday(wo) && isConfirmed && !issueType) ? 'live_track' : 'reminder';
         setCopiedQuickLiveLink(false);
         setReminderLang(initLang);
         setReminderMode(initMode);
@@ -501,6 +499,8 @@ export default function ShortWorksCalendar({
             delete cleanedPrices.reminder_issue_at;
             delete cleanedPrices.reminder_issue_message;
             delete cleanedPrices.reminder_requested_date;
+            delete cleanedPrices.reminder_sent_at;
+            delete cleanedPrices.reminder_confirmed_at;
 
             const updatedWo = {
                 ...reminderModalOrder,
@@ -510,10 +510,17 @@ export default function ShortWorksCalendar({
                 start_time: targetTime,
                 reschedule_requested: false,
                 reschedule_requested_date: null,
+                reminder_sent_at: null,
+                reminder_confirmed_at: null,
                 prices: res?.data?.prices || cleanedPrices,
             };
 
             setConfirmedOrderIds(prev => {
+                const next = new Set(prev);
+                next.delete(reminderModalOrder.id);
+                return next;
+            });
+            setUnconfirmedOrderIds(prev => {
                 const next = new Set(prev);
                 next.delete(reminderModalOrder.id);
                 return next;
@@ -529,11 +536,8 @@ export default function ShortWorksCalendar({
             }
 
             setReminderModalOrder(updatedWo);
-            setReminderText(
-                reminderMode === 'live_track'
-                    ? buildLiveTrackMessage(updatedWo, reminderLang)
-                    : buildReminderMessage(updatedWo, reminderLang)
-            );
+            setReminderMode('reminder');
+            setReminderText(buildReminderMessage(updatedWo, reminderLang));
             setDateMismatchGuard(null);
             showToast(
                 t('planning.date_mismatch_moved_success', 'Chantier déplacé ! Le message a été mis à jour avec la nouvelle date.'),
@@ -667,7 +671,7 @@ export default function ShortWorksCalendar({
         today.setHours(0, 0, 0, 0);
 
         if (woDate > today) {
-            toast.error(t('planning.cannot_complete_future', 'Vous ne pouvez pas terminer un travail dans le futur.'));
+            showToast(t('planning.cannot_complete_future', 'Vous ne pouvez pas terminer un travail dans le futur.'), 'error');
             return;
         }
 
@@ -692,7 +696,7 @@ export default function ShortWorksCalendar({
         today.setHours(0, 0, 0, 0);
 
         if (dayObj > today) {
-            toast.error(t('planning.cannot_complete_future_day', 'Vous ne pouvez pas terminer des travaux dans le futur.'));
+            showToast(t('planning.cannot_complete_future_day', 'Vous ne pouvez pas terminer des travaux dans le futur.'), 'error');
             return;
         }
 
@@ -719,14 +723,26 @@ export default function ShortWorksCalendar({
 
     const handleUncomplete = async (wo, e) => {
         e.stopPropagation();
-        try {
-            await apiClient.put(`${apiBasePath}/${wo.id}`, { status: 'confirmed' });
-            if (onOrderComplete) onOrderComplete();
-            else if (onOrderRescheduled) onOrderRescheduled();
-            else window.location.reload();
-        } catch (err) {
-            console.error('Eroare revenire status:', err);
+        if (wo?.is_invoiced) {
+            showToast(t('planning.cannot_modify_invoiced', 'Impossible de modifier une commande déjà facturée.'), 'error');
+            return;
         }
+        openDialog({
+            title: t('planning.reopen_order_title', 'Rouvrir ce chantier ?'),
+            message: `${wo.client_name || wo.title || ''} — ${t('planning.reopen_order_confirm', 'Voulez-vous vraiment repasser ce chantier en statut Confirmé ?')}`,
+            confirmLabel: t('common.confirm', 'Confirmer'),
+            onConfirm: async () => {
+                try {
+                    await apiClient.put(`${apiBasePath}/${wo.id}`, { status: 'confirmed' });
+                    if (onOrderComplete) onOrderComplete();
+                    else if (onOrderRescheduled) onOrderRescheduled();
+                    else window.location.reload();
+                } catch (err) {
+                    console.error('Eroare revenire status:', err);
+                    showToast(err?.response?.data?.detail || t('common.error', 'Erreur'), 'error');
+                }
+            }
+        });
     };
 
     const handleUnCompleteDay = async (day, e) => {
@@ -734,22 +750,29 @@ export default function ShortWorksCalendar({
         const dayStr = format(day, 'yyyy-MM-dd');
         const dayOrders = weeklyOrders.filter(wo => {
             const ds = (wo.start_date || wo.deadline_date || '').split('T')[0];
-            return ds === dayStr && wo.status === 'completed';
+            return ds === dayStr && wo.status === 'completed' && !wo.is_invoiced;
         });
         if (!dayOrders.length) return;
-        setSyncing(true);
-        try {
-            await Promise.all(dayOrders.map(wo =>
-                apiClient.put(`${apiBasePath}/${wo.id}`, { status: 'confirmed' })
-            ));
-            if (onOrderComplete) onOrderComplete();
-            else if (onOrderRescheduled) onOrderRescheduled();
-            else window.location.reload();
-        } catch (err) {
-            console.error('Eroare revenire status zi:', err);
-        } finally {
-            setSyncing(false);
-        }
+        openDialog({
+            title: t('planning.reopen_day_title', 'Rouvrir les chantiers du jour ?'),
+            message: t('planning.reopen_day_confirm', 'Voulez-vous vraiment repasser {{count}} chantier(s) terminé(s) en statut Confirmé ?', { count: dayOrders.length }),
+            confirmLabel: t('common.confirm', 'Confirmer'),
+            onConfirm: async () => {
+                setSyncing(true);
+                try {
+                    await Promise.all(dayOrders.map(wo =>
+                        apiClient.put(`${apiBasePath}/${wo.id}`, { status: 'confirmed' })
+                    ));
+                    if (onOrderComplete) onOrderComplete();
+                    else if (onOrderRescheduled) onOrderRescheduled();
+                    else window.location.reload();
+                } catch (err) {
+                    console.error('Eroare revenire status zi:', err);
+                } finally {
+                    setSyncing(false);
+                }
+            }
+        });
     };
 
     const handleDropHeldOrder = async (date, timeStr) => {
@@ -758,6 +781,11 @@ export default function ShortWorksCalendar({
         draggedWoRef.current = null;
         setIsDragging(false);
         setDraggedOrder(null);
+        if (heldOrder.is_invoiced) {
+            setHeldOrder(null);
+            showToast(t('planning.cannot_move_invoiced', 'Impossible de déplacer une commande déjà facturée.'), 'error');
+            return;
+        }
         
         // --- PREVENT DROPPING IN THE PAST ---
         const dropDateObj = new Date(date);
@@ -765,7 +793,7 @@ export default function ShortWorksCalendar({
         const todayObj = new Date();
         todayObj.setHours(0, 0, 0, 0);
         if (dropDateObj < todayObj) {
-            toast.error(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail dans le passé.'));
+            showToast(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail dans le passé.'), 'error');
             return;
         }
 
@@ -1395,7 +1423,7 @@ export default function ShortWorksCalendar({
                                 isPast = dropDateObj < todayObj;
                             }
                             if (isPast) {
-                                toast.error(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail depuis le passé.'));
+                                showToast(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail depuis le passé.'), 'error');
                                 return;
                             }
                             setHeldOrder(wo);
@@ -1544,7 +1572,7 @@ export default function ShortWorksCalendar({
                                 style={!showTwoWeeks ? { color: tenant?.primary_color || '#2563eb' } : undefined}
                                 title="Afficher 1 semaine (7 jours)"
                             >
-                                1 Sem.
+                                {t('planning.one_week_short', '1 Sem.')}
                             </button>
                             <button
                                 type="button"
@@ -1555,9 +1583,9 @@ export default function ShortWorksCalendar({
                                         : 'text-white/85 hover:text-white'
                                 }`}
                                 style={showTwoWeeks ? { color: tenant?.primary_color || '#2563eb' } : undefined}
-                                title="Afficher 2 semaines (14 jours - Mode 5K / Plein écran)"
+                                title={t('planning.two_weeks_tooltip', 'Afficher 2 semaines (14 jours)')}
                             >
-                                2 Sem.
+                                {t('planning.two_weeks_short', '2 Sem.')}
                             </button>
                         </div>
 
@@ -1844,7 +1872,7 @@ export default function ShortWorksCalendar({
                                                 draggedWoRef.current = null;
                                                 setIsDragging(false);
                                                 setDraggedOrder(null);
-                                                toast.error(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail dans le passé.'));
+                                                showToast(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail dans le passé.'), 'error');
                                                 return;
                                             }
                                         }
@@ -1889,6 +1917,10 @@ export default function ShortWorksCalendar({
                                         setIsDragging(false);
                                         setDraggedOrder(null);
                                         setHeldOrder(null);
+                                        if (wo.is_invoiced) {
+                                            showToast(t('planning.cannot_move_invoiced', 'Impossible de déplacer une commande déjà facturée.'), 'error');
+                                            return;
+                                        }
                                         if (wo.start_date?.startsWith(targetDate) && wo.start_time === targetTime) return;
 
                                         const oldDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0];
@@ -2044,7 +2076,7 @@ export default function ShortWorksCalendar({
                                             e.stopPropagation();
                                             if (isSelectingForHolding) {
                                                 if (isPast) {
-                                                    toast.error(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail depuis le passé.'));
+                                                    showToast(t('planning.cannot_move_past', 'Vous ne pouvez pas déplacer un travail depuis le passé.'), 'error');
                                                     return;
                                                 }
                                                 setHeldOrder(wo);
@@ -2880,8 +2912,8 @@ export default function ShortWorksCalendar({
                                 )}
                             </div>
 
-                            {/* Quick 1-Tap Live Track Bar (today's unarrived orders — works even without client phone) */}
-                            {isLiveLinkEligibleToday(reminderModalOrder) && (
+                            {/* Quick 1-Tap Live Track Bar (today's unarrived orders without active issue — works even without client phone) */}
+                            {isLiveLinkEligibleToday(reminderModalOrder) && !getOrderReminderState(reminderModalOrder).issueType && (
                                 <div className="mt-3 p-2.5 rounded-[14px] bg-sky-500/10 dark:bg-sky-500/15 border border-sky-500/25 flex flex-col gap-2">
                                     <div className="flex items-center justify-between gap-2">
                                         <span className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-sky-900 dark:text-sky-200 tracking-tight min-w-0">
@@ -2957,24 +2989,57 @@ export default function ShortWorksCalendar({
                                                                     : t('planning.status_not_sent_banner', 'Rappel non envoyé')}
                                                 </span>
                                             </div>
-                                            <button
-                                                type="button"
-                                                disabled={togglingConfirm}
-                                                onClick={() => handleToggleReminderConfirm(reminderModalOrder, !isConfirmed)}
-                                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer border ${
-                                                    isConfirmed
-                                                        ? 'bg-white/90 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border-slate-300/80'
-                                                        : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-2xs'
-                                                }`}
-                                            >
-                                                {isConfirmed
-                                                    ? t('planning.unmark_confirmed_btn', 'Annuler')
-                                                    : t('planning.mark_confirmed_btn', '✓✓ Marquer confirmé')}
-                                            </button>
+                                            {!issueType && (
+                                                <button
+                                                    type="button"
+                                                    disabled={togglingConfirm}
+                                                    onClick={() => handleToggleReminderConfirm(reminderModalOrder, !isConfirmed)}
+                                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer border ${
+                                                        isConfirmed
+                                                            ? 'bg-white/90 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border-slate-300/80'
+                                                            : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                                                    }`}
+                                                >
+                                                    {isConfirmed
+                                                        ? t('planning.unmark_confirmed_btn', 'Annuler')
+                                                        : t('planning.mark_confirmed_btn', '✓✓ Marquer confirmé')}
+                                                </button>
+                                            )}
                                         </div>
                                         {issueType && issueMessage && (
                                             <div className="text-[11px] font-semibold text-rose-800 dark:text-rose-300 bg-white/70 dark:bg-slate-900/60 px-2.5 py-1.5 rounded-lg border border-rose-500/20">
                                                 💬 "{issueMessage}"
+                                            </div>
+                                        )}
+                                        {issueType === 'cancel' && (
+                                            <div className="flex items-center justify-end pt-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const targetWo = reminderModalOrder;
+                                                        openDialog({
+                                                            title: t('planning.cancel_order_confirm_title', 'Annuler ce chantier ?'),
+                                                            message: `${targetWo.client_name || targetWo.title || ''} — ${t('planning.cancel_order_confirm_msg', 'Confirmez-vous l’annulation de ce chantier suite à la demande du client ?')}`,
+                                                            confirmLabel: t('planning.cancel_order_btn', 'Annuler le chantier'),
+                                                            danger: true,
+                                                            onConfirm: async () => {
+                                                                try {
+                                                                    await apiClient.put(`${apiBasePath}/${targetWo.id}`, { status: 'cancelled' });
+                                                                    setReminderModalOrder(null);
+                                                                    showToast(t('planning.cancel_order_success', 'Chantier annulé.'), 'success');
+                                                                    if (onOrderComplete) onOrderComplete();
+                                                                    else if (onOrderRescheduled) onOrderRescheduled();
+                                                                } catch (err) {
+                                                                    showToast(err?.response?.data?.detail || t('common.error', 'Erreur'), 'error');
+                                                                }
+                                                            }
+                                                        });
+                                                    }}
+                                                    className="h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                                                >
+                                                    <X className="w-3.5 h-3.5 shrink-0" />
+                                                    <span>{t('planning.cancel_order_btn', 'Annuler le chantier')}</span>
+                                                </button>
                                             </div>
                                         )}
                                         {issueType === 'reschedule' && (
@@ -3005,39 +3070,41 @@ export default function ShortWorksCalendar({
                                 );
                             })()}
 
-                            {/* Mode Switcher: Reminder vs Live Truck Position (Uber-style dedicated page) */}
-                            <div className="grid grid-cols-2 gap-1 p-1 mt-3.5 rounded-[12px] bg-slate-100 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setReminderMode('reminder');
-                                        setReminderText(buildReminderMessage(reminderModalOrder, reminderLang));
-                                    }}
-                                    className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                                        reminderMode === 'reminder'
-                                            ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-2xs'
-                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                    }`}
-                                >
-                                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                                    <span className="truncate">{t('planning.whatsapp_mode_reminder', 'Rappel & Confirmation')}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setReminderMode('live_track');
-                                        setReminderText(buildLiveTrackMessage(reminderModalOrder, reminderLang));
-                                    }}
-                                    className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                                        reminderMode === 'live_track'
-                                            ? 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 shadow-2xs'
-                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                    }`}
-                                >
-                                    <Truck className="w-3.5 h-3.5 shrink-0" />
-                                    <span className="truncate">{t('planning.whatsapp_mode_live_track', 'Position Live (Uber)')}</span>
-                                </button>
-                            </div>
+                            {/* Mode Switcher: ONLY show Live Truck tab when job is scheduled TODAY without active issue */}
+                            {isLiveLinkEligibleToday(reminderModalOrder) && !getOrderReminderState(reminderModalOrder).issueType && (
+                                <div className="grid grid-cols-2 gap-1 p-1 mt-3.5 rounded-[12px] bg-slate-100 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setReminderMode('reminder');
+                                            setReminderText(buildReminderMessage(reminderModalOrder, reminderLang));
+                                        }}
+                                        className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                            reminderMode === 'reminder'
+                                                ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-2xs'
+                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                        }`}
+                                    >
+                                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                        <span className="truncate">{t('planning.whatsapp_mode_reminder', 'Rappel & Confirmation')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setReminderMode('live_track');
+                                            setReminderText(buildLiveTrackMessage(reminderModalOrder, reminderLang));
+                                        }}
+                                        className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                            reminderMode === 'live_track'
+                                                ? 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 shadow-2xs'
+                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                        }`}
+                                    >
+                                        <Truck className="w-3.5 h-3.5 shrink-0" />
+                                        <span className="truncate">{t('planning.whatsapp_mode_live_track', 'Position Live (Uber)')}</span>
+                                    </button>
+                                </div>
+                            )}
 
                             {reminderMode === 'live_track' && (
                                 <div className="mt-2.5 px-2.5 py-2 rounded-[10px] bg-sky-500/10 border border-sky-500/25 flex items-center justify-between gap-2">

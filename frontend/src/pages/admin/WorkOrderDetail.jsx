@@ -445,6 +445,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
     )
     const isPastOrCompletedWorkOrder = (() => {
         if (!wo) return false
+        if (wo.status === 'cancelled' || wo.status === 'deleted') return false
         if (wo.status === 'completed' || wo.status === 'done') return true
         const woDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0]
         if (!woDateStr) return false
@@ -575,10 +576,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
         if (!wo) return
         const rawLang = (wo.client_language || 'fr').toLowerCase().split('-')[0].trim()
         const initLang = ['fr', 'nl', 'en'].includes(rawLang) ? rawLang : 'fr'
-        const now = new Date()
-        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-        const woDateStr = (wo.start_date || wo.deadline_date || '').split('T')[0]
-        const initMode = (woDateStr === todayStr && isReminderConfirmed) ? 'live_track' : 'reminder'
+        const initMode = (isLiveTrackEligibleToday && isReminderConfirmed && !reminderIssueType) ? 'live_track' : 'reminder'
         setReminderLang(initLang)
         setReminderMode(initMode)
         setReminderText(initMode === 'live_track' ? buildLiveTrackMessage(wo, initLang) : buildReminderMessage(wo, initLang))
@@ -596,7 +594,8 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
             const res = await api.post(`/admin/work-orders/${wo.id}/messages`, {
                 message: reminderText.trim(),
                 target_lang: 'none',
-                is_reminder: !isLiveMode
+                is_reminder: !isLiveMode,
+                reminder_lang: reminderLang
             })
             if (res.data) {
                 setMessages(prev => [...prev, res.data])
@@ -652,6 +651,8 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
             delete cleanedPrices.reminder_issue_at
             delete cleanedPrices.reminder_issue_message
             delete cleanedPrices.reminder_requested_date
+            delete cleanedPrices.reminder_sent_at
+            delete cleanedPrices.reminder_confirmed_at
 
             const updatedWo = {
                 ...wo,
@@ -661,14 +662,13 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 start_time: targetTime,
                 reschedule_requested: false,
                 reschedule_requested_date: null,
+                reminder_sent_at: null,
+                reminder_confirmed_at: null,
                 prices: res?.data?.prices || cleanedPrices,
             }
             setWo(updatedWo)
-            setReminderText(
-                reminderMode === 'live_track'
-                    ? buildLiveTrackMessage(updatedWo, reminderLang)
-                    : buildReminderMessage(updatedWo, reminderLang)
-            )
+            setReminderMode('reminder')
+            setReminderText(buildReminderMessage(updatedWo, reminderLang))
             setDateMismatchGuard(null)
             showToast(
                 t('planning.date_mismatch_moved_success', 'Chantier déplacé ! Le message a été mis à jour avec la nouvelle date.'),
@@ -1823,40 +1823,74 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 return !isChape && !isPur && !isEps;
             });
 
-            // 2. Adăugăm chapes modificate
-            const modifiedChapes = (calcEditForm.chapes || []).map(c => ({
-                label: c.label || 'Șapă',
-                quantity: parseFloat(c.surface) || 0,
-                unit: 'm²',
-                thickness: parseFloat(c.thickness) || 5,
-                has_foil: !!c.has_foil,
-                has_mesh: !!c.has_mesh,
-                has_fiber: !!c.has_fiber,
-                has_duramint: !!c.has_duramint
-            })).filter(c => c.quantity > 0);
+            // 2. Adăugăm chapes modificate (cu suport m² parțiali per opțiune, plafonați la max suprafața zonei)
+            const optSurf = (val, maxSurf) => {
+                const n = parseFloat(val);
+                if (isNaN(n) || n <= 0) return null;
+                return maxSurf > 0 ? Math.min(maxSurf, n) : n;
+            };
+            const modifiedChapes = (calcEditForm.chapes || []).map(c => {
+                const q = parseFloat(c.surface) || 0;
+                return {
+                    label: c.label || 'Șapă',
+                    quantity: q,
+                    unit: 'm²',
+                    thickness: parseFloat(c.thickness) || 5,
+                    has_foil: !!c.has_foil,
+                    has_mesh: !!c.has_mesh,
+                    has_fiber: !!c.has_fiber,
+                    has_duramint: !!c.has_duramint,
+                    foil_surface: c.has_foil ? optSurf(c.foil_surface, q) : null,
+                    mesh_surface: c.has_mesh ? optSurf(c.mesh_surface, q) : null,
+                    fiber_surface: (c.has_fiber || c.has_duramint) ? optSurf(c.fiber_surface, q) : null,
+                };
+            }).filter(c => c.quantity > 0);
 
-            // 3. Adăugăm PUR
-            const modifiedPurs = (calcEditForm.pur_isolations || []).map(p => ({
-                label: 'Isolation PUR',
-                quantity: parseFloat(p.surface) || 0,
-                unit: 'm²',
-                thickness: parseFloat(p.thickness) || 3,
-                pur_aspiration: !!p.pur_aspiration,
-                pur_niveller: !!p.pur_niveller,
-                pur_poncage: !!p.pur_poncage,
-                pur_protection: !!p.pur_protection
-            })).filter(p => p.quantity > 0);
+            // 3. Adăugăm PUR (cu opțiunile & m² parțiali plafonați per fiecare zonă PUR, max 20 cm)
+            const validPurs = (calcEditForm.pur_isolations || []).filter(p => (parseFloat(p.surface) || 0) > 0);
+            const modifiedPurs = validPurs.map((p, idx) => {
+                const q = parseFloat(p.surface) || 0;
+                return {
+                    label: validPurs.length > 1 ? `Isolation PUR ${idx + 1}` : 'Isolation PUR',
+                    quantity: q,
+                    unit: 'm²',
+                    thickness: Math.min(20, parseFloat(p.thickness) || 3),
+                    pur_aspiration: !!p.pur_aspiration,
+                    pur_niveller: !!p.pur_niveller,
+                    pur_poncage: !!p.pur_poncage,
+                    pur_protection: !!p.pur_protection,
+                    pur_aspiration_surface: p.pur_aspiration ? optSurf(p.pur_aspiration_surface, q) : null,
+                    pur_niveller_surface: p.pur_niveller ? optSurf(p.pur_niveller_surface, q) : null,
+                    pur_poncage_surface: p.pur_poncage ? optSurf(p.pur_poncage_surface, q) : null,
+                    pur_protection_surface: p.pur_protection ? optSurf(p.pur_protection_surface, q) : null,
+                };
+            });
 
-            // 4. Adăugăm EPS
-            const modifiedEps = (calcEditForm.eps_isolations || []).map(e => ({
-                label: 'Isolation EPS',
-                quantity: parseFloat(e.surface) || 0,
-                eps_surface: parseFloat(e.surface) || 0,
-                unit: 'm²',
-                thickness: parseFloat(e.thickness) || 5
-            })).filter(e => e.quantity > 0);
+            // 4. Adăugăm EPS (cu m² + grosime + m³ per fiecare zonă EPS)
+            const validEps = (calcEditForm.eps_isolations || []).filter(e => (parseFloat(e.surface) || 0) > 0 || (parseFloat(e.volume_m3) || 0) > 0);
+            const modifiedEps = validEps.map((e, idx) => {
+                const surf = parseFloat(e.surface) || 0;
+                const thick = parseFloat(e.thickness) || 5;
+                const volM3 = (e.volume_m3 !== undefined && e.volume_m3 !== '' && !isNaN(parseFloat(e.volume_m3)))
+                    ? parseFloat(e.volume_m3)
+                    : Number(((surf * thick) / 100).toFixed(2));
+                return {
+                    label: validEps.length > 1 ? `Isolation EPS ${idx + 1}` : 'Isolation EPS',
+                    quantity: surf,
+                    eps_surface: surf,
+                    unit: 'm³',
+                    thickness: thick,
+                    volume_m3: volM3
+                };
+            });
 
             const newVolumes = [...otherVolumes, ...modifiedChapes, ...modifiedPurs, ...modifiedEps];
+            const editedEpsTiers = [
+                { max_m3: 10, price_flat: parseFloat(calcEditForm.eps_tier1_flat) || 1495, price_per_m3: null },
+                { max_m3: 20, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier2_m3) || 160 },
+                { max_m3: 40, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier3_m3) || 155 },
+                { max_m3: 99999, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier4_m3) || 150 }
+            ];
             const newPrices = {
                 ...(wo.prices || {}),
                 base: parseFloat(calcEditForm.base_price) || 0,
@@ -1869,7 +1903,9 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 custom_threshold: calcEditForm.custom_threshold !== '' ? parseFloat(calcEditForm.custom_threshold) : null,
                 pur_discount_pct: parseFloat(calcEditForm.pur_discount_pct) || 0,
                 eps_discount_pct: parseFloat(calcEditForm.eps_discount_pct) || 0,
-                // PUR
+                // PUR (păstrează matricea oficială din pricingSettings dacă devizul vechi nu avea PUR)
+                ...(pricingSettings?.pur_price_matrix && !wo.prices?.pur_price_matrix ? { pur_price_matrix: pricingSettings.pur_price_matrix } : {}),
+                ...(pricingSettings?.pur_minimum_execution_price !== undefined && wo.prices?.pur_minimum_execution_price === undefined ? { pur_minimum_execution_price: pricingSettings.pur_minimum_execution_price } : {}),
                 pur_base_price_3cm: parseFloat(calcEditForm.pur_base_price_3cm) || 0,
                 pur_step_price_up_to_10cm: parseFloat(calcEditForm.pur_step_price_up_to_10cm) || 0,
                 pur_extra_price_above_10cm: parseFloat(calcEditForm.pur_extra_price_above_10cm) || 0,
@@ -1877,6 +1913,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 pur_opt_niveller: parseFloat(calcEditForm.pur_opt_niveller) || 0,
                 pur_opt_poncage: parseFloat(calcEditForm.pur_opt_poncage) || 0,
                 pur_opt_protection: parseFloat(calcEditForm.pur_opt_protection) || 0,
+                eps_volume_thresholds: editedEpsTiers,
             };
             
             if (calcEditForm.custom_eps_price_flat !== '') {
@@ -2812,16 +2849,25 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                         <div className={`grid grid-cols-1 ${(!wo.external_id && ((wo.site_latitude && wo.site_longitude) || wo.site_address)) ? 'sm:grid-cols-12' : ''} gap-2.5 items-stretch mt-auto`}>
                             <div className={`${(!wo.external_id && ((wo.site_latitude && wo.site_longitude) || wo.site_address)) ? 'sm:col-span-7' : ''} flex flex-col`}>
                                 {wo.reschedule_requested && (
-                                    <div className="mb-2 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl p-2.5">
-                                        <div className="flex items-center gap-1.5">
-                                            <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                            <span className="font-extrabold text-amber-800 dark:text-amber-300 uppercase text-[10.5px]">{t('work_order_detail.reschedule_requested', 'Reprogrammation demandée')}</span>
-                                        </div>
-                                        {wo.reschedule_requested_date && (
-                                            <div className="text-xs font-bold text-amber-900 dark:text-amber-200 mt-0.5 tabular-nums">
-                                                {t('work_order_detail.requested_date', 'Date souhaitée :')} {new Date(wo.reschedule_requested_date).toLocaleDateString('fr-FR')}
+                                    <div className="mb-2 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                                <span className="font-extrabold text-amber-800 dark:text-amber-300 uppercase text-[10.5px]">{t('work_order_detail.reschedule_requested', 'Reprogrammation demandée')}</span>
                                             </div>
-                                        )}
+                                            {wo.reschedule_requested_date && (
+                                                <div className="text-xs font-bold text-amber-900 dark:text-amber-200 mt-0.5 tabular-nums">
+                                                    {t('work_order_detail.requested_date', 'Date souhaitée :')} {new Date(wo.reschedule_requested_date).toLocaleDateString('fr-FR')}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenReminderModal}
+                                            className="px-2.5 py-1.5 rounded-lg bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] text-[11px] font-extrabold hover:brightness-95 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+                                        >
+                                            {t('planning.date_mismatch_move_btn', 'Reprogrammer')}
+                                        </button>
                                     </div>
                                 )}
 
@@ -3389,8 +3435,11 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                                     has_foil: v.has_foil || false,
                                                     has_mesh: v.has_mesh || false,
                                                     has_fiber: v.has_fiber || false,
-                                                    has_duramint: v.has_duramint || false
-                                                })) : [{ id: Date.now(), label: 'Șapă', surface: surfaceForAuto || '', thickness: '', has_foil: false, has_mesh: false, has_fiber: false, has_duramint: false }];
+                                                    has_duramint: v.has_duramint || false,
+                                                    foil_surface: v.foil_surface ?? '',
+                                                    mesh_surface: v.mesh_surface ?? '',
+                                                    fiber_surface: v.fiber_surface ?? '',
+                                                })) : [{ id: Date.now(), label: 'Șapă', surface: surfaceForAuto || '', thickness: '', has_foil: false, has_mesh: false, has_fiber: false, has_duramint: false, foil_surface: '', mesh_surface: '', fiber_surface: '' }];
                                                 
                                                 const pur_isolations = allPurs.length > 0 ? allPurs.map((v, i) => ({
                                                     id: Date.now() + 1000 + i,
@@ -3399,45 +3448,63 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                                     pur_aspiration: v.pur_aspiration || false,
                                                     pur_niveller: v.pur_niveller || false,
                                                     pur_poncage: v.pur_poncage || false,
-                                                    pur_protection: v.pur_protection || false
+                                                    pur_protection: v.pur_protection || false,
+                                                    pur_aspiration_surface: v.pur_aspiration_surface ?? '',
+                                                    pur_niveller_surface: v.pur_niveller_surface ?? '',
+                                                    pur_poncage_surface: v.pur_poncage_surface ?? '',
+                                                    pur_protection_surface: v.pur_protection_surface ?? '',
                                                 })) : [];
                                                 
-                                                const eps_isolations = allEps.length > 0 ? allEps.map((v, i) => ({
-                                                    id: Date.now() + 2000 + i,
-                                                    surface: v.eps_surface || v.quantity || '',
-                                                    thickness: v.thickness || ''
-                                                })) : [];
+                                                const eps_isolations = allEps.length > 0 ? allEps.map((v, i) => {
+                                                    const eSurf = parseFloat(v.eps_surface || v.quantity || 0) || '';
+                                                    const eThick = parseFloat(v.thickness || 0) || '';
+                                                    const eVol = v.volume_m3 !== undefined && v.volume_m3 !== null && v.volume_m3 !== ''
+                                                        ? v.volume_m3
+                                                        : (eSurf && eThick ? ((parseFloat(eSurf) * parseFloat(eThick)) / 100).toFixed(2) : '');
+                                                    return {
+                                                        id: Date.now() + 2000 + i,
+                                                        surface: eSurf,
+                                                        thickness: eThick,
+                                                        volume_m3: eVol
+                                                    };
+                                                }) : [];
+
+                                                const psEpsTiers = wo.prices?.eps_volume_thresholds?.length
+                                                    ? wo.prices.eps_volume_thresholds
+                                                    : (pricingSettings?.eps_volume_thresholds || []);
+                                                const psFallback = { ...(pricingSettings || {}), ...(wo.prices || {}) };
+                                                const normClientType = (wo.client_type || (wo.client ? wo.client.client_type : 'fizica')) === 'juridica' ? 'pj' : ((wo.client_type || (wo.client ? wo.client.client_type : 'fizica')) === 'pj' ? 'pj' : 'pf');
 
                                                 setCalcEditForm({
-                                                    client_type: wo.client_type || (wo.client ? wo.client.client_type : 'fizica'),
+                                                    client_type: normClientType,
                                                     work_type: wo.work_type || 'new',
                                                     chapes,
                                                     pur_isolations,
                                                     eps_isolations,
-                                                    base_price: wo.prices?.base ?? 12.5,
-                                                    extra_price: wo.prices?.extra ?? 1.25,
-                                                    foil_price: wo.prices?.foil ?? 1.2,
-                                                    mesh_price: wo.prices?.mesh ?? 2.5,
-                                                    fiber_price: wo.prices?.fiber ?? (surfaceForAuto <= 200 ? 2.5 : 2.0),
+                                                    base_price: wo.prices?.base ?? pricingSettings?.base_price_sqm ?? 12.5,
+                                                    extra_price: wo.prices?.extra ?? pricingSettings?.extra_thickness_price_per_cm ?? 1.25,
+                                                    foil_price: wo.prices?.foil ?? pricingSettings?.plastic_foil_price_sqm ?? 1.2,
+                                                    mesh_price: wo.prices?.mesh ?? pricingSettings?.metal_mesh_price_sqm ?? 2.5,
+                                                    fiber_price: wo.prices?.fiber ?? (surfaceForAuto <= 200 ? (pricingSettings?.fiber_price_sqm ?? 2.5) : (pricingSettings?.fiber_price_sqm_large ?? 2.0)),
                                                     discount_pct: wo.prices?.discount_pct ?? 0,
                                                     custom_threshold: wo.prices?.custom_threshold !== undefined && wo.prices.custom_threshold !== null ? parseFloat(wo.prices.custom_threshold) : '',
-                                                    custom_eps_price_flat: wo.prices?.custom_eps_price_flat !== undefined ? parseFloat(wo.prices.custom_eps_price_flat) : '',
-                                                    custom_eps_price_per_m3: wo.prices?.custom_eps_price_per_m3 !== undefined ? parseFloat(wo.prices.custom_eps_price_per_m3) : '',
-                                                    eps_tier1_flat: wo.prices?.eps_volume_thresholds?.[0]?.price_flat || 1495,
-                                                    eps_tier2_m3: wo.prices?.eps_volume_thresholds?.[1]?.price_per_m3 || 160,
-                                                    eps_tier3_m3: wo.prices?.eps_volume_thresholds?.[2]?.price_per_m3 || 155,
-                                                    eps_tier4_m3: wo.prices?.eps_volume_thresholds?.[3]?.price_per_m3 || 150,
-                                                    pur_base_price_3cm: parseFloat(wo.prices?.pur_base_price_3cm || 0),
-                                                    pur_step_price_up_to_10cm: parseFloat(wo.prices?.pur_step_price_up_to_10cm || 0),
-                                                    pur_extra_price_above_10cm: parseFloat(wo.prices?.pur_extra_price_above_10cm || 0),
-                                                    pur_opt_aspiration: getPurOptionPrice(wo.prices, 'pur_opt_aspiration'),
-                                                    pur_opt_niveller: getPurOptionPrice(wo.prices, 'pur_opt_niveller'),
-                                                    pur_opt_poncage: getPurOptionPrice(wo.prices, 'pur_opt_poncage'),
-                                                    pur_opt_protection: getPurOptionPrice(wo.prices, 'pur_opt_protection'),
+                                                    custom_eps_price_flat: wo.prices?.custom_eps_price_flat !== undefined && wo.prices.custom_eps_price_flat !== null ? parseFloat(wo.prices.custom_eps_price_flat) : '',
+                                                    custom_eps_price_per_m3: wo.prices?.custom_eps_price_per_m3 !== undefined && wo.prices.custom_eps_price_per_m3 !== null ? parseFloat(wo.prices.custom_eps_price_per_m3) : '',
+                                                    eps_tier1_flat: psEpsTiers?.[0]?.price_flat ?? 1495,
+                                                    eps_tier2_m3: psEpsTiers?.[1]?.price_per_m3 ?? 155,
+                                                    eps_tier3_m3: psEpsTiers?.[2]?.price_per_m3 ?? 150,
+                                                    eps_tier4_m3: psEpsTiers?.[3]?.price_per_m3 ?? 145,
+                                                    pur_base_price_3cm: parseFloat(wo.prices?.pur_base_price_3cm ?? pricingSettings?.pur_base_price_3cm ?? 14.70),
+                                                    pur_step_price_up_to_10cm: parseFloat(wo.prices?.pur_step_price_up_to_10cm ?? pricingSettings?.pur_step_price_up_to_10cm ?? 1.65),
+                                                    pur_extra_price_above_10cm: parseFloat(wo.prices?.pur_extra_price_above_10cm ?? pricingSettings?.pur_extra_price_above_10cm ?? 2.10),
+                                                    pur_opt_aspiration: getPurOptionPrice(psFallback, 'pur_opt_aspiration'),
+                                                    pur_opt_niveller: getPurOptionPrice(psFallback, 'pur_opt_niveller'),
+                                                    pur_opt_poncage: getPurOptionPrice(psFallback, 'pur_opt_poncage'),
+                                                    pur_opt_protection: getPurOptionPrice(psFallback, 'pur_opt_protection'),
                                                     pur_discount_pct: parseFloat(wo.prices?.pur_discount_pct || 0),
                                                     eps_discount_pct: parseFloat(wo.prices?.eps_discount_pct || 0)
                                                 });
-                                                setCalcEditTab('chape');
+                                                setCalcEditTab(allChapes.length === 0 && (allPurs.length > 0 || allEps.length > 0) ? 'isolation' : 'chape');
                                                 setCalcEditOpen(true);
                                             }}
                                             className="text-slate-400 hover:text-slate-600 transition-colors bg-slate-50 dark:bg-slate-800 p-1.5 rounded-md border border-slate-200 dark:border-slate-700 shadow-sm"
@@ -4469,34 +4536,46 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
             {calcEditOpen && calcEditForm && createPortal(
                 <div className="fixed inset-0 bg-slate-950/45 backdrop-blur-md z-[99998] flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) setCalcEditOpen(false); }}>
                     <div className="bg-white dark:bg-slate-900 backdrop-blur-3xl saturate-150 rounded-[24px] shadow-[0_28px_64px_-12px_rgba(15,23,42,0.38),0_8px_24px_-4px_rgba(15,23,42,0.18),inset_0_1px_0_rgba(255,255,255,0.95)] w-full max-w-2xl border-[1.5px] border-slate-300/95 dark:border-slate-600/85 ring-1 ring-slate-900/10 dark:ring-white/10 overflow-hidden flex flex-col max-h-[95vh]">
-                        <div className="px-6 py-4 border-b border-slate-200/85 dark:border-slate-700 flex items-center justify-between shrink-0 bg-[#F2F4F8] dark:bg-slate-800/80">
+                        <div className="px-6 py-4 border-b border-slate-200/85 dark:border-zinc-800 flex items-center justify-between shrink-0 bg-slate-50/90 dark:bg-zinc-900/90">
                             <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-full bg-indigo-100/90 text-indigo-600 border border-indigo-200/80 flex items-center justify-center shadow-2xs">
+                                <div className="w-8 h-8 rounded-full bg-[color-mix(in_srgb,var(--tenant-accent)_14%,transparent)] text-[var(--tenant-accent)] border border-[color-mix(in_srgb,var(--tenant-accent)_28%,transparent)] flex items-center justify-center shadow-2xs">
                                     <Calculator className="w-4 h-4" />
                                 </div>
                                 <h3 className="font-black text-slate-900 dark:text-white text-[16px] tracking-tight">Éditer le Calcul</h3>
                             </div>
-                            <button onClick={() => setCalcEditOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 border border-slate-300/80 dark:border-slate-600 text-slate-500 transition-colors shadow-2xs">
+                            <button onClick={() => setCalcEditOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 border border-slate-300/80 dark:border-zinc-700 text-slate-500 transition-colors shadow-2xs cursor-pointer">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
                         
-                        {/* Tabs Container */}
-                        <div className="flex px-5 border-b border-slate-200 dark:border-slate-700 pt-2 shrink-0 bg-white dark:bg-slate-900 sticky top-0 z-10">
-                            <button
-                                onClick={() => setCalcEditTab('chape')}
-                                className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-colors uppercase tracking-wider ${calcEditTab === 'chape' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
-                            >
-                                Chape
-                            </button>
-                            {(isoPurSurface > 0 || isoEpsM3 > 0) && (
+                        {/* Segmented Tabs — 100% Tenant Color Engine, fără dublu chenar */}
+                        <div className="px-6 py-3 border-b border-slate-200/80 dark:border-zinc-800 shrink-0 bg-white dark:bg-zinc-900 sticky top-0 z-10">
+                            <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-100 dark:bg-zinc-800/90 border border-slate-200/80 dark:border-zinc-700">
                                 <button
-                                    onClick={() => setCalcEditTab('isolation')}
-                                    className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-colors uppercase tracking-wider ${calcEditTab === 'isolation' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
+                                    type="button"
+                                    onClick={() => setCalcEditTab('chape')}
+                                    className={`px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${calcEditTab === 'chape' ? 'bg-[var(--tenant-accent)] text-[var(--tenant-accent-fg)] shadow-2xs' : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'}`}
                                 >
-                                    Isolation
+                                    <span>Chape</span>
+                                    {(calcEditForm.chapes || []).filter(c => parseFloat(c.surface) > 0).length > 0 && (
+                                        <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${calcEditTab === 'chape' ? 'bg-white/25 text-current' : 'bg-slate-200/90 dark:bg-zinc-700 text-slate-600 dark:text-zinc-200'}`}>
+                                            {(calcEditForm.chapes || []).filter(c => parseFloat(c.surface) > 0).length}
+                                        </span>
+                                    )}
                                 </button>
-                            )}
+                                <button
+                                    type="button"
+                                    onClick={() => setCalcEditTab('isolation')}
+                                    className={`px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${calcEditTab === 'isolation' ? 'bg-[var(--tenant-accent)] text-[var(--tenant-accent-fg)] shadow-2xs' : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'}`}
+                                >
+                                    <span>Isolation (PUR / EPS)</span>
+                                    {((calcEditForm.pur_isolations || []).length + (calcEditForm.eps_isolations || []).length) > 0 && (
+                                        <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${calcEditTab === 'isolation' ? 'bg-white/25 text-current' : 'bg-slate-200/90 dark:bg-zinc-700 text-slate-600 dark:text-zinc-200'}`}>
+                                            {(calcEditForm.pur_isolations || []).length + (calcEditForm.eps_isolations || []).length}
+                                        </span>
+                                    )}
+                                </button>
+                            </div>
                         </div>
 
                         <div className="p-6 overflow-y-auto custom-scrollbar flex flex-col gap-6 relative">
@@ -4551,11 +4630,21 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                                             type="number" min="0" step="0.5"
                                                             value={chape.surface}
                                                             onChange={e => {
+                                                                const nextSurf = e.target.value;
+                                                                const maxS = parseFloat(nextSurf) || 0;
                                                                 const newChapes = [...calcEditForm.chapes];
-                                                                newChapes[idx].surface = e.target.value;
+                                                                const updated = { ...newChapes[idx], surface: nextSurf };
+                                                                if (maxS > 0) {
+                                                                    ['foil_surface', 'mesh_surface', 'fiber_surface'].forEach(sk => {
+                                                                        if (updated[sk] !== '' && updated[sk] !== undefined && parseFloat(updated[sk]) > maxS) {
+                                                                            updated[sk] = String(maxS);
+                                                                        }
+                                                                    });
+                                                                }
+                                                                newChapes[idx] = updated;
                                                                 setCalcEditForm({ ...calcEditForm, chapes: newChapes });
                                                             }}
-                                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
                                                             placeholder="ex: 130"
                                                         />
                                                     </div>
@@ -4575,36 +4664,74 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                                     </div>
                                                 </div>
                                                 <div>
-                                                    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">{t('work_order_detail.calc_edit.options', 'Options incluses')}</p>
-                                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                                    <div className="flex items-center justify-between mb-2">
+                                                        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{t('work_order_detail.calc_edit.options', 'Options incluses')}</p>
+                                                        <span className="text-[10px] text-slate-400 tabular-nums">Max {chape.surface || '0'} m²</span>
+                                                    </div>
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                                         {[
-                                                            { key: 'has_foil',     label: t('work_order_detail.calc_edit.foil',     'Feuille') },
-                                                            { key: 'has_mesh',     label: t('work_order_detail.calc_edit.mesh',     'Treillis') },
-                                                            { key: 'has_fiber',    label: t('work_order_detail.calc_edit.fiber',    'Fibres') },
-                                                            { key: 'has_duramint', label: t('work_order_detail.calc_edit.duramint', 'Duramint') },
-                                                        ].map(({ key, label }) => (
-                                                            <label key={key} className="flex items-center gap-2 cursor-pointer group p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700/50 border border-transparent hover:border-slate-200 dark:hover:border-slate-600 transition-colors">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={!!chape[key]}
-                                                                    onChange={e => {
-                                                                        const newChapes = [...calcEditForm.chapes];
-                                                                        newChapes[idx][key] = e.target.checked;
-                                                                        setCalcEditForm({ ...calcEditForm, chapes: newChapes });
-                                                                    }}
-                                                                    className="w-3.5 h-3.5 rounded text-indigo-600 border-slate-300 focus:ring-indigo-500 cursor-pointer"
-                                                                />
-                                                                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 group-hover:text-indigo-600 transition-colors">{label}</span>
-                                                            </label>
-                                                        ))}
+                                                            { key: 'has_foil',     surfKey: 'foil_surface',  label: t('work_order_detail.calc_edit.foil',     'Feuille') },
+                                                            { key: 'has_mesh',     surfKey: 'mesh_surface',  label: t('work_order_detail.calc_edit.mesh',     'Treillis') },
+                                                            { key: 'has_fiber',    surfKey: 'fiber_surface', label: t('work_order_detail.calc_edit.fiber',    'Fibres') },
+                                                            { key: 'has_duramint', surfKey: 'fiber_surface', label: t('work_order_detail.calc_edit.duramint', 'Duramint') },
+                                                        ].map(({ key, surfKey, label }) => {
+                                                            const checked = !!chape[key];
+                                                            const maxS = parseFloat(chape.surface) || 0;
+                                                            const showSurfInput = checked && !(key === 'has_duramint' && chape.has_fiber);
+                                                            return (
+                                                                <div key={key} className={`flex items-center justify-between gap-2 p-2 rounded-xl border transition-colors ${checked ? 'bg-[color-mix(in_srgb,var(--tenant-accent)_8%,transparent)] border-[color-mix(in_srgb,var(--tenant-accent)_35%,transparent)]' : 'bg-white dark:bg-zinc-900/60 border-slate-200/80 dark:border-zinc-700'}`}>
+                                                                    <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={checked}
+                                                                            onChange={e => {
+                                                                                const isNowChecked = e.target.checked;
+                                                                                const newChapes = [...calcEditForm.chapes];
+                                                                                const nextItem = { ...newChapes[idx], [key]: isNowChecked };
+                                                                                if (isNowChecked && (!nextItem[surfKey] || nextItem[surfKey] === '') && maxS > 0) {
+                                                                                    nextItem[surfKey] = String(maxS);
+                                                                                }
+                                                                                if (!isNowChecked && !(surfKey === 'fiber_surface' && (nextItem.has_fiber || nextItem.has_duramint))) {
+                                                                                    nextItem[surfKey] = '';
+                                                                                }
+                                                                                newChapes[idx] = nextItem;
+                                                                                setCalcEditForm({ ...calcEditForm, chapes: newChapes });
+                                                                            }}
+                                                                            className="w-3.5 h-3.5 rounded accent-[var(--tenant-accent)] border-slate-300 focus:ring-[var(--tenant-accent)] cursor-pointer shrink-0"
+                                                                        />
+                                                                        <span className="text-[11.5px] font-semibold text-slate-700 dark:text-zinc-200 truncate">{label}</span>
+                                                                    </label>
+                                                                    {showSurfInput && (
+                                                                        <div className="flex items-center gap-1 shrink-0">
+                                                                            <input
+                                                                                type="number" min="0" max={maxS || undefined} step="0.5"
+                                                                                value={chape[surfKey] ?? ''}
+                                                                                onChange={e => {
+                                                                                    let v = e.target.value;
+                                                                                    if (v !== '' && maxS > 0 && parseFloat(v) > maxS) v = String(maxS);
+                                                                                    if (v !== '' && parseFloat(v) < 0) v = '0';
+                                                                                    const newChapes = [...calcEditForm.chapes];
+                                                                                    newChapes[idx] = { ...newChapes[idx], [surfKey]: v };
+                                                                                    setCalcEditForm({ ...calcEditForm, chapes: newChapes });
+                                                                                }}
+                                                                                placeholder={maxS > 0 ? String(maxS) : 'm²'}
+                                                                                title={`Surface pour ${label} (max ${maxS || 0} m²)`}
+                                                                                className="w-16 px-2 py-1 text-xs font-bold text-right rounded-lg border border-[color-mix(in_srgb,var(--tenant-accent)_35%,transparent)] bg-white dark:bg-zinc-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                            />
+                                                                            <span className="text-[10.5px] font-bold text-slate-400">m²</span>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })}
                                                     </div>
                                                 </div>
                                             </div>
                                         ))}
                                         <button 
                                             type="button" 
-                                            onClick={() => setCalcEditForm(f => ({ ...f, chapes: [...(f.chapes || []), { id: Date.now(), surface: '', thickness: '', has_foil: false, has_mesh: false, has_fiber: false, has_duramint: false }] }))}
-                                            className="w-full flex items-center justify-center gap-2 px-4 py-2 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-slate-500 hover:text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 font-bold text-xs transition-colors"
+                                            onClick={() => setCalcEditForm(f => ({ ...f, chapes: [...(f.chapes || []), { id: Date.now(), surface: '', thickness: '', has_foil: false, has_mesh: false, has_fiber: false, has_duramint: false, foil_surface: '', mesh_surface: '', fiber_surface: '' }] }))}
+                                            className="w-full flex items-center justify-center gap-2 px-4 py-2 border-2 border-dashed border-slate-200 dark:border-zinc-700 rounded-xl text-slate-500 hover:text-[var(--tenant-accent)] hover:border-[var(--tenant-accent)] hover:bg-[color-mix(in_srgb,var(--tenant-accent)_6%,transparent)] font-bold text-xs transition-colors cursor-pointer"
                                         >
                                             <Plus className="w-4 h-4" /> Ajouter une surface Chape
                                         </button>
@@ -4638,234 +4765,424 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                 </div>
                             )}
 
-                            {/* TAB: ISOLATION */}
+                            {/* TAB: ISOLATION (PUR + EPS — mereu accesibil pentru a putea adăuga izolare pe orice deviz) */}
                             {calcEditTab === 'isolation' && (
                                 <div className="space-y-6 animate-in fade-in slide-in-from-right-2 duration-300">
-                                    {((calcEditForm.pur_isolations || []).length > 0 || isoPurSurface > 0) && (
-                                        <div className="bg-slate-50/50 dark:bg-slate-800/30 p-4 rounded-xl border border-slate-100 dark:border-slate-700/50 space-y-4">
-                                            <div className="flex justify-between items-center mb-2">
-                                                <p className="text-sm font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider">Isolation PUR</p>
-                                                <button 
-                                                    type="button" 
-                                                    onClick={() => setCalcEditForm(f => ({ ...f, pur_isolations: [...(f.pur_isolations || []), { id: Date.now(), surface: '', thickness: '', pur_aspiration: false, pur_niveller: false, pur_poncage: false, pur_protection: false }] }))}
-                                                    className="flex items-center gap-1 px-2 py-1 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 rounded-md text-[10px] font-bold hover:bg-indigo-100 transition-colors"
-                                                >
-                                                    <Plus className="w-3 h-3" /> Ajouter
-                                                </button>
+                                    {/* ISOLATION PUR */}
+                                    <div className="bg-slate-50/50 dark:bg-slate-800/30 p-4 rounded-xl border border-slate-200/80 dark:border-slate-700/70 space-y-4">
+                                        <div className="flex justify-between items-center">
+                                            <div>
+                                                <p className="text-sm font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider">Isolation PUR</p>
+                                                <p className="text-[11px] font-medium text-slate-500">m² & cm (max 20 cm) · options par isolation</p>
                                             </div>
-                                            
-                                            <div className="space-y-4 pb-4 border-b border-slate-200 dark:border-slate-700">
-                                                {(calcEditForm.pur_isolations || []).map((pur, idx) => (
-                                                    <div key={pur.id} className="relative p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-                                                        {calcEditForm.pur_isolations.length > 1 && (
-                                                            <button 
-                                                                onClick={() => setCalcEditForm(f => ({ ...f, pur_isolations: f.pur_isolations.filter((_, i) => i !== idx) }))}
-                                                                className="absolute top-2 right-2 text-slate-400 hover:text-red-500 transition-colors"
-                                                                title={t('common.delete', 'Supprimer')}
-                                                            >
-                                                                <Trash2 className="w-3.5 h-3.5" />
-                                                            </button>
-                                                        )}
-                                                        <div className="grid grid-cols-2 gap-4">
-                                                            <div>
-                                                                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Surface PUR (m²) {idx + 1}</label>
-                                                                <input
-                                                                    type="number" min="0" step="0.5"
-                                                                    value={pur.surface}
-                                                                    onChange={e => {
-                                                                        const newPurs = [...calcEditForm.pur_isolations];
-                                                                        newPurs[idx].surface = e.target.value;
-                                                                        setCalcEditForm({ ...calcEditForm, pur_isolations: newPurs });
-                                                                    }}
-                                                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                                    placeholder="ex: 130"
-                                                                />
+                                            <button 
+                                                type="button" 
+                                                onClick={() => setCalcEditForm(f => ({
+                                                    ...f,
+                                                    pur_isolations: [
+                                                        ...(f.pur_isolations || []),
+                                                        {
+                                                            id: Date.now() + Math.random(),
+                                                            surface: '',
+                                                            thickness: '10',
+                                                            pur_aspiration: !!pricingSettings?.is_pur_aspiration_mandatory,
+                                                            pur_niveller: !!pricingSettings?.is_pur_niveller_mandatory,
+                                                            pur_poncage: !!pricingSettings?.is_pur_poncage_mandatory,
+                                                            pur_protection: !!pricingSettings?.is_pur_protection_mandatory,
+                                                            pur_aspiration_surface: '',
+                                                            pur_niveller_surface: '',
+                                                            pur_poncage_surface: '',
+                                                            pur_protection_surface: ''
+                                                        }
+                                                    ]
+                                                }))}
+                                                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[var(--tenant-accent)] text-[var(--tenant-accent-fg)] hover:brightness-95 rounded-full text-xs font-bold transition-all shadow-2xs cursor-pointer"
+                                            >
+                                                <Plus className="w-3.5 h-3.5" /> Ajouter PUR
+                                            </button>
+                                        </div>
+
+                                        {(calcEditForm.pur_isolations || []).length === 0 ? (
+                                            <p className="text-xs text-slate-400 italic py-2">
+                                                Aucune isolation PUR sur ce devis. Cliquez sur « + Ajouter PUR » pour en ajouter.
+                                            </p>
+                                        ) : (
+                                            <>
+                                                <div className="space-y-3 pb-4 border-b border-slate-200 dark:border-zinc-700">
+                                                    {(calcEditForm.pur_isolations || []).map((pur, idx) => {
+                                                        const maxS = parseFloat(pur.surface) || 0;
+                                                        return (
+                                                        <div key={pur.id} className="relative p-3.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-700">
+                                                            <div className="flex items-center justify-between mb-2.5">
+                                                                <span className="text-[11px] font-black uppercase tracking-wider text-[var(--tenant-accent)]">
+                                                                    Isolation PUR {calcEditForm.pur_isolations.length > 1 ? `#${idx + 1}` : ''}
+                                                                </span>
+                                                                <button 
+                                                                    type="button"
+                                                                    onClick={() => setCalcEditForm(f => ({ ...f, pur_isolations: f.pur_isolations.filter((_, i) => i !== idx) }))}
+                                                                    className="text-slate-400 hover:text-red-500 transition-colors cursor-pointer p-1"
+                                                                    title={t('common.delete', 'Supprimer')}
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                </button>
                                                             </div>
-                                                            <div>
-                                                                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Épaisseur PUR (cm)</label>
-                                                                <input
-                                                                    type="number" min="0" step="0.5"
-                                                                    value={pur.thickness}
-                                                                    onChange={e => {
-                                                                        const newPurs = [...calcEditForm.pur_isolations];
-                                                                        newPurs[idx].thickness = e.target.value;
-                                                                        setCalcEditForm({ ...calcEditForm, pur_isolations: newPurs });
-                                                                    }}
-                                                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                                    placeholder="ex: 10"
-                                                                />
+                                                            <div className="grid grid-cols-2 gap-4">
+                                                                <div>
+                                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Surface PUR (m²)</label>
+                                                                    <input
+                                                                        type="number" min="0" step="0.5"
+                                                                        value={pur.surface}
+                                                                        onChange={e => {
+                                                                            const nextSurf = e.target.value;
+                                                                            const nextMax = parseFloat(nextSurf) || 0;
+                                                                            const newPurs = [...calcEditForm.pur_isolations];
+                                                                            const updated = { ...newPurs[idx], surface: nextSurf };
+                                                                            if (nextMax > 0) {
+                                                                                ['pur_aspiration_surface', 'pur_niveller_surface', 'pur_poncage_surface', 'pur_protection_surface'].forEach(sk => {
+                                                                                    if (updated[sk] !== '' && updated[sk] !== undefined && parseFloat(updated[sk]) > nextMax) {
+                                                                                        updated[sk] = String(nextMax);
+                                                                                    }
+                                                                                });
+                                                                            }
+                                                                            newPurs[idx] = updated;
+                                                                            setCalcEditForm({ ...calcEditForm, pur_isolations: newPurs });
+                                                                        }}
+                                                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                        placeholder="ex: 130"
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Épaisseur PUR (cm · max 20)</label>
+                                                                    <input
+                                                                        type="number" min="3" max="20" step="0.5"
+                                                                        value={pur.thickness}
+                                                                        onChange={e => {
+                                                                            let val = e.target.value;
+                                                                            if (val !== '' && parseFloat(val) > 20) val = '20';
+                                                                            const newPurs = [...calcEditForm.pur_isolations];
+                                                                            newPurs[idx] = { ...newPurs[idx], thickness: val };
+                                                                            setCalcEditForm({ ...calcEditForm, pur_isolations: newPurs });
+                                                                        }}
+                                                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                        placeholder="ex: 10"
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                            <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-zinc-800">
+                                                                <div className="flex items-center justify-between mb-2">
+                                                                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Options pour cette isolation PUR</p>
+                                                                    <span className="text-[10px] text-slate-400 tabular-nums">Max {maxS || 0} m²</span>
+                                                                </div>
+                                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                                    {[
+                                                                        { key: 'pur_aspiration', surfKey: 'pur_aspiration_surface', label: 'Nettoyage / Asp.' },
+                                                                        { key: 'pur_niveller',   surfKey: 'pur_niveller_surface',   label: 'Laser / Niveller' },
+                                                                        { key: 'pur_poncage',    surfKey: 'pur_poncage_surface',    label: 'Rabotage / Ponçage' },
+                                                                        { key: 'pur_protection', surfKey: 'pur_protection_surface', label: 'Protection >1m' }
+                                                                    ].map(({ key, surfKey, label }) => {
+                                                                        const checked = !!pur[key];
+                                                                        return (
+                                                                            <div key={key} className={`flex items-center justify-between gap-2 p-2 rounded-xl border transition-colors ${checked ? 'bg-[color-mix(in_srgb,var(--tenant-accent)_8%,transparent)] border-[color-mix(in_srgb,var(--tenant-accent)_35%,transparent)]' : 'bg-slate-50/70 dark:bg-zinc-950/50 border-slate-200/80 dark:border-zinc-700'}`}>
+                                                                                <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                                                                                    <input
+                                                                                        type="checkbox"
+                                                                                        checked={checked}
+                                                                                        onChange={e => {
+                                                                                            const isNowChecked = e.target.checked;
+                                                                                            const newPurs = [...calcEditForm.pur_isolations];
+                                                                                            const nextItem = { ...newPurs[idx], [key]: isNowChecked };
+                                                                                            if (isNowChecked && (!nextItem[surfKey] || nextItem[surfKey] === '') && maxS > 0) {
+                                                                                                nextItem[surfKey] = String(maxS);
+                                                                                            }
+                                                                                            if (!isNowChecked) nextItem[surfKey] = '';
+                                                                                            newPurs[idx] = nextItem;
+                                                                                            setCalcEditForm({ ...calcEditForm, pur_isolations: newPurs });
+                                                                                        }}
+                                                                                        className="w-3.5 h-3.5 rounded accent-[var(--tenant-accent)] border-slate-300 focus:ring-[var(--tenant-accent)] cursor-pointer shrink-0"
+                                                                                    />
+                                                                                    <span className="text-[11.5px] font-semibold text-slate-700 dark:text-zinc-200 truncate">{label}</span>
+                                                                                </label>
+                                                                                {checked && (
+                                                                                    <div className="flex items-center gap-1 shrink-0">
+                                                                                        <input
+                                                                                            type="number" min="0" max={maxS || undefined} step="0.5"
+                                                                                            value={pur[surfKey] ?? ''}
+                                                                                            onChange={e => {
+                                                                                                let v = e.target.value;
+                                                                                                if (v !== '' && maxS > 0 && parseFloat(v) > maxS) v = String(maxS);
+                                                                                                if (v !== '' && parseFloat(v) < 0) v = '0';
+                                                                                                const newPurs = [...calcEditForm.pur_isolations];
+                                                                                                newPurs[idx] = { ...newPurs[idx], [surfKey]: v };
+                                                                                                setCalcEditForm({ ...calcEditForm, pur_isolations: newPurs });
+                                                                                            }}
+                                                                                            placeholder={maxS > 0 ? String(maxS) : 'm²'}
+                                                                                            title={`Surface pour ${label} (max ${maxS || 0} m²)`}
+                                                                                            className="w-16 px-2 py-1 text-xs font-bold text-right rounded-lg border border-[color-mix(in_srgb,var(--tenant-accent)_35%,transparent)] bg-white dark:bg-zinc-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                                        />
+                                                                                        <span className="text-[10.5px] font-bold text-slate-400">m²</span>
+                                                                                    </div>
+                                                                                )}
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
                                                             </div>
                                                         </div>
-                                                        <div className="mt-3">
-                                                            <div className="flex flex-wrap gap-2">
-                                                                {[
-                                                                    { key: 'pur_aspiration', label: 'Aspiration' },
-                                                                    { key: 'pur_niveller', label: 'Niveller' },
-                                                                    { key: 'pur_poncage', label: 'Ponçage' },
-                                                                    { key: 'pur_protection', label: 'Protection' }
-                                                                ].map(({ key, label }) => (
-                                                                    <label key={key} className="flex items-center gap-1.5 cursor-pointer group p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors">
-                                                                        <input
-                                                                            type="checkbox"
-                                                                            checked={!!pur[key]}
-                                                                            onChange={e => {
-                                                                                const newPurs = [...calcEditForm.pur_isolations];
-                                                                                newPurs[idx][key] = e.target.checked;
-                                                                                setCalcEditForm({ ...calcEditForm, pur_isolations: newPurs });
-                                                                            }}
-                                                                            className="w-3 h-3 rounded text-indigo-600 border-slate-300 focus:ring-indigo-500 cursor-pointer"
-                                                                        />
-                                                                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">{label}</span>
-                                                                    </label>
-                                                                ))}
+                                                        );
+                                                    })}
+                                                </div>
+
+                                                <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Tarifs & Remises PUR</p>
+                                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                                    {[
+                                                        { key: 'pur_opt_aspiration', label: 'Nettoyage /m²' },
+                                                        { key: 'pur_opt_niveller', label: 'Laser /m²' },
+                                                        { key: 'pur_opt_poncage', label: 'Rabotage /m²' },
+                                                        { key: 'pur_opt_protection', label: 'Protection /m²' },
+                                                        { key: 'pur_base_price_3cm', label: 'Base 3cm /m²' },
+                                                        { key: 'pur_step_price_up_to_10cm', label: 'Extra ≤10cm' },
+                                                        { key: 'pur_extra_price_above_10cm', label: 'Extra >10cm' },
+                                                        { key: 'pur_discount_pct', label: 'Remise PUR (%)' }
+                                                    ].map(({ key, label }) => (
+                                                        <div key={key}>
+                                                            <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">{label}</label>
+                                                            <input
+                                                                type="number" min="0" step="0.01"
+                                                                value={calcEditForm[key]}
+                                                                onChange={e => setCalcEditForm(f => ({ ...f, [key]: e.target.value }))}
+                                                                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums"
+                                                            />
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
+
+                                    {/* ISOLATION EPS */}
+                                    <div className="bg-slate-50/50 dark:bg-slate-800/30 p-4 rounded-xl border border-slate-200/80 dark:border-slate-700/70 space-y-4">
+                                        <div className="flex justify-between items-center">
+                                            <div>
+                                                <p className="text-sm font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider">Isolation EPS</p>
+                                                <p className="text-[11px] font-medium text-slate-500">m² · cm · volume m³ calculé automatiquement</p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => setCalcEditForm(f => ({
+                                                    ...f,
+                                                    eps_isolations: [
+                                                        ...(f.eps_isolations || []),
+                                                        { id: Date.now() + Math.random(), surface: '', thickness: '8', volume_m3: '' }
+                                                    ]
+                                                }))}
+                                                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[var(--tenant-accent)] text-[var(--tenant-accent-fg)] hover:brightness-95 rounded-full text-xs font-bold transition-all shadow-2xs cursor-pointer"
+                                            >
+                                                <Plus className="w-3.5 h-3.5" /> Ajouter EPS
+                                            </button>
+                                        </div>
+
+                                        {(calcEditForm.eps_isolations || []).length === 0 ? (
+                                            <p className="text-xs text-slate-400 italic py-2">
+                                                Aucune isolation EPS sur ce devis. Cliquez sur « + Ajouter EPS » pour en ajouter.
+                                            </p>
+                                        ) : (
+                                            <>
+                                                <div className="space-y-3 pb-4 border-b border-slate-200 dark:border-zinc-700">
+                                                    {(calcEditForm.eps_isolations || []).map((eps, idx) => (
+                                                        <div key={eps.id} className="relative p-3.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-700">
+                                                            <div className="flex items-center justify-between mb-2.5">
+                                                                <span className="text-[11px] font-black uppercase tracking-wider text-[var(--tenant-accent)]">
+                                                                    Isolation EPS {calcEditForm.eps_isolations.length > 1 ? `#${idx + 1}` : ''}
+                                                                </span>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setCalcEditForm(f => ({ ...f, eps_isolations: f.eps_isolations.filter((_, i) => i !== idx) }))}
+                                                                    className="text-slate-400 hover:text-red-500 transition-colors cursor-pointer p-1"
+                                                                    title={t('common.delete', 'Supprimer')}
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            </div>
+                                                            <div className="grid grid-cols-3 gap-3">
+                                                                <div>
+                                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Surface (m²)</label>
+                                                                    <input
+                                                                        type="number" min="0" step="0.5"
+                                                                        value={eps.surface}
+                                                                        onChange={e => {
+                                                                            const s = e.target.value;
+                                                                            const tVal = parseFloat(eps.thickness) || 0;
+                                                                            const sVal = parseFloat(s) || 0;
+                                                                            const newEps = [...calcEditForm.eps_isolations];
+                                                                            newEps[idx] = { ...newEps[idx], surface: s, volume_m3: sVal > 0 && tVal > 0 ? ((sVal * tVal) / 100).toFixed(2) : '' };
+                                                                            setCalcEditForm({ ...calcEditForm, eps_isolations: newEps });
+                                                                        }}
+                                                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                        placeholder="ex: 130"
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Épaisseur (cm)</label>
+                                                                    <input
+                                                                        type="number" min="0" step="0.5"
+                                                                        value={eps.thickness}
+                                                                        onChange={e => {
+                                                                            const th = e.target.value;
+                                                                            const sVal = parseFloat(eps.surface) || 0;
+                                                                            const tVal = parseFloat(th) || 0;
+                                                                            const newEps = [...calcEditForm.eps_isolations];
+                                                                            newEps[idx] = { ...newEps[idx], thickness: th, volume_m3: sVal > 0 && tVal > 0 ? ((sVal * tVal) / 100).toFixed(2) : '' };
+                                                                            setCalcEditForm({ ...calcEditForm, eps_isolations: newEps });
+                                                                        }}
+                                                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                        placeholder="ex: 8"
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Volume (m³)</label>
+                                                                    <input
+                                                                        type="number" min="0" step="0.01"
+                                                                        value={eps.volume_m3 ?? ''}
+                                                                        onChange={e => {
+                                                                            const newEps = [...calcEditForm.eps_isolations];
+                                                                            newEps[idx] = { ...newEps[idx], volume_m3: e.target.value };
+                                                                            setCalcEditForm({ ...calcEditForm, eps_isolations: newEps });
+                                                                        }}
+                                                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                        placeholder="ex: 10.40"
+                                                                    />
+                                                                </div>
                                                             </div>
                                                         </div>
-                                                    </div>
-                                                ))}
-                                            </div>
+                                                    ))}
+                                                </div>
 
-                                            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Tarifs & Remises PUR</p>
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                                                {[
-                                                    { key: 'pur_base_price_3cm', label: 'Base 3cm /m²' },
-                                                    { key: 'pur_step_price_up_to_10cm', label: 'Extra <10cm /cm' },
-                                                    { key: 'pur_extra_price_above_10cm', label: 'Extra >10cm /cm' },
-                                                    { key: 'pur_opt_aspiration', label: 'Aspiration' },
-                                                    { key: 'pur_opt_niveller', label: 'Niveller' },
-                                                    { key: 'pur_opt_poncage', label: 'Ponçage' },
-                                                    { key: 'pur_opt_protection', label: 'Protection' },
-                                                    { key: 'pur_discount_pct', label: 'Remise PUR (%)' }
-                                                ].map(({ key, label }) => (
-                                                    <div key={key}>
-                                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1.5 block">{label}</label>
+                                                <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Tarifs & Remises EPS</p>
+                                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
+                                                    {[
+                                                        { key: 'eps_tier1_flat', label: 'Forfait ≤10m³' },
+                                                        { key: 'eps_tier2_m3', label: 'Tarif ≤20m³ /m³' },
+                                                        { key: 'eps_tier3_m3', label: 'Tarif ≤40m³ /m³' },
+                                                        { key: 'eps_tier4_m3', label: 'Tarif >40m³ /m³' }
+                                                    ].map(({ key, label }) => (
+                                                        <div key={key}>
+                                                            <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">{label}</label>
+                                                            <input
+                                                                type="number" min="0" step="0.01"
+                                                                value={calcEditForm[key]}
+                                                                onChange={e => setCalcEditForm(f => ({ ...f, [key]: e.target.value }))}
+                                                                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                            />
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <p className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 mb-2">Remplissez ci-dessous UNIQUEMENT pour forcer un prix unique ignorant la grille.</p>
+                                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                                                    <div>
+                                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Prix Fixe (Forfait)</label>
                                                         <input
                                                             type="number" min="0" step="0.01"
-                                                            value={calcEditForm[key]}
-                                                            onChange={e => setCalcEditForm(f => ({ ...f, [key]: e.target.value }))}
-                                                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                                            value={calcEditForm.custom_eps_price_flat}
+                                                            onChange={e => setCalcEditForm(f => ({ ...f, custom_eps_price_flat: e.target.value }))}
+                                                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                            placeholder="Laisser vide"
                                                         />
                                                     </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {isoEpsM3 > 0 && (
-                                        <div className="bg-slate-50/50 dark:bg-slate-800/30 p-4 rounded-xl border border-slate-100 dark:border-slate-700/50 space-y-4">
-                                            <p className="text-sm font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider mb-2">Isolation EPS</p>
-                                            
-                                            <div className="grid grid-cols-3 gap-4 pb-4 border-b border-slate-200 dark:border-slate-700">
-                                                <div>
-                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Surface EPS (m²)</label>
-                                                    <input
-                                                        type="number" min="0" step="0.5"
-                                                        value={calcEditForm.iso_eps_surface || ''}
-                                                        onChange={e => {
-                                                            const s = parseFloat(e.target.value) || 0;
-                                                            const t = parseFloat(calcEditForm.iso_eps_thickness) || 0;
-                                                            setCalcEditForm(f => ({ ...f, iso_eps_surface: e.target.value, iso_eps_m3: (s * t / 100).toFixed(2) }))
-                                                        }}
-                                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                        placeholder="ex: 130"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Épaisseur EPS (cm)</label>
-                                                    <input
-                                                        type="number" min="0" step="0.5"
-                                                        value={calcEditForm.iso_eps_thickness || ''}
-                                                        onChange={e => {
-                                                            const t = parseFloat(e.target.value) || 0;
-                                                            const s = parseFloat(calcEditForm.iso_eps_surface) || 0;
-                                                            setCalcEditForm(f => ({ ...f, iso_eps_thickness: e.target.value, iso_eps_m3: (s * t / 100).toFixed(2) }))
-                                                        }}
-                                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                        placeholder="ex: 10"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Volume EPS (m³)</label>
-                                                    <input
-                                                        type="number" min="0" step="0.1"
-                                                        value={calcEditForm.iso_eps_m3}
-                                                        onChange={e => setCalcEditForm(f => ({ ...f, iso_eps_m3: e.target.value }))}
-                                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                        placeholder="ex: 12.5"
-                                                    />
-                                                </div>
-                                            </div>
-
-                                            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Tarifs & Remises EPS</p>
-                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-3">
-                                                {[
-                                                    { key: 'eps_tier1_flat', label: 'Forfait <10m³' },
-                                                    { key: 'eps_tier2_m3', label: 'Tarif <20m³ /m³' },
-                                                    { key: 'eps_tier3_m3', label: 'Tarif <40m³ /m³' },
-                                                    { key: 'eps_tier4_m3', label: 'Tarif >40m³ /m³' }
-                                                ].map(({ key, label }) => (
-                                                    <div key={key}>
-                                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1.5 block">{label}</label>
+                                                    <div>
+                                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Ou Tarif / m³</label>
                                                         <input
                                                             type="number" min="0" step="0.01"
-                                                            value={calcEditForm[key]}
-                                                            onChange={e => setCalcEditForm(f => ({ ...f, [key]: e.target.value }))}
-                                                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                                            value={calcEditForm.custom_eps_price_per_m3}
+                                                            onChange={e => setCalcEditForm(f => ({ ...f, custom_eps_price_per_m3: e.target.value }))}
+                                                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                            placeholder="Laisser vide"
                                                         />
                                                     </div>
-                                                ))}
-                                            </div>
-                                            <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 mb-3">Remplissez ci-dessous UNIQUEMENT pour forcer un prix unique ignorant la grille.</p>
-                                            
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                                                <div>
-                                                    <label className="text-[10px] font-bold text-slate-500 uppercase mb-1.5 block">Prix Fixe (Forfait)</label>
-                                                    <input
-                                                        type="number" min="0" step="0.01"
-                                                        value={calcEditForm.custom_eps_price_flat}
-                                                        onChange={e => setCalcEditForm(f => ({ ...f, custom_eps_price_flat: e.target.value }))}
-                                                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                        placeholder="Laisser vide"
-                                                    />
+                                                    <div>
+                                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Remise EPS (%)</label>
+                                                        <input
+                                                            type="number" min="0" step="0.01"
+                                                            value={calcEditForm.eps_discount_pct}
+                                                            onChange={e => setCalcEditForm(f => ({ ...f, eps_discount_pct: e.target.value }))}
+                                                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                        />
+                                                    </div>
                                                 </div>
-                                                <div>
-                                                    <label className="text-[10px] font-bold text-slate-500 uppercase mb-1.5 block">Ou Tarif / m³</label>
-                                                    <input
-                                                        type="number" min="0" step="0.01"
-                                                        value={calcEditForm.custom_eps_price_per_m3}
-                                                        onChange={e => setCalcEditForm(f => ({ ...f, custom_eps_price_per_m3: e.target.value }))}
-                                                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                        placeholder="Laisser vide"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <label className="text-[10px] font-bold text-slate-500 uppercase mb-1.5 block">Remise EPS (%)</label>
-                                                    <input
-                                                        type="number" min="0" step="0.01"
-                                                        value={calcEditForm.eps_discount_pct}
-                                                        onChange={e => setCalcEditForm(f => ({ ...f, eps_discount_pct: e.target.value }))}
-                                                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                                    />
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
+                                            </>
+                                        )}
+                                    </div>
                                 </div>
                             )}
                         </div>
 
+                        {/* Live Preview — 100% din buildQuoteItems (Sursa Unică de Adevăr: Chape + PUR + EPS) */}
                         <div className="px-5 pb-4">
-                            {(calcEditForm.chapes || []).reduce((sum, c) => sum + (parseFloat(c.surface) || 0), 0) > 0 && (() => {
-                                const totalChapeSurface = (calcEditForm.chapes || []).reduce((sum, c) => sum + (parseFloat(c.surface) || 0), 0);
+                            {(() => {
+                                const validChapes = (calcEditForm.chapes || []).filter(c => (parseFloat(c.surface) || 0) > 0);
+                                const validPurs = (calcEditForm.pur_isolations || []).filter(p => (parseFloat(p.surface) || 0) > 0);
+                                const validEps = (calcEditForm.eps_isolations || []).filter(e => (parseFloat(e.surface) || 0) > 0 || (parseFloat(e.volume_m3) || 0) > 0);
+                                if (validChapes.length === 0 && validPurs.length === 0 && validEps.length === 0) return null;
+
+                                const previewOptSurf = (val) => {
+                                    const n = parseFloat(val);
+                                    return (!isNaN(n) && n > 0) ? n : null;
+                                };
+                                const previewVolumes = [
+                                    ...validChapes.map((c, idx) => ({
+                                        label: validChapes.length > 1 ? `Chape ${idx + 1}` : 'Chape',
+                                        quantity: parseFloat(c.surface) || 0,
+                                        unit: 'm²',
+                                        thickness: parseFloat(c.thickness) || 5,
+                                        has_foil: !!c.has_foil,
+                                        has_mesh: !!c.has_mesh,
+                                        has_fiber: !!c.has_fiber,
+                                        has_duramint: !!c.has_duramint,
+                                        foil_surface: c.has_foil ? previewOptSurf(c.foil_surface) : null,
+                                        mesh_surface: c.has_mesh ? previewOptSurf(c.mesh_surface) : null,
+                                        fiber_surface: (c.has_fiber || c.has_duramint) ? previewOptSurf(c.fiber_surface) : null,
+                                    })),
+                                    ...validPurs.map((p, idx) => ({
+                                        label: validPurs.length > 1 ? `Isolation PUR ${idx + 1}` : 'Isolation PUR',
+                                        quantity: parseFloat(p.surface) || 0,
+                                        unit: 'm²',
+                                        thickness: Math.min(20, parseFloat(p.thickness) || 3),
+                                        pur_aspiration: !!p.pur_aspiration,
+                                        pur_niveller: !!p.pur_niveller,
+                                        pur_poncage: !!p.pur_poncage,
+                                        pur_protection: !!p.pur_protection,
+                                        pur_aspiration_surface: p.pur_aspiration ? previewOptSurf(p.pur_aspiration_surface) : null,
+                                        pur_niveller_surface: p.pur_niveller ? previewOptSurf(p.pur_niveller_surface) : null,
+                                        pur_poncage_surface: p.pur_poncage ? previewOptSurf(p.pur_poncage_surface) : null,
+                                        pur_protection_surface: p.pur_protection ? previewOptSurf(p.pur_protection_surface) : null,
+                                    })),
+                                    ...validEps.map((e, idx) => {
+                                        const surf = parseFloat(e.surface) || 0;
+                                        const thick = parseFloat(e.thickness) || 5;
+                                        const volM3 = (e.volume_m3 !== undefined && e.volume_m3 !== '' && !isNaN(parseFloat(e.volume_m3)))
+                                            ? parseFloat(e.volume_m3)
+                                            : Number(((surf * thick) / 100).toFixed(2));
+                                        return {
+                                            label: validEps.length > 1 ? `Isolation EPS ${idx + 1}` : 'Isolation EPS',
+                                            quantity: surf,
+                                            eps_surface: surf,
+                                            unit: 'm³',
+                                            thickness: thick,
+                                            volume_m3: volM3,
+                                        };
+                                    }),
+                                ];
+
                                 const livePrices = {
-                                    ...wo.prices,
+                                    ...(wo.prices || {}),
+                                    ...(pricingSettings?.pur_price_matrix && !wo.prices?.pur_price_matrix ? { pur_price_matrix: pricingSettings.pur_price_matrix } : {}),
                                     base: parseFloat(calcEditForm.base_price) || 0,
                                     extra: parseFloat(calcEditForm.extra_price) || 0,
+                                    extra_thickness_price_per_cm: parseFloat(calcEditForm.extra_price) || 0,
                                     foil: parseFloat(calcEditForm.foil_price) || 0,
                                     mesh: parseFloat(calcEditForm.mesh_price) || 0,
                                     fiber: parseFloat(calcEditForm.fiber_price) || 0,
                                     discount_pct: parseFloat(calcEditForm.discount_pct) || 0,
-                                    
-                                    // PUR
+                                    custom_threshold: calcEditForm.custom_threshold !== '' ? parseFloat(calcEditForm.custom_threshold) : null,
                                     pur_base_price_3cm: parseFloat(calcEditForm.pur_base_price_3cm) || 0,
                                     pur_step_price_up_to_10cm: parseFloat(calcEditForm.pur_step_price_up_to_10cm) || 0,
                                     pur_extra_price_above_10cm: parseFloat(calcEditForm.pur_extra_price_above_10cm) || 0,
@@ -4875,158 +5192,75 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                     pur_opt_protection: parseFloat(calcEditForm.pur_opt_protection) || 0,
                                     pur_discount_pct: parseFloat(calcEditForm.pur_discount_pct) || 0,
                                     eps_discount_pct: parseFloat(calcEditForm.eps_discount_pct) || 0,
+                                    eps_volume_thresholds: [
+                                        { max_m3: 10, price_flat: parseFloat(calcEditForm.eps_tier1_flat) || 1495, price_per_m3: null },
+                                        { max_m3: 20, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier2_m3) || 160 },
+                                        { max_m3: 40, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier3_m3) || 155 },
+                                        { max_m3: 99999, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier4_m3) || 150 }
+                                    ],
                                 };
-                                
-                                if (calcEditForm.custom_eps_price_flat !== '') {
-                                    livePrices.custom_eps_price_flat = parseFloat(calcEditForm.custom_eps_price_flat);
-                                } else {
-                                    delete livePrices.custom_eps_price_flat;
-                                }
-                                if (calcEditForm.custom_eps_price_per_m3 !== '') {
-                                    livePrices.custom_eps_price_per_m3 = parseFloat(calcEditForm.custom_eps_price_per_m3);
-                                } else {
-                                    delete livePrices.custom_eps_price_per_m3;
-                                }
+                                delete livePrices.base_price_sqm;
+                                delete livePrices.base_price_sqm_large;
+                                delete livePrices.base_large;
+                                delete livePrices.base_threshold;
+                                delete livePrices.extra_large;
+                                delete livePrices.extra_threshold;
+                                delete livePrices.fiber_price_sqm;
+                                delete livePrices.fiber_price_sqm_large;
+                                delete livePrices.fiber_large;
+                                delete livePrices.fiber_threshold;
+                                if (calcEditForm.custom_eps_price_flat !== '') livePrices.custom_eps_price_flat = parseFloat(calcEditForm.custom_eps_price_flat);
+                                else delete livePrices.custom_eps_price_flat;
+                                if (calcEditForm.custom_eps_price_per_m3 !== '') livePrices.custom_eps_price_per_m3 = parseFloat(calcEditForm.custom_eps_price_per_m3);
+                                else delete livePrices.custom_eps_price_per_m3;
 
-                                const liveEpsTiers = [
-                                    { max_m3: 10, price_flat: parseFloat(calcEditForm.eps_tier1_flat) || 1495, price_per_m3: null },
-                                    { max_m3: 20, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier2_m3) || 160 },
-                                    { max_m3: 40, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier3_m3) || 155 },
-                                    { max_m3: 99999, price_flat: null, price_per_m3: parseFloat(calcEditForm.eps_tier4_m3) || 150 }
-                                ];
-                                livePrices.eps_volume_thresholds = liveEpsTiers;
+                                const previewCalc = buildQuoteItems(
+                                    { ...wo, volumes: previewVolumes, prices: livePrices, client_type: calcEditForm.client_type, work_type: calcEditForm.work_type },
+                                    pricingSettings
+                                );
+                                const isoItems = (previewCalc.items || []).filter(i => !i.isHeader && !i.isSubtotal && (i.type === 'pur' || i.type === 'eps'));
+                                const totalIso = Math.max(0, isoItems.reduce((s, i) => s + (i.qty * i.price), 0) - (previewCalc.breakdown?.purDiscountAmt || 0) - (previewCalc.breakdown?.epsDiscountAmt || 0));
+                                const grandTotal = previewCalc.net || 0;
+                                const totalChape = Math.max(0, grandTotal - totalIso);
 
-                                const liveFlags = {
-                                    has_foil: !!calcEditForm.has_foil,
-                                    has_mesh: !!calcEditForm.has_mesh,
-                                    has_fiber: !!calcEditForm.has_fiber,
-                                    has_duramint: !!calcEditForm.has_duramint
-                                };
-                                const totalLiveChapeSurf = (calcEditForm.chapes || []).reduce((sum, c) => sum + (parseFloat(c.surface) || 0), 0);
-                                const liveChapeParts = (calcEditForm.chapes || []).map(c => computeChapeTotal(
-                                    parseFloat(c.surface) || 0,
-                                    parseFloat(c.thickness) || 0,
-                                    {
-                                        has_foil: !!c.has_foil,
-                                        has_mesh: !!c.has_mesh,
-                                        has_fiber: !!c.has_fiber,
-                                        has_duramint: !!c.has_duramint
-                                    },
-                                    livePrices
-                                ));
-                                const liveChapeMaterials = liveChapeParts.reduce((s, curr) => s + curr.base + curr.extra + curr.foil + curr.mesh + curr.fiber, 0);
-                                const liveTotalEval = computeChapeTotal(totalLiveChapeSurf, 5, {}, livePrices);
-                                const liveThreshold = liveTotalEval.threshold;
-                                const liveTruck = liveTotalEval.truck_cost;
-                                const liveGrossBeforeDisc = liveChapeMaterials + liveThreshold + liveTruck;
-                                const liveDiscAmt = liveGrossBeforeDisc * ((parseFloat(livePrices.discount_pct) || 0) / 100);
-                                let liveNet = liveGrossBeforeDisc - liveDiscAmt;
-                                let liveChape = liveNet - liveThreshold;
-                                let livePurMath = '';
-                                let liveEpsMath = '';
-                                let livePur = 0;
-                                let liveEps = 0;
-
-                                // Add PUR (Protejează devizele istorice + aplică Matricea 2026 pentru cele noi)
-                                if (parseFloat(calcEditForm.iso_pur_surface) > 0) {
-                                    const formPurSurface = parseFloat(calcEditForm.iso_pur_surface);
-                                    const formPurThick = parseFloat(calcEditForm.iso_pur_thickness) || 3;
-                                    const legacyPur = isLegacyPurSnapshot(livePrices);
-                                    const purCalc = legacyPur
-                                        ? calculateLegacyPurPrice(formPurSurface, formPurThick, livePrices)
-                                        : calculatePurPrice(formPurSurface, formPurThick, livePrices);
-                                    let thisPurTotal = purCalc.total;
-                                    livePurMath = purCalc.isForfait
-                                        ? `Forfait <50 m² (${formPurThick} cm) = ${purCalc.total.toFixed(2)}€`
-                                        : `${formPurSurface} m² x ${purCalc.unitPrice.toFixed(2)}€`;
-
-                                    (wo.volumes || []).forEach(vol => {
-                                        const labelSafe = (vol.label || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-                                        if (/isolation\s*pur/i.test(labelSafe) && parseFloat(vol.quantity) > 0) {
-                                            const surface = parseFloat(vol.quantity);
-                                            if (vol.pur_aspiration) thisPurTotal += (legacyPur ? parseFloat(livePrices.pur_opt_aspiration ?? 2.00) : getPurOptionPrice(livePrices, 'pur_opt_aspiration')) * surface;
-                                            if (vol.pur_niveller) thisPurTotal += (legacyPur ? parseFloat(livePrices.pur_opt_niveller ?? 4.25) : getPurOptionPrice(livePrices, 'pur_opt_niveller')) * surface;
-                                            if (vol.pur_poncage) thisPurTotal += (legacyPur ? parseFloat(livePrices.pur_opt_poncage ?? 1.50) : getPurOptionPrice(livePrices, 'pur_opt_poncage')) * surface;
-                                            if (vol.pur_protection) thisPurTotal += (legacyPur ? parseFloat(livePrices.pur_opt_protection ?? 1.50) : getPurOptionPrice(livePrices, 'pur_opt_protection')) * surface;
-                                        }
-                                    });
-                                    
-                                    let netPur = thisPurTotal * (1 - (livePrices.pur_discount_pct || 0) / 100);
-                                    liveNet += netPur;
-                                    livePur = netPur;
-                                    if (livePrices.pur_discount_pct > 0) livePurMath += ` (-${livePrices.pur_discount_pct}%)`;
-                                }
-
-                                // Add EPS
-                                if (parseFloat(calcEditForm.iso_eps_m3) > 0) {
-                                    let epsPrice = 0;
-                                    let formEpsVol = parseFloat(calcEditForm.iso_eps_m3);
-                                    if (livePrices.custom_eps_price_flat !== undefined && !isNaN(livePrices.custom_eps_price_flat)) {
-                                        epsPrice = livePrices.custom_eps_price_flat;
-                                        liveEpsMath = `Forfait = ${epsPrice.toFixed(2)}€`;
-                                    } else if (livePrices.custom_eps_price_per_m3 !== undefined && !isNaN(livePrices.custom_eps_price_per_m3)) {
-                                        epsPrice = formEpsVol * livePrices.custom_eps_price_per_m3;
-                                        liveEpsMath = `${formEpsVol.toFixed(2)} m³ x ${livePrices.custom_eps_price_per_m3}€ = ${epsPrice.toFixed(2)}€`;
-                                    } else {
-                                        const epsTiers = livePrices.eps_volume_thresholds || [
-                                            { max_m3: 10, price_flat: 1495 },
-                                            { max_m3: 20, price_per_m3: 160 },
-                                            { max_m3: 40, price_per_m3: 155 },
-                                            { max_m3: 99999, price_per_m3: 150 }
-                                        ];
-                                        for (let tier of epsTiers) {
-                                            if (formEpsVol <= parseFloat(tier.max_m3 || 99999)) {
-                                                if (tier.price_flat) {
-                                                    epsPrice = parseFloat(tier.price_flat);
-                                                    liveEpsMath = `Forfait auto = ${epsPrice.toFixed(2)}€`;
-                                                } else {
-                                                    epsPrice = formEpsVol * parseFloat(tier.price_per_m3 || 150);
-                                                    liveEpsMath = `${formEpsVol.toFixed(2)} m³ x ${tier.price_per_m3}€ = ${epsPrice.toFixed(2)}€`;
-                                                }
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    
-                                    let netEps = epsPrice * (1 - (livePrices.eps_discount_pct || 0) / 100);
-                                    liveNet += netEps;
-                                    liveEps = netEps;
-                                    if (livePrices.eps_discount_pct > 0) liveEpsMath += ` (-${livePrices.eps_discount_pct}%)`;
-                                }
-
-                                const totalChape = liveChape + liveThreshold;
-                                const totalIso = livePur + liveEps;
-                                const grandTotal = totalChape + totalIso;
-                                
                                 return (
                                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full">
                                         <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200 dark:border-slate-700 w-full flex flex-col justify-center items-center text-center">
                                             <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Total Chape</p>
-                                            <p className="text-base font-black text-slate-800 dark:text-slate-200">{totalChape.toFixed(2)} EUR</p>
+                                            <p className="text-base font-black text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap">{totalChape.toFixed(2)} €</p>
                                         </div>
                                         <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200 dark:border-slate-700 w-full flex flex-col justify-center items-center text-center">
                                             <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">Total Isolation</p>
-                                            <p className="text-base font-black text-slate-800 dark:text-slate-200">{totalIso.toFixed(2)} EUR</p>
-                                            {(livePur > 0 || liveEps > 0) && (
-                                                <div className="mt-1.5 text-[9px] font-medium text-slate-400 dark:text-slate-500 flex flex-col gap-0.5 w-full">
-                                                    {livePur > 0 && <span className="truncate">PUR: {livePurMath}</span>}
-                                                    {liveEps > 0 && <span className="truncate">EPS: {liveEpsMath}</span>}
-                                                </div>
+                                            <p className="text-base font-black text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap">{totalIso.toFixed(2)} €</p>
+                                            {(validPurs.length > 0 || validEps.length > 0) && (
+                                                <p className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                                                    {[validPurs.length > 0 ? `${validPurs.length} PUR` : '', validEps.length > 0 ? `${validEps.length} EPS` : ''].filter(Boolean).join(' · ')}
+                                                </p>
                                             )}
                                         </div>
-                                        <div className="bg-indigo-50 dark:bg-indigo-900/20 rounded-xl p-3 border border-indigo-200 dark:border-indigo-800 w-full flex flex-col justify-center items-center text-center">
-                                            <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider mb-0.5">Total Général</p>
-                                            <p className="text-lg font-black text-indigo-700 dark:text-indigo-300">{grandTotal.toFixed(2)} EUR</p>
+                                        <div className="bg-[color-mix(in_srgb,var(--tenant-accent)_10%,transparent)] rounded-xl p-3 border border-[color-mix(in_srgb,var(--tenant-accent)_30%,transparent)] w-full flex flex-col justify-center items-center text-center">
+                                            <p className="text-[11px] font-bold text-[var(--tenant-accent)] uppercase tracking-wider mb-0.5">Total Net HT</p>
+                                            <p className="text-lg font-black text-[var(--tenant-accent)] tabular-nums whitespace-nowrap">{grandTotal.toFixed(2)} €</p>
                                         </div>
                                     </div>
                                 );
                             })()}
                         </div>
-                        <div className="px-5 py-4 border-t border-slate-100 dark:border-slate-700 flex gap-3 shrink-0">
-                            <button onClick={() => setCalcEditOpen(false)} className="flex-1 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 text-sm font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
+                        <div className="px-5 py-4 border-t border-slate-100 dark:border-zinc-800 flex gap-3 shrink-0">
+                            <button onClick={() => setCalcEditOpen(false)} className="flex-1 px-4 py-2 rounded-full border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 text-sm font-bold hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer">
                                 {t('common.cancel', 'Annuler')}
                             </button>
-                            <button onClick={handleCalcEditSave} disabled={calcEditSaving || (calcEditForm.chapes || []).reduce((sum, c) => sum + (parseFloat(c.surface) || 0), 0) === 0} className="flex-1 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+                            <button
+                                onClick={handleCalcEditSave}
+                                disabled={
+                                    calcEditSaving || (
+                                        (calcEditForm.chapes || []).reduce((sum, c) => sum + (parseFloat(c.surface) || 0), 0) === 0 &&
+                                        (calcEditForm.pur_isolations || []).reduce((sum, p) => sum + (parseFloat(p.surface) || 0), 0) === 0 &&
+                                        (calcEditForm.eps_isolations || []).reduce((sum, e) => sum + (parseFloat(e.surface) || 0) + (parseFloat(e.volume_m3) || 0), 0) === 0
+                                    )
+                                }
+                                className="flex-1 px-4 py-2 rounded-full bg-[var(--tenant-accent)] text-[var(--tenant-accent-fg)] text-sm font-bold hover:brightness-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                            >
                                 {calcEditSaving && <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />}
                                 {t('common.save', 'Enregistrer')}
                             </button>
@@ -5549,8 +5783,8 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                 )}
                             </div>
 
-                            {/* Quick 1-Tap Live Track Bar (today's unarrived orders — works even without client phone) */}
-                            {isLiveTrackEligibleToday && (
+                            {/* Quick 1-Tap Live Track Bar (today's unarrived orders without active issue) */}
+                            {isLiveTrackEligibleToday && !reminderIssueType && (
                                 <div className="mt-3 p-2.5 rounded-[14px] bg-sky-500/10 dark:bg-sky-500/15 border border-sky-500/25 flex flex-col gap-2">
                                     <div className="flex items-center justify-between gap-2">
                                         <span className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-sky-900 dark:text-sky-200 tracking-tight min-w-0">
@@ -5628,24 +5862,51 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                                             : t('planning.status_not_sent_banner', 'Rappel non envoyé')}
                                         </span>
                                     </div>
-                                    <button
-                                        type="button"
-                                        disabled={togglingConfirm}
-                                        onClick={() => handleToggleReminderConfirm(!isReminderConfirmed)}
-                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer border ${
-                                            isReminderConfirmed
-                                                ? 'bg-white/90 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border-slate-300/80'
-                                                : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-2xs'
-                                        }`}
-                                    >
-                                        {isReminderConfirmed
-                                            ? t('planning.unmark_confirmed_btn', 'Annuler')
-                                            : t('planning.mark_confirmed_btn', '✓✓ Marquer confirmé')}
-                                    </button>
+                                    {!reminderIssueType && (
+                                        <button
+                                            type="button"
+                                            disabled={togglingConfirm}
+                                            onClick={() => handleToggleReminderConfirm(!isReminderConfirmed)}
+                                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer border ${
+                                                isReminderConfirmed
+                                                    ? 'bg-white/90 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border-slate-300/80'
+                                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                                            }`}
+                                        >
+                                            {isReminderConfirmed
+                                                ? t('planning.unmark_confirmed_btn', 'Annuler')
+                                                : t('planning.mark_confirmed_btn', '✓✓ Marquer confirmé')}
+                                        </button>
+                                    )}
                                 </div>
                                 {reminderIssueType && reminderIssueMessage && (
                                     <div className="text-[11px] font-semibold text-rose-800 dark:text-rose-300 bg-white/70 dark:bg-slate-900/60 px-2.5 py-1.5 rounded-lg border border-rose-500/20">
                                         💬 "{reminderIssueMessage}"
+                                    </div>
+                                )}
+                                {reminderIssueType === 'cancel' && (
+                                    <div className="flex items-center justify-end pt-1">
+                                        <button
+                                            type="button"
+                                            disabled={reschedulingFromGuard}
+                                            onClick={async () => {
+                                                setReschedulingFromGuard(true)
+                                                try {
+                                                    const res = await api.put(`/admin/work-orders/${wo.id}`, { status: 'cancelled' })
+                                                    setWo(prev => prev ? { ...prev, ...(res?.data || {}), status: 'cancelled' } : prev)
+                                                    setShowReminderModal(false)
+                                                    showToast(t('planning.cancel_order_success', 'Chantier annulé.'), 'success')
+                                                } catch (err) {
+                                                    showToast(err?.response?.data?.detail || t('common.error', 'Erreur'), 'error')
+                                                } finally {
+                                                    setReschedulingFromGuard(false)
+                                                }
+                                            }}
+                                            className="h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                                        >
+                                            {reschedulingFromGuard ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5 shrink-0" />}
+                                            <span>{t('planning.cancel_order_btn', 'Annuler le chantier')}</span>
+                                        </button>
                                     </div>
                                 )}
                                 {reminderIssueType === 'reschedule' && (
@@ -5674,39 +5935,41 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                 )}
                             </div>
 
-                            {/* Mode Switcher: Reminder vs Live Truck Position (Uber-style dedicated page) */}
-                            <div className="grid grid-cols-2 gap-1 p-1 mt-3.5 rounded-[12px] bg-slate-100 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setReminderMode('reminder');
-                                        setReminderText(buildReminderMessage(wo, reminderLang));
-                                    }}
-                                    className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                                        reminderMode === 'reminder'
-                                            ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-2xs'
-                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                    }`}
-                                >
-                                    <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                                    <span className="truncate">{t('planning.whatsapp_mode_reminder', 'Rappel & Confirmation')}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setReminderMode('live_track');
-                                        setReminderText(buildLiveTrackMessage(wo, reminderLang));
-                                    }}
-                                    className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                                        reminderMode === 'live_track'
-                                            ? 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 shadow-2xs'
-                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                    }`}
-                                >
-                                    <Truck className="w-3.5 h-3.5 shrink-0" />
-                                    <span className="truncate">{t('planning.whatsapp_mode_live_track', 'Position Live (Uber)')}</span>
-                                </button>
-                            </div>
+                            {/* Mode Switcher: ONLY show Live Truck tab when job is scheduled TODAY without active issue */}
+                            {isLiveTrackEligibleToday && !reminderIssueType && (
+                                <div className="grid grid-cols-2 gap-1 p-1 mt-3.5 rounded-[12px] bg-slate-100 dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setReminderMode('reminder');
+                                            setReminderText(buildReminderMessage(wo, reminderLang));
+                                        }}
+                                        className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                            reminderMode === 'reminder'
+                                                ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-2xs'
+                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                        }`}
+                                    >
+                                        <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                                        <span className="truncate">{t('planning.whatsapp_mode_reminder', 'Rappel & Confirmation')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setReminderMode('live_track');
+                                            setReminderText(buildLiveTrackMessage(wo, reminderLang));
+                                        }}
+                                        className={`h-8 px-2.5 rounded-[9px] text-[11.5px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                            reminderMode === 'live_track'
+                                                ? 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 shadow-2xs'
+                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                        }`}
+                                    >
+                                        <Truck className="w-3.5 h-3.5 shrink-0" />
+                                        <span className="truncate">{t('planning.whatsapp_mode_live_track', 'Position Live (Uber)')}</span>
+                                    </button>
+                                </div>
+                            )}
 
                             {reminderMode === 'live_track' && (
                                 <div className="mt-2.5 px-2.5 py-2 rounded-[10px] bg-sky-500/10 border border-sky-500/25 flex items-center justify-between gap-2">

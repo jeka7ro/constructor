@@ -95,7 +95,12 @@ def get_current_partner(request: Request, token: str = Depends(partner_oauth2_sc
 def partner_login(request: Request, credentials: PartnerLogin, db: Session = Depends(get_db)):
     """Partner login with email and password"""
     from sqlalchemy import func
+    from app.services.rate_limiter import get_client_ip, check_rate_limit, record_rate_limit_hit, reset_rate_limit
     email_clean = credentials.email.lower().strip()
+    client_ip = get_client_ip(request)
+    rl_key = f"{client_ip}:{email_clean}"
+    check_rate_limit("partner_login", rl_key, limit=10, window_seconds=900, detail="Trop de tentatives échouées. Veuillez réessayer dans 15 minutes.", record=False)
+    check_rate_limit("partner_login_ip", client_ip, limit=30, window_seconds=900, detail="Trop de tentatives de connexion. Veuillez réessayer dans 15 minutes.", record=False)
     
     partner = db.query(Admin).filter(
         func.lower(Admin.email) == email_clean,
@@ -103,6 +108,8 @@ def partner_login(request: Request, credentials: PartnerLogin, db: Session = Dep
     ).first()
     
     if not partner or not verify_password(credentials.password, partner.password_hash):
+        record_rate_limit_hit("partner_login", rl_key, 900)
+        record_rate_limit_hit("partner_login_ip", client_ip, 900)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -113,6 +120,11 @@ def partner_login(request: Request, credentials: PartnerLogin, db: Session = Dep
     
     if not partner.client_id:
         raise HTTPException(status_code=400, detail="Partner account not linked to a company")
+
+    reset_rate_limit("partner_login", rl_key)
+    if partner.password_hash and len(partner.password_hash) == 64 and not partner.password_hash.startswith("$"):
+        partner.password_hash = hash_password(credentials.password)
+        db.commit()
     
     # Get client info
     client = db.query(Client).filter(Client.id == partner.client_id).first()

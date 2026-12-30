@@ -100,7 +100,10 @@ def get_current_admin(request: Request, token: str = Depends(oauth2_scheme), db:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         admin_id: str = payload.get("sub")
-        if admin_id is None:
+        token_role: str = str(payload.get("role") or "").upper()
+        if admin_id is None or token_role == "PARTNER":
+            raise credentials_exception
+        if payload.get("type") == "refresh":
             raise credentials_exception
     except JWTError:
         raise credentials_exception
@@ -108,6 +111,11 @@ def get_current_admin(request: Request, token: str = Depends(oauth2_scheme), db:
     admin = db.query(Admin).filter(Admin.id == admin_id).first()
     if admin is None:
         raise credentials_exception
+    if str(getattr(admin, "role", "") or "").upper() == "PARTNER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Partner accounts cannot access administrator endpoints",
+        )
     
     if not admin.is_active:
         raise HTTPException(status_code=400, detail="Inactive admin account")
@@ -165,22 +173,58 @@ def get_current_admin(request: Request, token: str = Depends(oauth2_scheme), db:
     return admin
 
 
+def get_current_admin_or_user(request: Request, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    """Accept either an authenticated Admin JWT or an authenticated Employee User JWT."""
+    try:
+        return get_current_admin(request=request, token=token, db=db)
+    except HTTPException:
+        pass
+
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id: str = payload.get("sub")
+        if not user_id:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+
+    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+    if not user:
+        raise credentials_exception
+    return user
+
+
 # Routes
 @router.post("/login", response_model=Token)
 def admin_login(request: Request, credentials: AdminLogin, db: Session = Depends(get_db)):
     """Admin login with email and password"""
     from sqlalchemy import func
+    from app.services.rate_limiter import get_client_ip, check_rate_limit, record_rate_limit_hit, reset_rate_limit
     email_clean = credentials.email.lower().strip()
+    client_ip = get_client_ip(request)
+    rl_key = f"{client_ip}:{email_clean}"
+
+    # Anti-brute-force: max 10 failed attempts / 15 min per IP+email, and 30 / 15 min per IP
+    check_rate_limit("admin_login", rl_key, limit=10, window_seconds=900, detail="Prea multe încercări eșuate. Încearcă din nou peste 15 minute.", record=False)
+    check_rate_limit("admin_login_ip", client_ip, limit=30, window_seconds=900, detail="Prea multe încercări de autentificare. Încearcă din nou peste 15 minute.", record=False)
     
-    # Prioritize super admin if multiple accounts exist with the same email
+    # Prioritize super admin if multiple accounts exist with the same email, and NEVER allow PARTNER accounts into admin login
     admin = db.query(Admin).filter(
-        func.lower(Admin.email) == email_clean
+        func.lower(Admin.email) == email_clean,
+        Admin.role != "PARTNER"
     ).order_by(
         Admin.is_super_admin.desc(), 
         Admin.role.desc()
     ).first()
     
     if not admin or not verify_password(credentials.password, admin.password_hash):
+        record_rate_limit_hit("admin_login", rl_key, 900)
+        record_rate_limit_hit("admin_login_ip", client_ip, 900)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -189,9 +233,15 @@ def admin_login(request: Request, credentials: AdminLogin, db: Session = Depends
     
     if not admin.is_active:
         raise HTTPException(status_code=400, detail="Inactive admin account")
+
+    reset_rate_limit("admin_login", rl_key)
     
-    # Save terms and DPA acceptance timestamps if not previously saved
+    # Transparently upgrade legacy SHA-256 password hash to bcrypt on successful login
     modified = False
+    if admin.password_hash and len(admin.password_hash) == 64 and not admin.password_hash.startswith("$"):
+        admin.password_hash = hash_password(credentials.password)
+        modified = True
+    # Save terms and DPA acceptance timestamps if not previously saved
     if credentials.accepted_terms and not admin.accepted_terms_at:
         admin.accepted_terms_at = datetime.utcnow()
         modified = True

@@ -816,7 +816,10 @@ async def import_users_excel(
 
 @router.get("/{user_id}", response_model=UserResponse)
 def get_user(user_id: str, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
-    user = db.query(User).filter(User.id == user_id).first()
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    user = q.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return build_user_response(user, db=db)
@@ -837,8 +840,9 @@ def create_user(user_data: UserCreate, db: Session = Depends(get_db), current_ad
 
     full_name = f"{user_data.last_name} {user_data.first_name}".strip()
     
-    # Ensure organization_id is set correctly for the admin creating the user
-    org_id_to_use = user_data.organization_id or current_admin.organization_id
+    # Ensure organization_id is scoped to current admin (only super admin may target another org)
+    is_super = bool(getattr(current_admin, 'is_super_admin', False) or current_admin.role == 'SUPER_ADMIN')
+    org_id_to_use = (user_data.organization_id if is_super and user_data.organization_id else current_admin.organization_id)
     
     parsed_birth_date = None
     if user_data.birth_date:
@@ -909,9 +913,17 @@ def create_user(user_data: UserCreate, db: Session = Depends(get_db), current_ad
 
 @router.put("/{user_id}", response_model=UserResponse)
 def update_user(user_id: str, user_data: UserUpdate, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
-    user = db.query(User).filter(User.id == user_id).first()
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    user = q.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    # Always protect Super Administrator accounts from modification by non-super-admins (even when role_id is omitted)
+    current_role = db.query(Role).filter(Role.id == user.role_id).first()
+    if current_role and current_role.name == 'Super Administrator' and not getattr(current_admin, 'is_super_admin', False):
+        raise HTTPException(status_code=403, detail="Nu ai permisiunea de a modifica un Super Administrator.")
 
     # Update full_name from last_name/first_name
     if user_data.last_name is not None or user_data.first_name is not None:
@@ -1020,7 +1032,10 @@ def update_user(user_id: str, user_data: UserUpdate, db: Session = Depends(get_d
 
 @router.post("/{user_id}/reset-pin")
 def reset_user_pin(user_id: str, pin_data: UserPinReset, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
-    user = db.query(User).filter(User.id == user_id).first()
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    user = q.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.pin_hash = hash_pin(pin_data.new_pin)
@@ -1031,7 +1046,10 @@ def reset_user_pin(user_id: str, pin_data: UserPinReset, db: Session = Depends(g
 @router.post("/{user_id}/upload-id-card")
 async def upload_id_card(user_id: str, file: UploadFile = File(...), raw_text: Optional[str] = Form(None), db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
     """Upload ID card image, run OCR extraction, and extract avatar photo"""
-    user = db.query(User).filter(User.id == user_id).first()
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    user = q.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -1098,7 +1116,10 @@ async def upload_id_card(user_id: str, file: UploadFile = File(...), raw_text: O
 @router.post("/{user_id}/upload-contract")
 async def upload_contract(user_id: str, file: UploadFile = File(...), db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
     """Upload employment contract (PDF/JPG) for a user"""
-    user = db.query(User).filter(User.id == user_id).first()
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    user = q.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -1125,7 +1146,10 @@ async def upload_contract(user_id: str, file: UploadFile = File(...), db: Sessio
 @router.delete("/{user_id}/contract")
 async def delete_contract(user_id: str, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
     """Delete employment contract"""
-    user = db.query(User).filter(User.id == user_id).first()
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    user = q.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.contract_path = None
@@ -1160,7 +1184,10 @@ async def ocr_extract_only(file: UploadFile = File(...), raw_text: Optional[str]
 
 @router.delete("/{user_id}")
 def delete_user(user_id: str, hard_delete: bool = False, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
-    user = db.query(User).filter(User.id == user_id).first()
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    user = q.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -1448,13 +1475,21 @@ def get_user_analytics(
 # ─────────────────────────────────────────────────────────────────────────────
 
 @router.get("/{user_id}/documents")
-def get_employee_documents(user_id: str, db: Session = Depends(get_db)):
+def get_employee_documents(user_id: str, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    if not q.first():
+        raise HTTPException(status_code=404, detail="User not found")
     docs = db.query(EmployeeDocument).filter(EmployeeDocument.user_id == user_id).order_by(EmployeeDocument.uploaded_at.desc()).all()
     return [{"id": d.id, "name": d.name, "file_path": f"/api{d.file_path}", "uploaded_at": d.uploaded_at} for d in docs]
 
 @router.post("/{user_id}/documents")
-async def upload_employee_document(user_id: str, name: str = Form(...), file: UploadFile = File(...), db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.id == user_id).first()
+async def upload_employee_document(user_id: str, name: str = Form(...), file: UploadFile = File(...), db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    user = q.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
         
@@ -1479,7 +1514,12 @@ async def upload_employee_document(user_id: str, name: str = Form(...), file: Up
     return {"id": new_doc.id, "name": new_doc.name, "file_path": f"/api{new_doc.file_path}", "uploaded_at": new_doc.uploaded_at}
 
 @router.delete("/{user_id}/documents/{doc_id}")
-def delete_employee_document(user_id: str, doc_id: str, db: Session = Depends(get_db)):
+def delete_employee_document(user_id: str, doc_id: str, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
+    q = db.query(User).filter(User.id == user_id)
+    if current_admin.organization_id:
+        q = q.filter(User.organization_id == current_admin.organization_id)
+    if not q.first():
+        raise HTTPException(status_code=404, detail="User not found")
     doc = db.query(EmployeeDocument).filter(EmployeeDocument.id == doc_id, EmployeeDocument.user_id == user_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")

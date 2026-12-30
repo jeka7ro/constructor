@@ -254,34 +254,41 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
                     isMultipleChape: chapeCount > 1
                 });
             }
+            const optQty = (customSurf) => {
+                const v = parseFloat(customSurf);
+                return (!isNaN(v) && v > 0) ? Math.min(surface, v) : surface;
+            };
             if (vol.has_foil) {
+                const q = optQty(vol.foil_surface);
                 chapeItems.push({ 
                     id: `chape_foil_${idx}`, 
                     type: 'chape', 
                     desc: chapeCount > 1 ? `Feuille de plastique (${chapeLabel})` : `Feuille de plastique (Visqueen)`, 
-                    qty: surface, 
+                    qty: q, 
                     unit: 'm²', 
                     price: foilRate,
                     chapeIndex: chapeIdx
                 });
             }
             if (vol.has_mesh) {
+                const q = optQty(vol.mesh_surface);
                 chapeItems.push({ 
                     id: `chape_mesh_${idx}`, 
                     type: 'chape', 
                     desc: chapeCount > 1 ? `Armature (Paillasse - ${chapeLabel})` : `Armature (Paillasse)`, 
-                    qty: surface, 
+                    qty: q, 
                     unit: 'm²', 
                     price: meshRate,
                     chapeIndex: chapeIdx
                 });
             }
             if (vol.has_fiber || vol.has_duramint) {
+                const q = optQty(vol.fiber_surface);
                 chapeItems.push({ 
                     id: `chape_fiber_${idx}`, 
                     type: 'chape', 
                     desc: chapeCount > 1 ? `Fibre / Duramint (${chapeLabel})` : `Fibre / Duramint`, 
-                    qty: surface, 
+                    qty: q, 
                     unit: 'm²', 
                     price: effectiveFiberRate,
                     chapeIndex: chapeIdx
@@ -324,10 +331,14 @@ export const buildQuoteItems = (wo, pricingSettings, options = {}) => {
                 });
             }
             
-            if (vol.pur_aspiration) isolationItems.push({ id: `pur_aspiration_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Aspiration' : 'Nettoyage'} (${purLabel})` : (isLegacyPur ? 'Aspiration' : 'Nettoyage'), qty: surface, unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_aspiration', 2.00) : getPurOptionPrice(ps, 'pur_opt_aspiration') });
-            if (vol.pur_niveller) isolationItems.push({ id: `pur_niveller_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Nivellement au laser' : 'Projection PUR au laser'} (${purLabel})` : (isLegacyPur ? 'Nivellement au laser' : 'Projection PUR au laser'), qty: surface, unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_niveller', 4.25) : getPurOptionPrice(ps, 'pur_opt_niveller') });
-            if (vol.pur_poncage) isolationItems.push({ id: `pur_poncage_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Pon\u00e7age de la mousse' : 'Rabotage'} (${purLabel})` : (isLegacyPur ? 'Pon\u00e7age de la mousse' : 'Rabotage'), qty: surface, unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_poncage', 1.50) : getPurOptionPrice(ps, 'pur_opt_poncage') });
-            if (vol.pur_protection) isolationItems.push({ id: `pur_protection_${idx}`, type: 'pur', desc: purCount > 1 ? `Protection au-dessus 1M (${purLabel})` : `Protection au-dessus 1M`, qty: surface, unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_protection', 1.50) : getPurOptionPrice(ps, 'pur_opt_protection') });
+            const purOptQty = (customSurf) => {
+                const v = parseFloat(customSurf);
+                return (!isNaN(v) && v > 0) ? Math.min(surface, v) : surface;
+            };
+            if (vol.pur_aspiration) isolationItems.push({ id: `pur_aspiration_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Aspiration' : 'Nettoyage'} (${purLabel})` : (isLegacyPur ? 'Aspiration' : 'Nettoyage'), qty: purOptQty(vol.pur_aspiration_surface), unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_aspiration', 2.00) : getPurOptionPrice(ps, 'pur_opt_aspiration') });
+            if (vol.pur_niveller) isolationItems.push({ id: `pur_niveller_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Nivellement au laser' : 'Projection PUR au laser'} (${purLabel})` : (isLegacyPur ? 'Nivellement au laser' : 'Projection PUR au laser'), qty: purOptQty(vol.pur_niveller_surface), unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_niveller', 4.25) : getPurOptionPrice(ps, 'pur_opt_niveller') });
+            if (vol.pur_poncage) isolationItems.push({ id: `pur_poncage_${idx}`, type: 'pur', desc: purCount > 1 ? `${isLegacyPur ? 'Pon\u00e7age de la mousse' : 'Rabotage'} (${purLabel})` : (isLegacyPur ? 'Pon\u00e7age de la mousse' : 'Rabotage'), qty: purOptQty(vol.pur_poncage_surface), unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_poncage', 1.50) : getPurOptionPrice(ps, 'pur_opt_poncage') });
+            if (vol.pur_protection) isolationItems.push({ id: `pur_protection_${idx}`, type: 'pur', desc: purCount > 1 ? `Protection au-dessus 1M (${purLabel})` : `Protection au-dessus 1M`, qty: purOptQty(vol.pur_protection_surface), unit: 'm²', price: isLegacyPur ? getVal(ps, 'pur_opt_protection', 1.50) : getPurOptionPrice(ps, 'pur_opt_protection') });
             
         } else if (isEPS) {
             epsIdx++;

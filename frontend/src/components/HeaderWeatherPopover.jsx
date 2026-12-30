@@ -328,7 +328,7 @@ export function detectSevereWeatherAlerts(forecast) {
     return alerts;
 }
 
-function getAlertCopy(alert, t) {
+export function getAlertCopy(alert, t) {
     const when = alert.dayIdx === 0
         ? t('weather_apple.today', 'Aujourd\'hui')
         : t('weather_apple.tomorrow', 'Demain');
@@ -402,94 +402,6 @@ export function dismissAlertFingerprint(fingerprint) {
     try {
         localStorage.setItem(DISMISSED_ALERT_KEY, fingerprint);
     } catch (_) {}
-}
-
-// ── Severe Weather Floating Alert Popup (Apple HIG Alert/Notification Style) ─
-export function SevereWeatherPopup({ alerts, city, onViewForecast, onDismiss }) {
-    const { t } = useTranslation();
-    if (!alerts?.length) return null;
-
-    const primary = alerts[0];
-    const extraCount = alerts.length - 1;
-    const { title, desc } = getAlertCopy(primary, t);
-    const PrimaryIcon = primary.Icon || AlertTriangle;
-    const isDanger = primary.severity === 'danger';
-
-    return createPortal(
-        <div
-            role="alert"
-            aria-live="assertive"
-            className="fixed top-[72px] right-3 sm:right-5 left-3 sm:left-auto z-[99998] sm:w-[376px] pointer-events-auto"
-        >
-            <div
-                className="rounded-[22px] p-4 border shadow-[0_20px_50px_-14px_rgba(0,0,0,0.28)] backdrop-blur-2xl transition-all"
-                style={{
-                    background: 'var(--ui-glass-popover)',
-                    borderColor: isDanger ? 'color-mix(in oklch, var(--status-danger) 42%, transparent)' : 'color-mix(in oklch, var(--status-warn) 42%, transparent)',
-                }}
-            >
-                <div className="flex items-start gap-3">
-                    <div
-                        className="w-10 h-10 rounded-[14px] flex items-center justify-center shrink-0"
-                        style={{
-                            background: isDanger
-                                ? 'color-mix(in oklch, var(--status-danger) 14%, transparent)'
-                                : 'color-mix(in oklch, var(--status-warn) 14%, transparent)',
-                            color: isDanger ? 'var(--status-danger)' : 'var(--status-warn)',
-                        }}
-                    >
-                        <PrimaryIcon className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                            <span
-                                className="text-[10.5px] font-bold uppercase tracking-[0.06em]"
-                                style={{ color: isDanger ? 'var(--status-danger)' : 'var(--status-warn)' }}
-                            >
-                                {city ? `${city} · ` : ''}{t('weather_apple.severe_badge', 'Alerte météo')}
-                                {extraCount > 0 ? ` (+${extraCount})` : ''}
-                            </span>
-                            <button
-                                type="button"
-                                onClick={onDismiss}
-                                aria-label={t('common.close', 'Fermer')}
-                                className="w-7 h-7 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-[var(--ui-label-tertiary)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
-                            >
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
-                        <p className="text-[14.5px] font-bold text-[var(--ui-label)] leading-snug mt-0.5">
-                            {title}
-                        </p>
-                        <p className="text-[12.5px] text-[var(--ui-label-secondary)] leading-relaxed mt-0.5">
-                            {desc}
-                        </p>
-                        <div className="flex items-center gap-2 mt-3">
-                            <button
-                                type="button"
-                                onClick={onViewForecast}
-                                className="h-9 px-3.5 rounded-full text-[12.5px] font-semibold cursor-pointer transition-all hover:brightness-95"
-                                style={{
-                                    background: 'var(--tenant-accent, var(--tenant-bg))',
-                                    color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                }}
-                            >
-                                {t('weather_apple.view_forecast', 'Voir la météo')}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={onDismiss}
-                                className="h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[var(--ui-label-secondary)] bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.13] cursor-pointer transition-colors"
-                            >
-                                {t('weather_apple.got_it', 'Compris')}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>,
-        document.body
-    );
 }
 
 // ── Apple HIG Weather Popover (Desktop/iPad) & Bottom Sheet (Mobile) ─────────

@@ -1221,7 +1221,7 @@
   },
   "teams": {
     "save_error": "Une erreur est survenue lors de l'enregistrement de l'équipe",
-    "site": "Chantier",
+    "site": "Site",
     "edit_team": "Éditer l'équipe",
     "site_optional": "Chantier (Optionnel)",
     "no_site": "Aucun chantier alloué",
@@ -1264,7 +1264,9 @@
       "name": "e.g. Electricians team"
     },
     "choose_leader": "Choose team leader...",
-    "search_placeholder": "Rechercher une équipe..."
+    "search_placeholder": "Rechercher une équipe...",
+    "subtitle": "Manage site teams and team leaders",
+    "leader": "Leader"
   },
   "errors": {
     "change_site": "Error changing site",
@@ -2068,7 +2070,9 @@
       "pricing": "Pricing & Invoice",
       "media": "Photos & Documents",
       "chat": "Client Chat"
-    }
+    },
+    "reschedule_requested": "Reschedule requested",
+    "requested_date": "Requested date:"
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -2600,7 +2604,9 @@
     "confirm_peppol_btn": "Yes, send to Peppol",
     "confirm_storno_title": "Confirm Invoice Cancellation (Storno)",
     "confirm_storno_msg": "The invoice will be cancelled (Storno) and returned to Proforma status.",
-    "confirm_storno_btn": "Yes, cancel invoice"
+    "confirm_storno_btn": "Yes, cancel invoice",
+    "peppol_requires_invoice": "Issue the invoice before sending via Peppol",
+    "storno_peppol_warning": "Warning: this invoice was already sent via Peppol / Billtobox. You must also issue a legal credit note for your accountant."
   },
   "invoicing_details": {
     "title": "Tax Details",
@@ -3421,7 +3427,19 @@
     "date_mismatch_pick_new": "Pick new date to move the job",
     "date_mismatch_move_btn": "Reschedule",
     "date_mismatch_send_anyway": "Send anyway",
-    "date_mismatch_moved_success": "Job moved to the new date!"
+    "date_mismatch_moved_success": "Job moved to the new date!",
+    "one_week_short": "1 Wk",
+    "two_weeks_short": "2 Wks",
+    "two_weeks_tooltip": "Show 2 weeks (14 days)",
+    "cancel_order_btn": "Cancel job",
+    "cancel_order_confirm": "Are you sure you want to cancel this job as requested by the client?",
+    "order_cancelled_toast": "Job cancelled.",
+    "cannot_modify_invoiced": "Cannot modify an already invoiced order.",
+    "cannot_move_invoiced": "Cannot move an already invoiced order.",
+    "reopen_order_title": "Reopen this job?",
+    "reopen_order_confirm": "Are you sure you want to revert this job back to Confirmed status?",
+    "reopen_day_title": "Reopen today's jobs?",
+    "reopen_day_confirm": "Are you sure you want to revert {{count}} completed job(s) back to Confirmed status?"
   },
   "link": "link",
   "meta": "meta",
@@ -3919,7 +3937,11 @@
     "est_short": "est.",
     "no_jobs_today": "No jobs scheduled today",
     "open_planning": "Planning",
-    "team_rate_tooltip": "Estimated from team pace"
+    "team_rate_tooltip": "Estimated from team pace",
+    "reschedule_alert_title": "Date change request",
+    "reschedule_move_to": "Requests move to",
+    "reschedule_section": "Date change requests",
+    "cancel_alert_title": "Job cancellation request"
   },
   "peppol": {
     "tab_label": "Peppol / e-Invoice",

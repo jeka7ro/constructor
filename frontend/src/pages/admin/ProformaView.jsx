@@ -198,9 +198,10 @@ export default function ProformaView({ workOrderData = null, config = null, work
     if (pData?.items?.length > 0 && isManualOverride && !hasRealInvoiceData) {
         // Admin a modificat manual / Calcul salvat în DB — respectăm exact ce a pus
         items = pData.items;
-        subtotal = items.reduce((s, i) => (i.isHeader || i.isSubtotal) ? s : s + (i.qty * i.price), 0);
-        discountAmount = pData.discountAmount || 0;
-        activeDiscountPct = pData.discountPct || 0;
+        const rawSubtotal = items.reduce((s, i) => (i.isHeader || i.isSubtotal) ? s : s + ((Number(i.qty) || 0) * (Number(i.price) || 0)), 0);
+        activeDiscountPct = Number(pData.discountPct || 0);
+        discountAmount = pData.discountAmount !== undefined ? Number(pData.discountAmount) : (rawSubtotal * activeDiscountPct / 100);
+        subtotal = Math.max(0, rawSubtotal - discountAmount);
         vatAmount = subtotal * (vatRate / 100);
         totalAmount = subtotal + vatAmount;
     } else {
@@ -265,10 +266,20 @@ export default function ProformaView({ workOrderData = null, config = null, work
                             </p>
                         </div>
                         <div className="text-sm text-slate-500 flex flex-col gap-1 items-end border-l border-slate-200 pl-6">
-                            <p className="bg-white/60 px-2 py-0.5 rounded-md border border-slate-200/50">{tL('date')} <strong>{new Date(wo.proforma_issued_at || Date.now()).toLocaleDateString('fr-FR')}</strong></p>
-                            {isInvoiceView && (
-                                <p className="bg-white/60 px-2 py-0.5 rounded-md border border-slate-200/50">{tL('due')} <strong>{new Date(new Date(wo.proforma_issued_at || Date.now()).getTime() + 86400000*14).toLocaleDateString('fr-FR')}</strong></p>
-                            )}
+                            {(() => {
+                                const docDate = isInvoiceView
+                                    ? new Date(wo.invoiced_at || wo.proforma_issued_at || Date.now())
+                                    : new Date(wo.proforma_issued_at || Date.now());
+                                const dueDate = new Date(docDate.getTime() + 86400000 * 30);
+                                return (
+                                    <>
+                                        <p className="bg-white/60 px-2 py-0.5 rounded-md border border-slate-200/50">{tL('date')} <strong>{docDate.toLocaleDateString('fr-FR')}</strong></p>
+                                        {isInvoiceView && (
+                                            <p className="bg-white/60 px-2 py-0.5 rounded-md border border-slate-200/50">{tL('due')} <strong>{dueDate.toLocaleDateString('fr-FR')}</strong></p>
+                                        )}
+                                    </>
+                                );
+                            })()}
                         </div>
                     </div>
                 </div>
@@ -430,7 +441,11 @@ export default function ProformaView({ workOrderData = null, config = null, work
                         {isInvoiceView && <div className="bg-slate-50 px-4 py-2 border-b border-slate-200 text-sm font-normal text-slate-700 print:bg-slate-100">{tL('comments', 'Commentaires')}</div>}
                         <div className={`${isInvoiceView ? 'p-4' : 'pt-2'} text-sm text-slate-700 leading-relaxed text-justify`}>
                             {isInvoiceView ? (
-                                tL('invoice_comment', 'Autoliquidation : en l’absence de contestation par écrit, dans un délai d’un mois à compter de la réception de la facture, le client est présumé reconnaître qu’il est un assujetti tenu au dépôt de déclarations périodiques. Si cette condition n’est pas remplie, le client endossera, par rapport à cette condition, la responsabilité quant au paiement de la taxe, des intérêts et des amendes dus (nouvel article 20, §3 AR n° 1).')
+                                vatRate === 0 ? (
+                                    tL('invoice_comment', 'Autoliquidation : en l’absence de contestation par écrit, dans un délai d’un mois à compter de la réception de la facture, le client est présumé reconnaître qu’il est un assujetti tenu au dépôt de déclarations périodiques. Si cette condition n’est pas remplie, le client endossera, par rapport à cette condition, la responsabilité quant au paiement de la taxe, des intérêts et des amendes dus (nouvel article 20, §3 AR n° 1).')
+                                ) : (
+                                    tL('invoice_comment_b2c', `TVA applicable (${vatRate}%) incluse conformément à la législation belge. Facture payable sous 30 jours à compter de la date d’émission.`)
+                                )
                             ) : (
                                 <>
                                     <p className="font-medium mb-1">{tL('quote_comment_1', 'Le devis total exclut la TVA :')}</p>

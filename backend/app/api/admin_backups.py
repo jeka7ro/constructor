@@ -17,8 +17,8 @@ SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_KEY")
 BACKUP_BUCKET = "backups"
 
 def require_admin_role(admin: Admin = Depends(get_current_admin)):
-    if admin.role not in ["ADMIN", "SUPER_ADMIN"] and not getattr(admin, 'is_super_admin', False):
-        raise HTTPException(status_code=403, detail="Not authorized")
+    if admin.role != "SUPER_ADMIN" and not getattr(admin, 'is_super_admin', False):
+        raise HTTPException(status_code=403, detail="Super Admin access required for database backups")
     return admin
 
 @router.get("/backups")

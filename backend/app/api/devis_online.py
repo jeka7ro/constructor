@@ -186,7 +186,8 @@ def get_driving_distance_km(origin: str, destination: str) -> float:
 
     import requests
     import os
-    api_key = os.getenv("GOOGLE_MAPS_API_KEY")
+    from app.config import settings
+    api_key = getattr(settings, "GOOGLE_MAPS_API_KEY", None) or os.getenv("GOOGLE_MAPS_API_KEY")
     if not api_key:
         return 0.0
     
@@ -219,9 +220,13 @@ def get_driving_distance_km(origin: str, destination: str) -> float:
         print(f"Error calculating distance: {e}")
     return 0.0
 
-def _build_volumes(payload: CalculatorSubmitRequest) -> list:
+def _build_volumes(payload: CalculatorSubmitRequest, pricing=None) -> list:
     """Build volumes array: Chape OR Isolation PUR/EPS (never dummy 0 m² rows)."""
     volumes = []
+    mand_asp = bool(getattr(pricing, 'is_pur_aspiration_mandatory', False)) if pricing else False
+    mand_niv = bool(getattr(pricing, 'is_pur_niveller_mandatory', False)) if pricing else False
+    mand_pon = bool(getattr(pricing, 'is_pur_poncage_mandatory', False)) if pricing else False
+    mand_pro = bool(getattr(pricing, 'is_pur_protection_mandatory', False)) if pricing else False
     
     # 1. Use multiple surfaces if provided (only when surface > 0)
     valid_surfaces = [s for s in (payload.surfaces or []) if float(s.surface or 0) > 0]
@@ -271,10 +276,10 @@ def _build_volumes(payload: CalculatorSubmitRequest) -> list:
                 lbl = f"Isolation PUR {pur_idx}" if pur_count > 1 else ("Isolation PUR 1" if total_iso > 1 else "Isolation PUR")
                 iso_vol["label"] = lbl
                 iso_vol["unit"] = "m²"
-                iso_vol["pur_aspiration"] = iso.isolation_pur_aspiration
-                iso_vol["pur_niveller"] = iso.isolation_pur_niveller
-                iso_vol["pur_poncage"] = iso.isolation_pur_poncage
-                iso_vol["pur_protection"] = iso.isolation_pur_protection
+                iso_vol["pur_aspiration"] = bool(iso.isolation_pur_aspiration) or mand_asp
+                iso_vol["pur_niveller"] = bool(iso.isolation_pur_niveller) or mand_niv
+                iso_vol["pur_poncage"] = bool(iso.isolation_pur_poncage) or mand_pon
+                iso_vol["pur_protection"] = bool(iso.isolation_pur_protection) or mand_pro
             elif iso.type == "eps":
                 eps_idx += 1
                 lbl = f"Isolation EPS {eps_idx}" if eps_count > 1 else ("Isolation EPS 1" if total_iso > 1 else "Isolation EPS")
@@ -295,10 +300,10 @@ def _build_volumes(payload: CalculatorSubmitRequest) -> list:
         if payload.isolation_type == "pur":
             iso_vol["label"] = "Isolation PUR"
             iso_vol["unit"] = "m²"
-            iso_vol["pur_aspiration"] = payload.isolation_pur_aspiration
-            iso_vol["pur_niveller"] = payload.isolation_pur_niveller
-            iso_vol["pur_poncage"] = payload.isolation_pur_poncage
-            iso_vol["pur_protection"] = payload.isolation_pur_protection
+            iso_vol["pur_aspiration"] = bool(payload.isolation_pur_aspiration) or mand_asp
+            iso_vol["pur_niveller"] = bool(payload.isolation_pur_niveller) or mand_niv
+            iso_vol["pur_poncage"] = bool(payload.isolation_pur_poncage) or mand_pon
+            iso_vol["pur_protection"] = bool(payload.isolation_pur_protection) or mand_pro
         elif payload.isolation_type == "eps":
             iso_vol["label"] = "Isolation EPS"
             iso_vol["unit"] = "m³"
@@ -374,17 +379,18 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
         db.add(client)
         db.flush()
     else:
-        # Non-preferential client found by name, update their details with the newest request
-        if payload.client_type:
+        # Non-preferential client matched by name: ONLY backfill empty fields — never overwrite existing contact/VAT data from an unauthenticated form
+        if not client.client_type and payload.client_type:
             client.client_type = payload.client_type
-        if payload.client_email:
+        if not client.email and payload.client_email:
             client.email = payload.client_email
-        if payload.client_phone:
+        if not client.phone and payload.client_phone:
             client.phone = payload.client_phone
-        client.preferred_language = resolved_lang
-        if payload.client_type == "juridica" and payload.client_company_vat:
+        if not client.preferred_language:
+            client.preferred_language = resolved_lang
+        if payload.client_type == "juridica" and not client.cui and payload.client_company_vat:
             client.cui = payload.client_company_vat
-        if payload.client_address:
+        if not client.address and payload.client_address:
             client.address = payload.client_address
         db.add(client)
         db.flush()
@@ -516,7 +522,7 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
         client_email=client.email,
         client_phone=client.phone,
         client_language=resolved_lang,
-        volumes=_build_volumes(payload),
+        volumes=_build_volumes(payload, pricing=pricing),
         estimated_price=str(estimated_price) if estimated_price > 0 else None,
         prices=prices_dict,
         proforma_issued_at=datetime.utcnow(),

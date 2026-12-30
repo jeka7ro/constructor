@@ -170,6 +170,8 @@ async def add_transaction(
         
     if transaction_type not in ["IN", "OUT"]:
         raise HTTPException(status_code=400, detail="Tip tranzacție invalid")
+    if quantity <= 0:
+        raise HTTPException(status_code=400, detail="Cantitatea trebuie să fie mai mare decât 0")
         
     if transaction_type == "OUT" and db_item.total_quantity < quantity:
         raise HTTPException(status_code=400, detail="Stoc insuficient")
@@ -220,7 +222,12 @@ def delete_transaction(tx_id: str, db: Session = Depends(get_db), current_admin:
     if not tx:
         raise HTTPException(status_code=404, detail="Tranzacția nu a fost găsită")
         
-    db_item = db.query(WarehouseItem).filter(WarehouseItem.id == tx.item_id).first()
+    db_item = db.query(WarehouseItem).filter(
+        WarehouseItem.id == tx.item_id,
+        WarehouseItem.organization_id == current_admin.organization_id
+    ).first()
+    if not db_item:
+        raise HTTPException(status_code=404, detail="Articolul nu a fost găsit")
     if db_item:
         if tx.transaction_type == "IN":
             if not (tx.site_id and not db_item.inventory_code):
@@ -248,11 +255,17 @@ async def edit_transaction(
 ):
     is_admin_or_logistic(current_admin)
     
+    if quantity <= 0:
+        raise HTTPException(status_code=400, detail="Cantitatea trebuie să fie mai mare decât 0")
+
     tx = db.query(WarehouseTransaction).filter(WarehouseTransaction.id == tx_id).first()
     if not tx:
         raise HTTPException(status_code=404, detail="Tranzacția nu a fost găsită")
         
-    db_item = db.query(WarehouseItem).filter(WarehouseItem.id == tx.item_id).first()
+    db_item = db.query(WarehouseItem).filter(
+        WarehouseItem.id == tx.item_id,
+        WarehouseItem.organization_id == current_admin.organization_id
+    ).first()
     if not db_item:
         raise HTTPException(status_code=404, detail="Articolul nu a fost găsit")
 

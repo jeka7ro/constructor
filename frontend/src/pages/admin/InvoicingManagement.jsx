@@ -649,14 +649,20 @@ export default function InvoicingManagement() {
 
     const executeMarkInvoiced = async (woId) => {
         try {
-            await api.patch(`/admin/work-orders/${woId}/invoice-status`, { is_invoiced: true })
+            const res = await api.patch(`/admin/work-orders/${woId}/invoice-status`, { is_invoiced: true })
+            const updated = res?.data || {}
             setWorkOrders(prev => prev.map(wo => 
-                wo.id === woId ? { ...wo, is_invoiced: true, invoiced_at: new Date().toISOString() } : wo
+                wo.id === woId ? {
+                    ...wo,
+                    is_invoiced: true,
+                    invoice_number: updated.invoice_number || wo.invoice_number,
+                    invoiced_at: updated.invoiced_at || new Date().toISOString()
+                } : wo
             ))
             showToast(t('invoicing.mark_invoiced_success', 'Le travail a été marqué comme facturé !'), 'success')
         } catch (error) {
             console.error('Failed to update invoice status:', error)
-            showToast(t('invoicing.mark_invoiced_error', 'Une erreur est survenue.'), 'error')
+            showToast(error?.response?.data?.detail || t('invoicing.mark_invoiced_error', 'Une erreur est survenue.'), 'error')
         }
     }
 
@@ -976,6 +982,7 @@ export default function InvoicingManagement() {
         const endStr = dateTo ? dateTo.replace(/-/g, '') : '99999999'
         const list = enrichedOrders.filter(wo => {
             if (!wo._workDate) return false
+            if (wo.status === 'cancelled' || wo.status === 'deleted') return false
             if (dateFrom || dateTo) {
                 const d = wo._workDate.replace(/-/g, '')
                 if (d < startStr || d > endStr) return false
@@ -1167,8 +1174,10 @@ export default function InvoicingManagement() {
             acc.cementKg += r._bc.cementKg
             acc.metalicM2 += r._bc.metalicM2
             acc.plasticM2 += r._bc.plasticM2
-            acc.net += r._bc.realNet
-            acc.gross += r._bc.realGross
+            if (r._bc.realSurface > 0 || r._bc.isClosed) {
+                acc.net += r._bc.realNet
+                acc.gross += r._bc.realGross
+            }
             return acc
         }, { count: 0, closedCount: 0, openCount: 0, missingPhotoCount: 0, surface: 0, surfaceCount: 0, volumeM3: 0, thicknessSum: 0, thicknessCount: 0, sandKg: 0, cementKg: 0, metalicM2: 0, plasticM2: 0, net: 0, gross: 0 })
         return {
@@ -1698,6 +1707,17 @@ export default function InvoicingManagement() {
                                 <Send className="w-3.5 h-3.5" />
                             </button>
                         </div>
+                    )
+                }
+
+                if (!wo.is_invoiced) {
+                    return (
+                        <span
+                            className="text-[12px] font-semibold text-slate-400 dark:text-slate-500 whitespace-nowrap select-none"
+                            title={t('invoicing.peppol_requires_invoice', 'Émettre la facture avant l’envoi Peppol')}
+                        >
+                            —
+                        </span>
                     )
                 }
 
@@ -2389,6 +2409,11 @@ export default function InvoicingManagement() {
                                             ? t('invoicing.confirm_peppol_msg', 'Voulez-vous vraiment transmettre ce document vers Peppol / Billtobox ?')
                                             : t('invoicing.confirm_invoice_msg', 'Voulez-vous vraiment marquer ce chantier comme facturé ?')}
                                 </p>
+                                {confirmAction.type === 'storno' && confirmAction.wo?.billtobox_status === 'sent' && (
+                                    <p className="mt-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-3 py-2 text-[12px] font-bold text-rose-700 dark:text-rose-300">
+                                        {t('invoicing.storno_peppol_warning', 'Attention : cette facture a déjà été transmise via Peppol / Billtobox. Vous devrez également émettre une note de crédit légale pour votre comptable.')}
+                                    </p>
+                                )}
                             </div>
                         </div>
 

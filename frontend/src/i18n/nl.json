@@ -1231,7 +1231,7 @@
     "team_name": "Teamnaam",
     "members": "Leden",
     "no_teams": "Geen teams",
-    "new_team": "Nieuw Team",
+    "new_team": "Nieuw team",
     "team_leader_label": "Leider",
     "select_leader": "Selecteer teamleider...",
     "members_short": "leden",
@@ -1264,7 +1264,9 @@
       "name": "bijv. Team Elektriciens"
     },
     "choose_leader": "Kies teamleider...",
-    "search_placeholder": "Zoek een team..."
+    "search_placeholder": "Zoek een team...",
+    "subtitle": "Beheer van werfteams en ploegbazen",
+    "leader": "Ploegbaas"
   },
   "errors": {
     "change_site": "Fout bij wijzigen werf",
@@ -2068,7 +2070,9 @@
       "pricing": "Prijzen & Factuur",
       "media": "Foto's & Documenten",
       "chat": "Klantchat"
-    }
+    },
+    "reschedule_requested": "Verplaatsing aangevraagd",
+    "requested_date": "Gewenste datum:"
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -3239,7 +3243,19 @@
     "date_mismatch_pick_new": "Kies een nieuwe datum om te verplaatsen",
     "date_mismatch_move_btn": "Verplaatsen",
     "date_mismatch_send_anyway": "Toch verzenden",
-    "date_mismatch_moved_success": "Werf verplaatst naar de nieuwe datum!"
+    "date_mismatch_moved_success": "Werf verplaatst naar de nieuwe datum!",
+    "one_week_short": "1 Wk",
+    "two_weeks_short": "2 Wkn",
+    "two_weeks_tooltip": "2 weken weergeven (14 dagen)",
+    "cancel_order_btn": "Werf annuleren",
+    "cancel_order_confirm": "Weet u zeker dat u deze werf wilt annuleren op verzoek van de klant?",
+    "order_cancelled_toast": "Werf geannuleerd.",
+    "cannot_modify_invoiced": "Een reeds gefactureerde opdracht kan niet worden gewijzigd.",
+    "cannot_move_invoiced": "Een reeds gefactureerde opdracht kan niet worden verplaatst.",
+    "reopen_order_title": "Deze werf heropenen?",
+    "reopen_order_confirm": "Weet u zeker dat u deze werf opnieuw op Bevestigd wilt zetten?",
+    "reopen_day_title": "Werven van deze dag heropenen?",
+    "reopen_day_confirm": "Weet u zeker dat u {{count}} voltooide werf/werven opnieuw op Bevestigd wilt zetten?"
   },
   "link": "link",
   "meta": "meta",
@@ -3427,7 +3443,9 @@
     "confirm_peppol_btn": "Ja, verzenden",
     "confirm_storno_title": "Annulatie bevestigen (Storno)",
     "confirm_storno_msg": "De factuur wordt geannuleerd (Storno) en keert terug naar Proforma.",
-    "confirm_storno_btn": "Ja, factuur annuleren"
+    "confirm_storno_btn": "Ja, factuur annuleren",
+    "peppol_requires_invoice": "Maak eerst de factuur aan vóór Peppol-verzending",
+    "storno_peppol_warning": "Let op: deze factuur is al verzonden via Peppol / Billtobox. U moet ook een wettelijke creditnota opmaken voor uw boekhouder."
   },
   "analytics": {
     "screed_table_title": "Rekentabel (Chape)",
@@ -3890,7 +3908,11 @@
     "est_short": "gesch.",
     "no_jobs_today": "Geen werven gepland vandaag",
     "open_planning": "Planning",
-    "team_rate_tooltip": "Geschat op basis van ploegsnelheid"
+    "team_rate_tooltip": "Geschat op basis van ploegsnelheid",
+    "reschedule_alert_title": "Verzoek datumwijziging",
+    "reschedule_move_to": "Vraagt verplaatsing naar",
+    "reschedule_section": "Verplaatsingsverzoeken",
+    "cancel_alert_title": "Annuleringsverzoek werf"
   },
   "peppol": {
     "tab_label": "Peppol / e-Factuur",

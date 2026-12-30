@@ -651,10 +651,10 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                 site_lon: editAddressData.lon
             }))
             setIsEditingAddress(false)
-            showToast(translations[lang].addressUpdated || 'Address updated successfully.', 'success')
+            showToast(t.addressUpdated || 'Address updated successfully.', 'success')
         } catch (err) {
             console.error(err)
-            showToast(translations[lang].errorConfirming || 'Error updating address.', 'error')
+            showToast(t.errorConfirming || 'Error updating address.', 'error')
         }
     }
 
@@ -1209,7 +1209,7 @@ export default function WorkOrderConfirm({ hideMap = false }) {
                                             </span>
                                         </p>
                                     )}
-                                    {!isSeller && (() => {
+                                    {!isSeller && !['completed', 'done', 'cancelled'].includes(order?.status) && (() => {
                                         const hist = Array.isArray(order?.date_history) ? order.date_history : [];
                                         let lastChangeIdx = -1;
                                         let lastChangeTs = null;

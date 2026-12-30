@@ -51,18 +51,20 @@ def _find_best_work_order_for_phone(db: Session, phone_suffix: str):
         with_pending_reminder.sort(key=lambda x: (x[0], x[1]), reverse=True)
         return with_pending_reminder[0][2]
 
-    # 2. Prioritize the candidate with the most recent admin message
-    cand_ids = [wo.id for wo in candidates]
+    # 2. Prioritize the active (non-completed/cancelled) candidate with the most recent admin message
+    active_cands = [wo for wo in candidates if wo.status not in ("done", "completed", "cancelled")]
+    search_pool = active_cands if active_cands else candidates
+    cand_ids = [wo.id for wo in search_pool]
     latest_admin_msg = db.query(WorkOrderMessage).filter(
         WorkOrderMessage.work_order_id.in_(cand_ids),
         WorkOrderMessage.sender == 'admin'
     ).order_by(desc(WorkOrderMessage.created_at)).first()
     if latest_admin_msg:
-        for wo in candidates:
+        for wo in search_pool:
             if wo.id == latest_admin_msg.work_order_id:
                 return wo
 
-    return candidates[0]
+    return search_pool[0]
 
 @router.get("/whatsapp")
 async def verify_whatsapp_webhook(request: Request):
@@ -88,8 +90,20 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
     """
     Webhook for receiving incoming WhatsApp messages, reactions and delivery statuses from Meta Cloud API.
     """
+    import hmac
+    import hashlib
+    raw_body = await request.body()
+    app_secret = os.getenv("WHATSAPP_APP_SECRET", "").strip()
+    if app_secret:
+        sig_header = request.headers.get("X-Hub-Signature-256", "")
+        expected_sig = "sha256=" + hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        if not sig_header or not hmac.compare_digest(sig_header, expected_sig):
+            logger.warning("Meta WhatsApp webhook rejected: invalid X-Hub-Signature-256")
+            raise HTTPException(status_code=401, detail="Invalid webhook signature")
+
     try:
-        payload = await request.json()
+        import json as _json
+        payload = _json.loads(raw_body.decode("utf-8")) if raw_body else {}
         logger.info(f"Meta WhatsApp webhook received: {payload}")
     except Exception as e:
         logger.error(f"Failed to parse Meta WhatsApp payload: {e}")
@@ -156,7 +170,7 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                                 logger.info(f"Updated client WhatsApp reaction '{emoji}' on message {target_wamid}")
                                 if emoji in ("👍", "👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿", "✅", "☑️", "✔️", "👌", "👌🏻", "👌🏼", "👌🏽", "🙏", "🙏🏻", "🙏🏼", "❤️", "🤝", "💯", "🙌", "👏", "💪"):
                                     reacted_wo = db.query(WorkOrder).filter(WorkOrder.id == reacted_msg.work_order_id).first()
-                                    if reacted_wo and (reacted_wo.start_date or reacted_wo.confirmed_at or (isinstance(reacted_wo.prices, dict) and reacted_wo.prices.get("reminder_sent_at"))):
+                                    if reacted_wo and reacted_wo.status not in ("done", "completed", "cancelled", "deleted") and (reacted_wo.start_date or reacted_wo.confirmed_at or (isinstance(reacted_wo.prices, dict) and reacted_wo.prices.get("reminder_sent_at"))):
                                         from app.services.translation_service import mark_work_order_reminder_confirmed
                                         mark_work_order_reminder_confirmed(reacted_wo, db, source="whatsapp", detail=f"Reacție {emoji}")
                         except Exception as err:
@@ -213,9 +227,12 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                                 mark_work_order_reminder_issue,
                             )
                             has_pending_or_active_date = bool(
-                                recent_wo.start_date
-                                or recent_wo.confirmed_at
-                                or (isinstance(recent_wo.prices, dict) and recent_wo.prices.get("reminder_sent_at"))
+                                recent_wo.status not in ("done", "completed", "cancelled", "deleted")
+                                and (
+                                    recent_wo.start_date
+                                    or recent_wo.confirmed_at
+                                    or (isinstance(recent_wo.prices, dict) and recent_wo.prices.get("reminder_sent_at"))
+                                )
                             )
                             if has_pending_or_active_date:
                                 parsed = parse_client_reminder_reply(body, ref_date=recent_wo.start_date)
@@ -284,6 +301,14 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
     """
     Webhook for receiving incoming WhatsApp messages from UltraMsg.
     """
+    import hmac
+    expected_secret = os.getenv("ULTRAMSG_WEBHOOK_SECRET", "").strip()
+    if expected_secret:
+        provided = (request.headers.get("X-Webhook-Secret") or request.query_params.get("secret") or "").strip()
+        if not provided or not hmac.compare_digest(provided, expected_secret):
+            logger.warning("UltraMsg webhook rejected: invalid webhook secret")
+            raise HTTPException(status_code=401, detail="Invalid webhook secret")
+
     try:
         payload = await request.json()
         logger.info(f"UltraMsg webhook received: {payload}")
@@ -393,9 +418,12 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
                 mark_work_order_reminder_issue,
             )
             has_pending_or_active_date = bool(
-                recent_wo.start_date
-                or recent_wo.confirmed_at
-                or (isinstance(recent_wo.prices, dict) and recent_wo.prices.get("reminder_sent_at"))
+                recent_wo.status not in ("done", "completed", "cancelled", "deleted")
+                and (
+                    recent_wo.start_date
+                    or recent_wo.confirmed_at
+                    or (isinstance(recent_wo.prices, dict) and recent_wo.prices.get("reminder_sent_at"))
+                )
             )
             if has_pending_or_active_date:
                 parsed = parse_client_reminder_reply(body, ref_date=recent_wo.start_date)

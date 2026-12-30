@@ -375,10 +375,11 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
     
     if (wo.proforma_data?.items?.length > 0 && isManualOverride) {
         items = wo.proforma_data.items;
-        discountPct = wo.proforma_data.discountPct || 0;
-        discountAmount = wo.proforma_data.discountAmount || 0;
-        netAfterDiscount = items.reduce((s, i) => (i.isHeader || i.isSubtotal) ? s : s + (i.qty * i.price), 0);
-        vatRate = wo.proforma_data.vatRate || 0;
+        const rawSubtotal = items.reduce((s, i) => (i.isHeader || i.isSubtotal) ? s : s + ((Number(i.qty) || 0) * (Number(i.price) || 0)), 0);
+        discountPct = Number(wo.proforma_data.discountPct || 0);
+        discountAmount = wo.proforma_data.discountAmount !== undefined ? Number(wo.proforma_data.discountAmount) : (rawSubtotal * discountPct / 100);
+        netAfterDiscount = Math.max(0, rawSubtotal - discountAmount);
+        vatRate = Number(wo.proforma_data.vatRate || 0);
         vatAmount = netAfterDiscount * (vatRate / 100);
         totalGross = netAfterDiscount + vatAmount;
     } else {

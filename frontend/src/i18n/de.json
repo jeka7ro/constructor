@@ -1220,17 +1220,17 @@
   },
   "teams": {
     "save_error": "Une erreur est survenue lors de l'enregistrement de l'équipe",
-    "site": "Chantier",
+    "site": "Baustelle",
     "edit_team": "Éditer l'équipe",
     "site_optional": "Chantier (Optionnel)",
     "no_site": "Aucun chantier alloué",
     "calendar_color": "Couleur allouée sur le calendrier",
     "title": "Teams",
     "add_team": "New Team",
-    "team_name": "Team name",
-    "members": "Members",
+    "team_name": "Teamname",
+    "members": "Mitglieder",
     "no_teams": "No teams",
-    "new_team": "New Team",
+    "new_team": "Neues Team",
     "team_leader_label": "Leader",
     "select_leader": "Select team leader...",
     "members_short": "members",
@@ -1263,7 +1263,9 @@
       "name": "e.g. Electricians team"
     },
     "choose_leader": "Choose team leader...",
-    "search_placeholder": "Rechercher une équipe..."
+    "search_placeholder": "Rechercher une équipe...",
+    "subtitle": "Verwaltung von Baustellenteams und Teamleitern",
+    "leader": "Teamleiter"
   },
   "errors": {
     "change_site": "Error changing site",
@@ -2062,7 +2064,9 @@
       "pricing": "Preise & Rechnung",
       "media": "Fotos & Dokumente",
       "chat": "Kundenchat"
-    }
+    },
+    "reschedule_requested": "Terminänderung angefragt",
+    "requested_date": "Wunschdatum:"
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -2571,7 +2575,9 @@
     "confirm_peppol_btn": "Ja, senden",
     "confirm_storno_title": "Stornierung bestätigen (Storno)",
     "confirm_storno_msg": "Die Rechnung wird storniert und auf den Status Proforma zurückgesetzt.",
-    "confirm_storno_btn": "Ja, Rechnung stornieren"
+    "confirm_storno_btn": "Ja, Rechnung stornieren",
+    "peppol_requires_invoice": "Rechnung zuerst erstellen vor dem Peppol-Versand",
+    "storno_peppol_warning": "Achtung: Diese Rechnung wurde bereits über Peppol / Billtobox übermittelt. Sie müssen zusätzlich eine gesetzliche Gutschrift für Ihren Buchhalter erstellen."
   },
   "invoicing_details": {
     "title": "Steuerdetails",
@@ -3251,7 +3257,19 @@
     "date_mismatch_pick_new": "Neues Datum zum Verschieben wählen",
     "date_mismatch_move_btn": "Umplanen",
     "date_mismatch_send_anyway": "Trotzdem senden",
-    "date_mismatch_moved_success": "Auftrag auf das neue Datum verschoben!"
+    "date_mismatch_moved_success": "Auftrag auf das neue Datum verschoben!",
+    "one_week_short": "1 Wo.",
+    "two_weeks_short": "2 Wo.",
+    "two_weeks_tooltip": "2 Wochen anzeigen (14 Tage)",
+    "cancel_order_btn": "Baustelle stornieren",
+    "cancel_order_confirm": "Möchten Sie diese Baustelle auf Kundenwunsch wirklich stornieren?",
+    "order_cancelled_toast": "Baustelle storniert.",
+    "cannot_modify_invoiced": "Ein bereits fakturierter Auftrag kann nicht geändert werden.",
+    "cannot_move_invoiced": "Ein bereits fakturierter Auftrag kann nicht verschoben werden.",
+    "reopen_order_title": "Baustelle wieder öffnen?",
+    "reopen_order_confirm": "Möchten Sie diese Baustelle wirklich wieder auf Bestätigt setzen?",
+    "reopen_day_title": "Baustellen des Tages wieder öffnen?",
+    "reopen_day_confirm": "Möchten Sie wirklich {{count}} abgeschlossene Baustelle(n) wieder auf Bestätigt setzen?"
   },
   "calculator": {
     "address_placeholder": "Vollständige Baustellenadresse",
@@ -3808,7 +3826,11 @@
     "est_short": "ca.",
     "no_jobs_today": "Heute keine Baustellen geplant",
     "open_planning": "Planung",
-    "team_rate_tooltip": "Geschätzt nach Teamleistung"
+    "team_rate_tooltip": "Geschätzt nach Teamleistung",
+    "reschedule_alert_title": "Terminänderungsanfrage",
+    "reschedule_move_to": "Möchte verschieben auf",
+    "reschedule_section": "Terminänderungen",
+    "cancel_alert_title": "Stornierungsanfrage"
   },
   "peppol": {
     "tab_label": "Peppol / E-Rechnung",

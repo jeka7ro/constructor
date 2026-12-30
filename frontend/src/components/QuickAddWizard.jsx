@@ -32,12 +32,19 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
 
     const [sapa, setSapa] = useState({
         enabled: true,
-        has_foil: false,
-        has_mesh: false,
-        has_fiber: false,
-        has_duramint: true,
         surfaces: [
-            { id: 's-1', surface: '', thickness: '5' }
+            {
+                id: 's-1',
+                surface: '',
+                thickness: '5',
+                has_foil: false,
+                has_mesh: false,
+                has_fiber: false,
+                has_duramint: true,
+                foil_surface: '',
+                mesh_surface: '',
+                fiber_surface: ''
+            }
         ]
     });
 
@@ -52,7 +59,11 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                 pur_aspiration: false,
                 pur_niveller: false,
                 pur_poncage: false,
-                pur_protection: false
+                pur_protection: false,
+                pur_aspiration_surface: '',
+                pur_niveller_surface: '',
+                pur_poncage_surface: '',
+                pur_protection_surface: ''
             }
         ]
     });
@@ -61,7 +72,18 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
     const addSurface = () => {
         setSapa(prev => ({
             ...prev,
-            surfaces: [...prev.surfaces, { id: `s-${Date.now()}`, surface: '', thickness: '5' }]
+            surfaces: [...prev.surfaces, {
+                id: `s-${Date.now()}`,
+                surface: '',
+                thickness: '5',
+                has_foil: false,
+                has_mesh: false,
+                has_fiber: false,
+                has_duramint: true,
+                foil_surface: '',
+                mesh_surface: '',
+                fiber_surface: ''
+            }]
         }));
     };
 
@@ -94,7 +116,11 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                     pur_aspiration: false,
                     pur_niveller: false,
                     pur_poncage: false,
-                    pur_protection: false
+                    pur_protection: false,
+                    pur_aspiration_surface: '',
+                    pur_niveller_surface: '',
+                    pur_poncage_surface: '',
+                    pur_protection_surface: ''
                 }
             ]
         }));
@@ -136,6 +162,10 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
     // Auto-calculate estimated price on step 4
     useEffect(() => {
         if (step === 4 && !form.estimated_price) {
+            const optQty = (customSurf, fullArea) => {
+                const n = parseFloat(customSurf);
+                return (!isNaN(n) && n > 0) ? n : fullArea;
+            };
             let totalNet = 0;
             if (sapa.enabled) {
                 sapa.surfaces.forEach(s => {
@@ -144,31 +174,30 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                     if (sArea > 0) {
                         let base = 12.5;
                         if (thick > 5) base += (thick - 5) * 1.25;
-                        if (sapa.has_foil) base += 1.2;
-                        if (sapa.has_mesh) base += 2.5;
-                        if (sapa.has_fiber || sapa.has_duramint) base += (sArea <= 200 ? 2.5 : 2.0);
                         totalNet += base * sArea;
+                        if (s.has_foil) totalNet += 1.2 * optQty(s.foil_surface, sArea);
+                        if (s.has_mesh) totalNet += 2.5 * optQty(s.mesh_surface, sArea);
+                        if (s.has_fiber || s.has_duramint) totalNet += (sArea <= 200 ? 2.5 : 2.0) * optQty(s.fiber_surface, sArea);
                     }
                 });
             }
             if (isolation.enabled) {
                 isolation.items.forEach(iso => {
                     const iArea = parseFloat(iso.surface) || 0;
-                    const thick = parseFloat(iso.thickness) || 3;
+                    const thick = Math.min(20, parseFloat(iso.thickness) || 3);
                     if (iArea > 0) {
                         if (iso.type === 'PUR') {
                             let base = 13.95;
                             if (thick > 3 && thick <= 10) base += (thick - 3) * 1.65;
                             else if (thick > 10) base += (7 * 1.65) + ((thick - 10) * 2.10);
                             if (iArea > 100) base += Math.floor((iArea - 100) / 100) * -0.50;
-                            
-                            if (iso.pur_aspiration) base += 2.00;
-                            if (iso.pur_niveller) base += 4.25;
-                            if (iso.pur_poncage) base += 1.50;
-                            if (iso.pur_protection) base += 1.50;
                             totalNet += Math.max(0, base) * iArea;
+                            if (iso.pur_aspiration) totalNet += 2.00 * optQty(iso.pur_aspiration_surface, iArea);
+                            if (iso.pur_niveller) totalNet += 4.25 * optQty(iso.pur_niveller_surface, iArea);
+                            if (iso.pur_poncage) totalNet += 1.50 * optQty(iso.pur_poncage_surface, iArea);
+                            if (iso.pur_protection) totalNet += 1.50 * optQty(iso.pur_protection_surface, iArea);
                         } else if (iso.type === 'EPS') {
-                            const vol = (iArea * thick) / 100;
+                            const vol = (iArea * (parseFloat(iso.thickness) || 5)) / 100;
                             let epsPrice = 150 * vol;
                             if (vol <= 10) epsPrice = 1495;
                             else if (vol <= 20) epsPrice = 160 * vol;
@@ -206,34 +235,60 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                 finalClientId = clientRes.data.id;
             }
 
-            // 2. Prepare Volumes from all surfaces and isolations
+            // 2. Prepare Volumes from all surfaces and isolations (cu m² parțiali plafonați la max suprafața zonei)
+            const optSurf = (val, maxS) => {
+                const n = parseFloat(val);
+                if (isNaN(n) || n <= 0) return null;
+                return maxS > 0 ? Math.min(maxS, n) : n;
+            };
             const volumes = [];
             if (sapa.enabled) {
                 sapa.surfaces.forEach((s, idx) => {
+                    const q = parseFloat(s.surface) || 0;
                     volumes.push({
                         label: sapa.surfaces.length > 1 ? `Chape ${idx + 1}` : 'Chape',
-                        quantity: parseFloat(s.surface) || 0,
+                        quantity: q,
                         thickness: parseFloat(s.thickness) || 0,
                         unit: 'm²',
-                        has_foil: sapa.has_foil,
-                        has_mesh: sapa.has_mesh,
-                        has_fiber: sapa.has_fiber,
-                        has_duramint: sapa.has_duramint
+                        has_foil: !!s.has_foil,
+                        has_mesh: !!s.has_mesh,
+                        has_fiber: !!s.has_fiber,
+                        has_duramint: !!s.has_duramint,
+                        foil_surface: s.has_foil ? optSurf(s.foil_surface, q) : null,
+                        mesh_surface: s.has_mesh ? optSurf(s.mesh_surface, q) : null,
+                        fiber_surface: (s.has_fiber || s.has_duramint) ? optSurf(s.fiber_surface, q) : null,
                     });
                 });
             }
             if (isolation.enabled) {
                 isolation.items.forEach((iso, idx) => {
-                    volumes.push({
-                        label: isolation.items.length > 1 ? `Isolation ${iso.type} ${idx + 1}` : `Isolation ${iso.type}`,
-                        quantity: parseFloat(iso.surface) || 0,
-                        thickness: parseFloat(iso.thickness) || 0,
-                        unit: 'm²',
-                        pur_aspiration: iso.pur_aspiration,
-                        pur_niveller: iso.pur_niveller,
-                        pur_poncage: iso.pur_poncage,
-                        pur_protection: iso.pur_protection
-                    });
+                    const iSurf = parseFloat(iso.surface) || 0;
+                    const iThick = iso.type === 'PUR' ? Math.min(20, parseFloat(iso.thickness) || 3) : (parseFloat(iso.thickness) || 5);
+                    if (iso.type === 'EPS') {
+                        volumes.push({
+                            label: isolation.items.length > 1 ? `Isolation EPS ${idx + 1}` : 'Isolation EPS',
+                            quantity: iSurf,
+                            eps_surface: iSurf,
+                            thickness: iThick,
+                            volume_m3: Number(((iSurf * iThick) / 100).toFixed(2)),
+                            unit: 'm³',
+                        });
+                    } else {
+                        volumes.push({
+                            label: isolation.items.length > 1 ? `Isolation PUR ${idx + 1}` : 'Isolation PUR',
+                            quantity: iSurf,
+                            thickness: iThick,
+                            unit: 'm²',
+                            pur_aspiration: !!iso.pur_aspiration,
+                            pur_niveller: !!iso.pur_niveller,
+                            pur_poncage: !!iso.pur_poncage,
+                            pur_protection: !!iso.pur_protection,
+                            pur_aspiration_surface: iso.pur_aspiration ? optSurf(iso.pur_aspiration_surface, iSurf) : null,
+                            pur_niveller_surface: iso.pur_niveller ? optSurf(iso.pur_niveller_surface, iSurf) : null,
+                            pur_poncage_surface: iso.pur_poncage ? optSurf(iso.pur_poncage_surface, iSurf) : null,
+                            pur_protection_surface: iso.pur_protection ? optSurf(iso.pur_protection_surface, iSurf) : null,
+                        });
+                    }
                 });
             }
 
@@ -492,6 +547,70 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                                                         />
                                                     </div>
                                                 </div>
+
+                                                {/* Per-Surface Chape Options with optional partial m² (max = surface) */}
+                                                <div className="pt-2.5 border-t border-slate-200/70 space-y-2">
+                                                    <div className="flex items-center justify-between">
+                                                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                                            {t('quotes.options_chape', 'Options supplémentaires')}
+                                                        </span>
+                                                        <span className="text-[10px] text-slate-400 tabular-nums">
+                                                            Max {s.surface || '0'} m²
+                                                        </span>
+                                                    </div>
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                        {[
+                                                            { key: 'has_foil',     surfKey: 'foil_surface',  label: t('quotes.foil_polyane', 'Film Polyane'), Icon: Layers },
+                                                            { key: 'has_mesh',     surfKey: 'mesh_surface',  label: t('quotes.wire_mesh', 'Treillis métallique'), Icon: Grid3x3 },
+                                                            { key: 'has_fiber',    surfKey: 'fiber_surface', label: t('quotes.fibers', 'Fibres'), Icon: Layers },
+                                                            { key: 'has_duramint', surfKey: 'fiber_surface', label: 'Duramint', Icon: Layers },
+                                                        ].map(({ key, surfKey, label, Icon }) => {
+                                                            const checked = !!s[key];
+                                                            const maxS = parseFloat(s.surface) || 0;
+                                                            const showSurfInput = checked && !(key === 'has_duramint' && s.has_fiber);
+                                                            return (
+                                                                <div key={key} className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-all ${checked ? 'border-[color-mix(in_srgb,var(--tenant-accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--tenant-accent)_8%,transparent)]' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+                                                                    <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={checked}
+                                                                            onChange={e => {
+                                                                                const next = e.target.checked;
+                                                                                updateSurface(idx, key, next);
+                                                                                if (next && (!s[surfKey] || s[surfKey] === '') && maxS > 0) updateSurface(idx, surfKey, String(maxS));
+                                                                                if (!next && !(surfKey === 'fiber_surface' && (key === 'has_fiber' ? s.has_duramint : s.has_fiber))) updateSurface(idx, surfKey, '');
+                                                                            }}
+                                                                            className="w-4 h-4 rounded border-slate-300 accent-[var(--tenant-accent)] shrink-0"
+                                                                        />
+                                                                        <Icon className={`w-3.5 h-3.5 shrink-0 ${checked ? 'text-[var(--tenant-accent)]' : 'text-slate-400'}`} />
+                                                                        <span className="text-xs font-bold text-slate-800 truncate">{label}</span>
+                                                                    </label>
+                                                                    {showSurfInput && (
+                                                                        <div className="flex items-center gap-1 shrink-0">
+                                                                            <input
+                                                                                type="number"
+                                                                                min="0"
+                                                                                max={maxS || undefined}
+                                                                                step="0.5"
+                                                                                value={s[surfKey] ?? ''}
+                                                                                onChange={e => {
+                                                                                    let v = e.target.value;
+                                                                                    if (v !== '' && maxS > 0 && parseFloat(v) > maxS) v = String(maxS);
+                                                                                    if (v !== '' && parseFloat(v) < 0) v = '0';
+                                                                                    updateSurface(idx, surfKey, v);
+                                                                                }}
+                                                                                placeholder={maxS > 0 ? String(maxS) : 'm²'}
+                                                                                title={`Surface pour ${label} (max ${maxS || 0} m²)`}
+                                                                                className="w-16 h-7 px-2 text-xs font-bold text-right bg-white border border-[color-mix(in_srgb,var(--tenant-accent)_35%,transparent)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                            />
+                                                                            <span className="text-[10.5px] font-bold text-slate-400">m²</span>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                </div>
                                             </div>
                                         ))}
 
@@ -502,64 +621,6 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                                         >
                                             <Plus className="w-4 h-4" /> {t('quotes.add_surface', '+ Ajouter une autre surface')}
                                         </button>
-                                    </div>
-
-                                    {/* Global Options */}
-                                    <div className="p-4 bg-white border border-slate-200 rounded-xl space-y-3">
-                                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                                            {t('quotes.options_chape', 'Options supplémentaires')}
-                                        </label>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                            <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${sapa.has_foil ? 'border-blue-400 bg-blue-50/50' : 'border-slate-200 bg-slate-50/40 hover:bg-slate-100/50'}`}>
-                                                <div className="flex items-center gap-2.5">
-                                                    <Layers className={`w-4 h-4 ${sapa.has_foil ? 'text-blue-600' : 'text-slate-400'}`} />
-                                                    <span className="text-xs font-bold text-slate-800">{t('quotes.foil_polyane', 'Film Polyane')}</span>
-                                                </div>
-                                                <input 
-                                                    type="checkbox" 
-                                                    checked={sapa.has_foil} 
-                                                    onChange={e => setSapa({...sapa, has_foil: e.target.checked})} 
-                                                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" 
-                                                />
-                                            </label>
-
-                                            <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${sapa.has_mesh ? 'border-blue-400 bg-blue-50/50' : 'border-slate-200 bg-slate-50/40 hover:bg-slate-100/50'}`}>
-                                                <div className="flex items-center gap-2.5">
-                                                    <Grid3x3 className={`w-4 h-4 ${sapa.has_mesh ? 'text-blue-600' : 'text-slate-400'}`} />
-                                                    <span className="text-xs font-bold text-slate-800">{t('quotes.wire_mesh', 'Treillis métallique')}</span>
-                                                </div>
-                                                <input 
-                                                    type="checkbox" 
-                                                    checked={sapa.has_mesh} 
-                                                    onChange={e => setSapa({...sapa, has_mesh: e.target.checked})} 
-                                                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" 
-                                                />
-                                            </label>
-
-                                            <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${sapa.has_fiber ? 'border-blue-400 bg-blue-50/50' : 'border-slate-200 bg-slate-50/40 hover:bg-slate-100/50'}`}>
-                                                <div className="flex items-center gap-2.5">
-                                                    <Layers className={`w-4 h-4 ${sapa.has_fiber ? 'text-blue-600' : 'text-slate-400'}`} />
-                                                    <span className="text-xs font-bold text-slate-800">{t('quotes.fibers', 'Fibres')}</span>
-                                                </div>
-                                                <input 
-                                                    type="checkbox" 
-                                                    checked={sapa.has_fiber} 
-                                                    onChange={e => setSapa({...sapa, has_fiber: e.target.checked})} 
-                                                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" 
-                                                />
-                                            </label>
-
-                                            <label className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50/80 opacity-80 cursor-not-allowed">
-                                                <div className="flex items-center gap-2.5">
-                                                    <Layers className="w-4 h-4 text-blue-600" />
-                                                    <div className="flex flex-col">
-                                                        <span className="text-xs font-bold text-slate-800">Duramint</span>
-                                                        <span className="text-[10px] text-blue-600 font-bold">{t('quotes.duramint_included', 'Inclus')}</span>
-                                                    </div>
-                                                </div>
-                                                <input type="checkbox" checked={true} readOnly className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-not-allowed" />
-                                            </label>
-                                        </div>
                                     </div>
                                 </div>
                             )}
@@ -611,17 +672,17 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                                                     <button 
                                                         type="button" 
                                                         onClick={() => updateIsolation(idx, 'type', 'PUR')}
-                                                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center gap-2.5 font-bold text-sm ${iso.type === 'PUR' ? 'border-indigo-500 bg-indigo-50/80 text-indigo-900 shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-200'}`}
+                                                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center gap-2.5 font-bold text-sm cursor-pointer ${iso.type === 'PUR' ? 'border-[var(--tenant-accent)] bg-[color-mix(in_srgb,var(--tenant-accent)_10%,transparent)] text-[var(--tenant-accent)] shadow-2xs' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}
                                                     >
-                                                        <Wind className={`w-5 h-5 ${iso.type === 'PUR' ? 'text-indigo-600' : 'text-slate-400'}`} />
+                                                        <Wind className={`w-5 h-5 ${iso.type === 'PUR' ? 'text-[var(--tenant-accent)]' : 'text-slate-400'}`} />
                                                         {t('quotes.isolation_pur', 'Isolation PUR')}
                                                     </button>
                                                     <button 
                                                         type="button" 
                                                         onClick={() => updateIsolation(idx, 'type', 'EPS')}
-                                                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center gap-2.5 font-bold text-sm ${iso.type === 'EPS' ? 'border-emerald-500 bg-emerald-50/80 text-emerald-900 shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-200'}`}
+                                                        className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center gap-2.5 font-bold text-sm cursor-pointer ${iso.type === 'EPS' ? 'border-[var(--tenant-accent)] bg-[color-mix(in_srgb,var(--tenant-accent)_10%,transparent)] text-[var(--tenant-accent)] shadow-2xs' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}
                                                     >
-                                                        <Thermometer className={`w-5 h-5 ${iso.type === 'EPS' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                                                        <Thermometer className={`w-5 h-5 ${iso.type === 'EPS' ? 'text-[var(--tenant-accent)]' : 'text-slate-400'}`} />
                                                         {t('quotes.isolation_eps', 'Isolation EPS')}
                                                     </button>
                                                 </div>
@@ -644,43 +705,85 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                                                 </div>
                                                 <div>
                                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                                                        {t('quotes.thickness_cm', 'Épaisseur (cm) *')}
+                                                        {iso.type === 'PUR' ? 'Épaisseur (cm · max 20) *' : t('quotes.thickness_cm', 'Épaisseur (cm) *')}
                                                     </label>
                                                     <input 
                                                         type="number" 
                                                         step="0.5" 
-                                                        min="1" 
+                                                        min={iso.type === 'PUR' ? '3' : '1'}
+                                                        max={iso.type === 'PUR' ? '20' : undefined}
                                                         className="w-full h-11 text-base font-bold bg-white border border-slate-200 rounded-xl px-3 focus:ring-2 focus:ring-indigo-500 outline-none" 
                                                         placeholder="ex: 6" 
                                                         value={iso.thickness} 
-                                                        onChange={e => updateIsolation(idx, 'thickness', e.target.value)} 
+                                                        onChange={e => {
+                                                            let v = e.target.value;
+                                                            if (iso.type === 'PUR' && v !== '' && parseFloat(v) > 20) v = '20';
+                                                            updateIsolation(idx, 'thickness', v);
+                                                        }} 
                                                     />
                                                 </div>
                                             </div>
 
-                                            {/* PUR Specific Options */}
+                                            {/* PUR Specific Options with optional partial m² (max = iso.surface) */}
                                             {iso.type === 'PUR' && (
                                                 <div className="p-3.5 bg-white border border-slate-200 rounded-xl space-y-2.5">
-                                                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                                                        {t('quotes.options_pur', 'Options PUR')}
-                                                    </label>
-                                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                                        <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-700">
-                                                            <input type="checkbox" checked={iso.pur_aspiration} onChange={e => updateIsolation(idx, 'pur_aspiration', e.target.checked)} className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                                                            {t('quotes.pur_aspiration', 'Aspiration')}
+                                                    <div className="flex items-center justify-between">
+                                                        <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                                            {t('quotes.options_pur', 'Options PUR')}
                                                         </label>
-                                                        <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-700">
-                                                            <input type="checkbox" checked={iso.pur_niveller} onChange={e => updateIsolation(idx, 'pur_niveller', e.target.checked)} className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                                                            {t('quotes.pur_niveller', 'Niveller')}
-                                                        </label>
-                                                        <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-700">
-                                                            <input type="checkbox" checked={iso.pur_poncage} onChange={e => updateIsolation(idx, 'pur_poncage', e.target.checked)} className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                                                            {t('quotes.pur_poncage', 'Ponçage')}
-                                                        </label>
-                                                        <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-700">
-                                                            <input type="checkbox" checked={iso.pur_protection} onChange={e => updateIsolation(idx, 'pur_protection', e.target.checked)} className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                                                            {t('quotes.pur_protection', 'Protection')}
-                                                        </label>
+                                                        <span className="text-[10px] text-slate-400 tabular-nums">
+                                                            Max {iso.surface || '0'} m²
+                                                        </span>
+                                                    </div>
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                        {[
+                                                            { key: 'pur_aspiration', surfKey: 'pur_aspiration_surface', label: t('quotes.pur_aspiration', 'Aspiration') },
+                                                            { key: 'pur_niveller',   surfKey: 'pur_niveller_surface',   label: t('quotes.pur_niveller', 'Niveller') },
+                                                            { key: 'pur_poncage',    surfKey: 'pur_poncage_surface',    label: t('quotes.pur_poncage', 'Ponçage') },
+                                                            { key: 'pur_protection', surfKey: 'pur_protection_surface', label: t('quotes.pur_protection', 'Protection') },
+                                                        ].map(({ key, surfKey, label }) => {
+                                                            const checked = !!iso[key];
+                                                            const maxS = parseFloat(iso.surface) || 0;
+                                                            return (
+                                                                <div key={key} className={`flex items-center justify-between gap-2 p-2 rounded-lg border transition-colors ${checked ? 'border-[color-mix(in_srgb,var(--tenant-accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--tenant-accent)_8%,transparent)]' : 'border-slate-200 hover:bg-slate-50'}`}>
+                                                                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700 flex-1 min-w-0">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={checked}
+                                                                            onChange={e => {
+                                                                                const next = e.target.checked;
+                                                                                updateIsolation(idx, key, next);
+                                                                                if (next && (!iso[surfKey] || iso[surfKey] === '') && maxS > 0) updateIsolation(idx, surfKey, String(maxS));
+                                                                                if (!next) updateIsolation(idx, surfKey, '');
+                                                                            }}
+                                                                            className="w-4 h-4 rounded border-slate-300 accent-[var(--tenant-accent)] shrink-0"
+                                                                        />
+                                                                        <span className="truncate">{label}</span>
+                                                                    </label>
+                                                                    {checked && (
+                                                                        <div className="flex items-center gap-1 shrink-0">
+                                                                            <input
+                                                                                type="number"
+                                                                                min="0"
+                                                                                max={maxS || undefined}
+                                                                                step="0.5"
+                                                                                value={iso[surfKey] ?? ''}
+                                                                                onChange={e => {
+                                                                                    let v = e.target.value;
+                                                                                    if (v !== '' && maxS > 0 && parseFloat(v) > maxS) v = String(maxS);
+                                                                                    if (v !== '' && parseFloat(v) < 0) v = '0';
+                                                                                    updateIsolation(idx, surfKey, v);
+                                                                                }}
+                                                                                placeholder={maxS > 0 ? String(maxS) : 'm²'}
+                                                                                title={`Surface pour ${label} (max ${maxS || 0} m²)`}
+                                                                                className="w-16 h-7 px-2 text-xs font-bold text-right bg-white border border-[color-mix(in_srgb,var(--tenant-accent)_35%,transparent)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                                            />
+                                                                            <span className="text-[10.5px] font-bold text-slate-400">m²</span>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })}
                                                     </div>
                                                 </div>
                                             )}
@@ -730,17 +833,19 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                                                 </span>
                                             </div>
                                             {sapa.surfaces.map((s, idx) => (
-                                                <div key={s.id} className="text-xs text-slate-600 flex justify-between pl-6">
-                                                    <span>{t('quotes.chape_n', 'Chape {{n}}', { n: idx + 1 })}</span>
-                                                    <span className="tabular-nums font-medium">{s.surface} m² · {s.thickness} cm</span>
+                                                <div key={s.id} className="space-y-1 pl-6">
+                                                    <div className="text-xs text-slate-600 flex justify-between">
+                                                        <span>{t('quotes.chape_n', 'Chape {{n}}', { n: idx + 1 })}</span>
+                                                        <span className="tabular-nums font-medium">{s.surface} m² · {s.thickness} cm</span>
+                                                    </div>
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {s.has_foil && <span className="text-[10px] bg-[color-mix(in_srgb,var(--tenant-accent)_12%,transparent)] text-[var(--tenant-accent)] px-2 py-0.5 rounded-lg font-bold">{t('quotes.foil_polyane', 'Film Polyane')}{s.foil_surface ? ` (${s.foil_surface} m²)` : ''}</span>}
+                                                        {s.has_mesh && <span className="text-[10px] bg-[color-mix(in_srgb,var(--tenant-accent)_12%,transparent)] text-[var(--tenant-accent)] px-2 py-0.5 rounded-lg font-bold">{t('quotes.wire_mesh', 'Treillis métallique')}{s.mesh_surface ? ` (${s.mesh_surface} m²)` : ''}</span>}
+                                                        {s.has_fiber && <span className="text-[10px] bg-[color-mix(in_srgb,var(--tenant-accent)_12%,transparent)] text-[var(--tenant-accent)] px-2 py-0.5 rounded-lg font-bold">{t('quotes.fibers', 'Fibres')}{s.fiber_surface ? ` (${s.fiber_surface} m²)` : ''}</span>}
+                                                        {s.has_duramint && <span className="text-[10px] bg-[color-mix(in_srgb,var(--tenant-accent)_12%,transparent)] text-[var(--tenant-accent)] px-2 py-0.5 rounded-lg font-bold">Duramint{s.fiber_surface ? ` (${s.fiber_surface} m²)` : ''}</span>}
+                                                    </div>
                                                 </div>
                                             ))}
-                                            <div className="flex flex-wrap gap-1.5 pt-1 pl-6">
-                                                {sapa.has_foil && <span className="text-[10px] bg-blue-100/70 text-blue-700 px-2 py-0.5 rounded-lg font-bold">{t('quotes.foil_polyane', 'Film Polyane')}</span>}
-                                                {sapa.has_mesh && <span className="text-[10px] bg-blue-100/70 text-blue-700 px-2 py-0.5 rounded-lg font-bold">{t('quotes.wire_mesh', 'Treillis métallique')}</span>}
-                                                {sapa.has_fiber && <span className="text-[10px] bg-blue-100/70 text-blue-700 px-2 py-0.5 rounded-lg font-bold">{t('quotes.fibers', 'Fibres')}</span>}
-                                                {sapa.has_duramint && <span className="text-[10px] bg-blue-100/70 text-blue-700 px-2 py-0.5 rounded-lg font-bold">Duramint</span>}
-                                            </div>
                                         </div>
                                     )}
 

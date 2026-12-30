@@ -133,7 +133,9 @@ export default function PartnerWorkOrderModal({ order, lang, onClose, onSaved })
                 site_address: order.site_address || '',
                 work_type: order.work_type || 'new',
                 start_date: order.start_date ? order.start_date.split('T')[0] : '',
-                start_time: order.start_date && order.start_date.includes('T') ? order.start_date.split('T')[1].substring(0, 5) : '',
+                start_time: order.start_time
+                    ? String(order.start_time).substring(0, 5)
+                    : (order.start_date && order.start_date.includes('T') ? order.start_date.split('T')[1].substring(0, 5) : ''),
                 notes: order.notes || '',
                 surfaces,
             })
@@ -212,6 +214,7 @@ export default function PartnerWorkOrderModal({ order, lang, onClose, onSaved })
                 site_address: form.site_address,
                 work_type: form.work_type,
                 start_date: finalDate,
+                start_time: form.start_time || null,
                 notes: form.notes || null,
                 surfaces: form.surfaces.map(s => ({
                     ...s,
@@ -434,12 +437,14 @@ export default function PartnerWorkOrderModal({ order, lang, onClose, onSaved })
                                 {existingFiles.length > 0 && (
                                     <ul className="w-full space-y-2">
                                         {existingFiles.map((file) => {
-                                            const isPdf = (file.photo_path || '').toLowerCase().endsWith('.pdf');
+                                            const rawPath = file.file_path || file.photo_path || '';
+                                            const displayName = file.filename || file.description || rawPath.split('/').pop() || 'Document';
+                                            const isPdf = rawPath.toLowerCase().endsWith('.pdf') || displayName.toLowerCase().endsWith('.pdf') || file.content_type === 'application/pdf';
                                             return (
                                                 <li key={file.id} className="flex items-center justify-between text-xs bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm group">
                                                     <div className="flex items-center gap-2 truncate">
                                                         {isPdf ? <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> : <ImageIcon className="w-3.5 h-3.5 text-emerald-500 shrink-0" />}
-                                                        <span className="truncate text-slate-700 dark:text-slate-200 font-medium">{file.description || (file.photo_path || '').split('/').pop() || 'Document'}</span>
+                                                        <span className="truncate text-slate-700 dark:text-slate-200 font-medium">{displayName}</span>
                                                         <span className="text-[8px] bg-emerald-200 text-emerald-700 px-1.5 py-0.5 rounded-full font-bold uppercase shrink-0"></span>
                                                     </div>
                                                     <button type="button" onClick={() => removeExistingFile(file.id)} className="w-6 h-6 flex items-center justify-center rounded-full bg-red-100 hover:bg-red-200 text-red-500 hover:text-red-700 transition-colors shrink-0 ml-2">

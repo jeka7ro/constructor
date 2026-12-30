@@ -240,6 +240,10 @@ def _serialize_audit_mode(wo) -> dict:
                         'pur_niveller': vol.get('pur_niveller', False),
                         'pur_poncage': vol.get('pur_poncage', False),
                         'pur_protection': vol.get('pur_protection', False),
+                        'pur_aspiration_surface': vol.get('pur_aspiration_surface'),
+                        'pur_niveller_surface': vol.get('pur_niveller_surface'),
+                        'pur_poncage_surface': vol.get('pur_poncage_surface'),
+                        'pur_protection_surface': vol.get('pur_protection_surface'),
                     })
                 elif 'eps' in label or 'thermobeton' in label:
                     isolations_data.append({
@@ -257,6 +261,9 @@ def _serialize_audit_mode(wo) -> dict:
                         'has_mesh': vol.get('has_mesh', False),
                         'has_fiber': vol.get('has_fiber', False),
                         'has_duramint': vol.get('has_duramint', False),
+                        'foil_surface': vol.get('foil_surface'),
+                        'mesh_surface': vol.get('mesh_surface'),
+                        'fiber_surface': vol.get('fiber_surface'),
                         'label': vol.get('label', '')
                     })
             
@@ -412,12 +419,14 @@ def _reconcile_pending_reminders(wos: list, db: Session):
     if not wos or db is None:
         return
     try:
-        import re as _re
+        from sqlalchemy.orm.attributes import flag_modified
         from datetime import datetime, timedelta
         from app.services.translation_service import parse_client_reminder_reply
 
         pending = []
         for wo in wos:
+            if wo.status in ("completed", "done", "cancelled", "deleted"):
+                continue
             sent_at, confirmed_at = _extract_reminder_timestamps(wo)
             p_curr = wo.prices if isinstance(wo.prices, dict) else {}
             if sent_at and not confirmed_at and not p_curr.get("reminder_issue_type"):
@@ -426,6 +435,7 @@ def _reconcile_pending_reminders(wos: list, db: Session):
         if not pending:
             return
 
+        mutated = False
         for wo, sent_at_str in pending:
             try:
                 clean_ts = str(sent_at_str).replace("Z", "").split("+")[0]
@@ -433,25 +443,9 @@ def _reconcile_pending_reminders(wos: list, db: Session):
             except Exception:
                 continue
 
-            raw_phone = wo.client_phone or (wo.client.phone if getattr(wo, "client", None) else "") or ""
-            digits = _re.sub(r"\D", "", str(raw_phone))
-            phone_suffix = digits[-9:] if len(digits) >= 9 else None
-
-            if phone_suffix:
-                same_phone_wo_ids = [
-                    r[0] for r in db.query(WorkOrder.id).filter(
-                        WorkOrder.organization_id == wo.organization_id,
-                        WorkOrder.client_phone.ilike(f"%{phone_suffix}%"),
-                        WorkOrder.status != "deleted"
-                    ).all()
-                ]
-                if wo.id not in same_phone_wo_ids:
-                    same_phone_wo_ids.append(wo.id)
-            else:
-                same_phone_wo_ids = [wo.id]
-
+            # Strictly scope reconciliation to messages belonging to THIS work order (prevent multi-site client contamination)
             client_msgs = db.query(WorkOrderMessage).filter(
-                WorkOrderMessage.work_order_id.in_(same_phone_wo_ids),
+                WorkOrderMessage.work_order_id == wo.id,
                 WorkOrderMessage.sender == "client",
                 WorkOrderMessage.created_at >= sent_dt
             ).order_by(WorkOrderMessage.created_at.desc()).all()
@@ -463,6 +457,8 @@ def _reconcile_pending_reminders(wos: list, db: Session):
                     p_dict = dict(wo.prices or {}) if isinstance(wo.prices, dict) else {}
                     p_dict["reminder_confirmed_at"] = conf_iso
                     wo.prices = p_dict
+                    flag_modified(wo, "prices")
+                    mutated = True
                     break
                 elif parsed["intent"] in ("reschedule", "cancel"):
                     issue_iso = cm.created_at.isoformat() + "Z" if cm.created_at else (datetime.utcnow().isoformat() + "Z")
@@ -473,7 +469,12 @@ def _reconcile_pending_reminders(wos: list, db: Session):
                     if parsed.get("requested_date_display"):
                         p_dict["reminder_requested_date"] = parsed["requested_date_display"]
                     wo.prices = p_dict
+                    wo.reschedule_requested = True
+                    flag_modified(wo, "prices")
+                    mutated = True
                     break
+        if mutated:
+            db.commit()
     except Exception as e:
         print(f"Reminder reconciliation warning: {e}")
 
@@ -493,7 +494,10 @@ def _serialize_slim(wo: WorkOrder, partner_colors: dict = None) -> dict:
         "deadline_date": str(wo.deadline_date) if wo.deadline_date else None,
         "is_quote": bool(wo.is_quote),
         "approximate_date": wo.approximate_date,
+        "work_type": getattr(wo, "work_type", None),
         "status": wo.status,
+        "reschedule_requested": bool(getattr(wo, "reschedule_requested", False)),
+        "reschedule_requested_date": str(wo.reschedule_requested_date) if getattr(wo, "reschedule_requested_date", None) else None,
         "duration_days": getattr(wo, "duration_days", 1),
         "source_system": wo.source_system,
         "site_id": wo.site_id,
@@ -505,7 +509,7 @@ def _serialize_slim(wo: WorkOrder, partner_colors: dict = None) -> dict:
         "client_name": client_display,
         "client_email": wo.client_email or (wo.client.email if wo.client else None),
         "client_phone": wo.client_phone or (wo.client.phone if wo.client else None),
-        "client_type": wo.client.client_type if wo.client else "juridica",
+        "client_type": wo.client.client_type if wo.client else (getattr(wo, "client_type", None) or "fizica"),
         "client_language": wo.client_language or (getattr(wo.client, 'preferred_language', None) if wo.client else None) or "fr",
         "client_color": partner_colors.get(wo.id) if partner_colors else None,
         "volumes": wo.volumes or [],
@@ -572,7 +576,7 @@ def _serialize_invoice_mode(wo: WorkOrder, partner_colors: dict = None, photo_me
         "client_name": client_display,
         "client_email": wo.client_email or (wo.client.email if wo.client else None),
         "client_phone": wo.client_phone or (wo.client.phone if wo.client else None),
-        "client_type": wo.client.client_type if wo.client else (getattr(wo, "client_type", None) or "juridica"),
+        "client_type": wo.client.client_type if wo.client else (getattr(wo, "client_type", None) or "fizica"),
         "client_country": (getattr(wo.client, "country", None) if wo.client else None) or "BE",
         "client_company_reg_number": getattr(wo.client, "reg_com", None) if wo.client else None,
         "client_company_vat": (getattr(wo.client, "cui", None) or getattr(wo.client, "company_vat", None)) if wo.client else None,
@@ -1216,7 +1220,11 @@ def list_work_orders(
                 wo,
                 partner_colors,
                 photo_meta=photo_meta,
-                client_pricing=client_pricing_dicts.get(wo.client_id) if wo.client_id else None,
+                client_pricing=(
+                    None
+                    if (isinstance(wo.prices, dict) and wo.prices.get("disable_preferential_pricing"))
+                    else (client_pricing_dicts.get(wo.client_id) if wo.client_id else None)
+                ),
             )
             for wo in wos
         ]
@@ -2249,6 +2257,10 @@ def sync_work_order_prices(
                     'pur_niveller': vol.get('pur_niveller', False),
                     'pur_poncage': vol.get('pur_poncage', False),
                     'pur_protection': vol.get('pur_protection', False),
+                    'pur_aspiration_surface': vol.get('pur_aspiration_surface'),
+                    'pur_niveller_surface': vol.get('pur_niveller_surface'),
+                    'pur_poncage_surface': vol.get('pur_poncage_surface'),
+                    'pur_protection_surface': vol.get('pur_protection_surface'),
                 })
             elif 'eps' in label or 'thermobeton' in label:
                 isolations_data.append({
@@ -2266,6 +2278,9 @@ def sync_work_order_prices(
                     'has_mesh': vol.get('has_mesh', False),
                     'has_fiber': vol.get('has_fiber', False),
                     'has_duramint': vol.get('has_duramint', False),
+                    'foil_surface': vol.get('foil_surface'),
+                    'mesh_surface': vol.get('mesh_surface'),
+                    'fiber_surface': vol.get('fiber_surface'),
                     'label': vol.get('label', '')
                 })
         
@@ -2406,6 +2421,11 @@ def delete_work_order(
     ).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Comanda nu a fost găsită.")
+    if wo.is_invoiced or getattr(wo, "billtobox_status", None) == "sent":
+        raise HTTPException(
+            status_code=400,
+            detail="Impossible de supprimer une commande déjà facturée ou envoyée via Peppol. Utilisez un avoir / storno."
+        )
         
     if wo.status == "draft":
         sync_work_order_reservations(db, current_admin.organization_id, wo.materials or [], [])
@@ -2605,8 +2625,13 @@ def delete_instruction_photo(
     db: Session = Depends(get_db),
     current_admin: Admin = Depends(get_current_admin)
 ):
-    """Sterge o poza de instructiuni (admin poate sterge orice tip)."""
+    """Sterge o poza de instructiuni (scoped pe organizatie)."""
     from app.storage import delete_file
+    q = db.query(WorkOrder).filter(WorkOrder.id == wo_id)
+    if current_admin.organization_id:
+        q = q.filter(WorkOrder.organization_id == current_admin.organization_id)
+    if not q.first():
+        raise HTTPException(status_code=404, detail="Comanda nu a fost gasita.")
     photo = db.query(WorkOrderPhoto).filter(
         WorkOrderPhoto.id == photo_id,
         WorkOrderPhoto.work_order_id == wo_id
@@ -2775,6 +2800,11 @@ async def update_invoice_status(
     ).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Comanda nu a fost găsită.")
+    if payload.is_invoiced and wo.status in ("cancelled", "deleted"):
+        raise HTTPException(
+            status_code=400,
+            detail="Impossible de facturer une commande annulée ou supprimée."
+        )
 
     wo.is_invoiced = payload.is_invoiced
     wo.invoiced_at = datetime.utcnow() if payload.is_invoiced and not wo.invoiced_at else (None if not payload.is_invoiced else wo.invoiced_at)
@@ -3474,11 +3504,12 @@ def send_to_billtobox_endpoint(
     wo = db.query(WorkOrder).filter(WorkOrder.id == wo_id, WorkOrder.organization_id == current_admin.organization_id).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work Order not found")
-        
-    if not wo.is_invoiced:
-        wo.is_invoiced = True
-        if not wo.invoiced_at:
-            wo.invoiced_at = datetime.utcnow()
+    if wo.status in ("cancelled", "deleted"):
+        raise HTTPException(status_code=400, detail="Impossible d'envoyer une commande annulée ou supprimée via Peppol.")
+    if not wo.is_invoiced or not wo.invoice_number:
+        raise HTTPException(status_code=400, detail="Veuillez d'abord émettre la facture légale (numéro de facture requis) avant l'envoi Peppol.")
+    if getattr(wo, "billtobox_status", None) == "sent":
+        raise HTTPException(status_code=400, detail="Cette facture a déjà été transmise via Peppol / Billtobox.")
         
     client = None
     if wo.client_id:
@@ -3821,6 +3852,10 @@ def post_work_order_message(
         # Clear any previous confirmation/issue so re-sending a reminder cleanly awaits a fresh reply on THIS work order
         for _rk in ("reminder_confirmed_at", "reminder_issue_type", "reminder_issue_at", "reminder_issue_message", "reminder_requested_date"):
             p_dict.pop(_rk, None)
+        wo.date_confirmed_at = None
+        wo.reschedule_requested = False
+        wo.reschedule_requested_date = None
+        wo.reschedule_reason = None
         req_rem_lang = (getattr(payload, 'reminder_lang', None) or '').lower().split('-')[0].strip()
         if req_rem_lang in ('fr', 'nl', 'en'):
             p_dict["reminder_lang"] = req_rem_lang
@@ -3891,6 +3926,7 @@ def toggle_work_order_reminder_confirmation(
             p_dict.pop(k, None)
         wo.date_confirmed_at = datetime.utcnow()
         wo.reschedule_requested = False
+        wo.reschedule_requested_date = None
         wo.reschedule_reason = None
         hist = list(wo.date_history) if isinstance(wo.date_history, list) else []
         hist.append({
@@ -3907,6 +3943,7 @@ def toggle_work_order_reminder_confirmation(
         wo.date_confirmed_at = None
         wo.date_confirmed_ip = None
         wo.reschedule_requested = False
+        wo.reschedule_requested_date = None
         wo.reschedule_reason = None
         if isinstance(wo.date_history, list):
             wo.date_history = [
@@ -4149,8 +4186,47 @@ def get_unread_chat_notifications(
             "message": msg.message,
             "created_at": msg.created_at.isoformat() + "Z"
         })
-        
-    return {"unread_count": count, "messages": results}
+
+    # Lightweight active client reschedule requests for Dynamic Island live alerts (< 1 KB)
+    reschedule_wos = (
+        db.query(WorkOrder)
+        .filter(
+            WorkOrder.organization_id == current_admin.organization_id,
+            WorkOrder.reschedule_requested == True,
+            WorkOrder.status.notin_(["cancelled", "completed", "done", "deleted"]),
+        )
+        .order_by(WorkOrder.updated_at.desc())
+        .limit(10)
+        .all()
+    )
+    reschedule_requests = []
+    for rwo in reschedule_wos:
+        prices = rwo.prices if isinstance(rwo.prices, dict) else {}
+        req_date = prices.get("reminder_requested_date") or (
+            rwo.reschedule_requested_date.isoformat() if rwo.reschedule_requested_date else None
+        )
+        reason = prices.get("reminder_issue_message") or rwo.reschedule_reason or ""
+        issue_ts = prices.get("reminder_issue_at") or (
+            rwo.updated_at.isoformat() + "Z" if rwo.updated_at else ""
+        )
+        issue_type = prices.get("reminder_issue_type") or "reschedule"
+        reschedule_requests.append({
+            "id": str(rwo.id),
+            "quote_number": rwo.quote_number,
+            "client_name": rwo.client_name or rwo.title or "Client",
+            "start_date": rwo.start_date.isoformat() if rwo.start_date else None,
+            "requested_date": str(req_date) if req_date else None,
+            "issue_type": issue_type,
+            "reason": str(reason)[:140],
+            "updated_at": str(issue_ts),
+        })
+
+    return {
+        "unread_count": count,
+        "messages": results,
+        "reschedule_count": len(reschedule_requests),
+        "reschedule_requests": reschedule_requests,
+    }
 
 @router.post("/chat-notifications/mark-read")
 def mark_all_chat_notifications_read(
@@ -4341,10 +4417,14 @@ class SendWhatsappPdfPayload(BaseModel):
 async def cache_work_order_raw_pdf_route(
     id: str,
     payload: SendWhatsappPdfPayload,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
 ):
     import base64
-    wo = db.query(WorkOrder).filter(WorkOrder.id == id).first()
+    q = db.query(WorkOrder).filter(WorkOrder.id == id)
+    if current_admin.organization_id:
+        q = q.filter(WorkOrder.organization_id == current_admin.organization_id)
+    wo = q.first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
 
@@ -4369,26 +4449,28 @@ async def cache_work_order_raw_pdf_route(
             local_path = str(gen_path)
             clean_filename = os.path.basename(local_path)
 
+    token_q = f"?token={wo.token}" if getattr(wo, "token", None) else ""
     return {
         "status": "ok",
         "filename": clean_filename,
-        "raw_pdf_url": f"/api/admin/work-orders/{id}/raw-pdf/{clean_filename}"
+        "raw_pdf_url": f"/api/admin/work-orders/{id}/raw-pdf/{clean_filename}{token_q}"
     }
 
 @router.get("/work-orders/{id}/raw-pdf/{filename}")
 async def get_work_order_raw_pdf_route(
     id: str,
     filename: str,
-    db: Session = Depends(get_db)
+    token: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
 ):
+    wo = db.query(WorkOrder).filter(WorkOrder.id == id).first()
+    if not wo or not token or token != wo.token:
+        raise HTTPException(status_code=403, detail="Invalid or missing PDF access token")
     clean_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", filename)
     if not clean_filename.lower().endswith(".pdf"):
         clean_filename += ".pdf"
     local_path = os.path.join("uploads/pdfs", clean_filename)
     if not os.path.exists(local_path):
-        wo = db.query(WorkOrder).filter(WorkOrder.id == id).first()
-        if not wo:
-            raise HTTPException(status_code=404, detail="PDF not found")
         from app.services.pdf_generator import generate_quote_pdf
         client = db.query(Client).filter(Client.id == wo.client_id).first() if wo.client_id else None
         gen_path = await generate_quote_pdf(wo, client)
@@ -4410,14 +4492,18 @@ async def get_work_order_raw_pdf_route(
 async def send_work_order_whatsapp_pdf_route(
     id: str,
     payload: SendWhatsappPdfPayload,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
 ):
     import base64
     from app.storage import upload_file
     from app.services.whatsapp_service import send_quote_whatsapp
     from app.services.pdf_generator import generate_quote_pdf
 
-    wo = db.query(WorkOrder).filter(WorkOrder.id == id).first()
+    q = db.query(WorkOrder).filter(WorkOrder.id == id)
+    if current_admin.organization_id:
+        q = q.filter(WorkOrder.organization_id == current_admin.organization_id)
+    wo = q.first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
 
@@ -4467,8 +4553,11 @@ async def send_work_order_whatsapp_pdf_route(
     return {"status": "ok", "pdf_url": pdf_public_url}
 
 @router.post("/work-orders/{id}/send-email")
-def send_work_order_email_route(id: str, payload: SendEmailPayload, db: Session = Depends(get_db)):
-    wo = db.query(WorkOrder).filter(WorkOrder.id == id).first()
+def send_work_order_email_route(id: str, payload: SendEmailPayload, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
+    q = db.query(WorkOrder).filter(WorkOrder.id == id)
+    if current_admin.organization_id:
+        q = q.filter(WorkOrder.organization_id == current_admin.organization_id)
+    wo = q.first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
         
@@ -4498,8 +4587,11 @@ def send_work_order_email_route(id: str, payload: SendEmailPayload, db: Session 
     return {"status": "ok"}
 
 @router.get("/work-orders/{id}/email-preview")
-def preview_work_order_email(id: str, db: Session = Depends(get_db)):
-    wo = db.query(WorkOrder).filter(WorkOrder.id == id).first()
+def preview_work_order_email(id: str, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
+    q = db.query(WorkOrder).filter(WorkOrder.id == id)
+    if current_admin.organization_id:
+        q = q.filter(WorkOrder.organization_id == current_admin.organization_id)
+    wo = q.first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
         

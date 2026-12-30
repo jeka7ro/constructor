@@ -186,15 +186,7 @@ def _public_serialize(wo: WorkOrder, org: Organization) -> dict:
         "confirmed_at": wo.confirmed_at.isoformat() + "Z" if wo.confirmed_at else None,
         "confirmed_by_name": wo.confirmed_by_name,
         "client_signature": wo.client_signature,
-        "date_confirmed_at": (
-            wo.date_confirmed_at.isoformat() + "Z"
-            if wo.date_confirmed_at
-            else (
-                (wo.updated_at or wo.created_at or datetime.utcnow()).isoformat() + "Z"
-                if (wo.start_date and (wo.assigned_team_id or wo.status in ["planning", "in_progress", "completed"]))
-                else None
-            )
-        ),
+        "date_confirmed_at": wo.date_confirmed_at.isoformat() + "Z" if wo.date_confirmed_at else None,
         "reschedule_requested": getattr(wo, "reschedule_requested", False),
         "final_confirmed_at": wo.final_confirmed_at.isoformat() + "Z" if wo.final_confirmed_at else None,
         "final_confirmed_by_name": wo.final_confirmed_by_name,
@@ -378,6 +370,8 @@ def update_public_work_order_address(token: str, payload: UpdateAddressPayload, 
     wo = db.query(WorkOrder).filter(WorkOrder.token == token).first()
     if not wo or wo.status == 'deleted':
         raise HTTPException(status_code=404, detail="Comanda nu a fost găsită sau link-ul este invalid.")
+    if wo.status in ("cancelled", "completed", "done", "in_progress") or wo.is_invoiced:
+        raise HTTPException(status_code=400, detail="L'adresse ne peut plus être modifiée pour un chantier en cours, terminé, annulé ou facturé.")
     
     wo.site_address = payload.site_address
     wo.site_latitude = payload.site_latitude
@@ -407,14 +401,18 @@ class ReschedulePayload(BaseModel):
 @router.post("/public/work-orders/{token}/reschedule")
 def request_reschedule(token: str, payload: ReschedulePayload, request: Request, db: Session = Depends(get_db)):
     wo = db.query(WorkOrder).filter(WorkOrder.token == token).first()
-    if not wo:
+    if not wo or wo.status == "deleted":
         raise HTTPException(status_code=404, detail="Comanda nu a fost găsită.")
+    if wo.status in ("cancelled", "completed", "done", "in_progress") or wo.is_invoiced:
+        raise HTTPException(status_code=400, detail="Impossible de reporter un chantier en cours, terminé, annulé ou facturé.")
 
     disp_date = None
     if payload.requested_date:
-        from datetime import datetime
+        from datetime import datetime, date as _date
         try:
             dt_req = datetime.strptime(payload.requested_date, '%Y-%m-%d').date()
+            if dt_req < _date.today():
+                raise HTTPException(status_code=400, detail="La date demandée ne peut pas être dans le passé.")
             wo.reschedule_requested_date = dt_req
             disp_date = dt_req.strftime('%d/%m/%Y')
         except ValueError:
@@ -454,8 +452,10 @@ def confirm_work_order(
     Clientul confirmă oferta (Deviz) sau lucrarea finalizată.
     """
     wo = db.query(WorkOrder).filter(WorkOrder.token == token).first()
-    if not wo:
+    if not wo or wo.status == "deleted":
         raise HTTPException(status_code=404, detail="Comanda nu a fost găsită.")
+    if wo.status == "cancelled":
+        raise HTTPException(status_code=400, detail="Cette commande a été annulée.")
         
     client_ip = request.client.host if request.client else None
     forwarded = request.headers.get("X-Forwarded-For")
@@ -472,14 +472,21 @@ def confirm_work_order(
         if payload.client_signature:
             wo.final_client_signature = payload.client_signature
     elif payload.mode == "date":
+        if wo.status in ("completed", "done"):
+            raise HTTPException(status_code=400, detail="Ce chantier est déjà terminé.")
         from sqlalchemy.orm.attributes import flag_modified
         now_dt = datetime.utcnow()
         now_iso = now_dt.isoformat() + "Z"
         wo.date_confirmed_at = now_dt
         wo.date_confirmed_ip = client_ip
+        wo.reschedule_requested = False
+        wo.reschedule_requested_date = None
+        wo.reschedule_reason = None
 
         p_dict = dict(wo.prices or {}) if isinstance(wo.prices, dict) else {}
         p_dict["reminder_confirmed_at"] = now_iso
+        for _rk in ("reminder_issue_type", "reminder_issue_at", "reminder_issue_message", "reminder_requested_date"):
+            p_dict.pop(_rk, None)
         wo.prices = p_dict
         flag_modified(wo, "prices")
         
@@ -512,6 +519,14 @@ def confirm_work_order(
             )
         except Exception as wa_err:
             logger.warning(f"Failed to queue date confirmed WhatsApp notification: {wa_err}")
+
+        chosen_lang = (payload.client_language or '').lower().strip()
+        if chosen_lang in ['fr', 'nl', 'en', 'de', 'ro']:
+            wo.client_language = chosen_lang
+        db.commit()
+        db.refresh(wo)
+        org = db.query(Organization).filter(Organization.id == wo.organization_id).first()
+        return _public_serialize(wo, org)
     else:
         # Mod "quote"
         if wo.status == "cancelled":
@@ -538,14 +553,15 @@ def confirm_work_order(
     db.commit()
     db.refresh(wo)
 
+    client_lang = getattr(wo, 'client_language', None) or (wo.client.preferred_language if wo.client else None) or 'fr'
+    client_lang = str(client_lang).lower().strip()
+
     # Send Order Confirmation Email
     if wo.client_email:
         try:
             import os
             from app.services.email_service import send_order_confirmation_email
             frontend_url = os.getenv("FRONTEND_URL", "https://davidechape.pontaj.app")
-            client_lang = getattr(wo, 'client_language', None) or (wo.client.preferred_language if wo.client else None) or 'fr'
-            client_lang = str(client_lang).lower().strip()
             signing_url = f"{frontend_url}/confirm/{wo.token}?lang={client_lang}"
             date_str = wo.start_date.strftime("%d/%m/%Y") if wo.start_date else None
             if not date_str and getattr(wo, 'approximate_date', None):
@@ -1046,8 +1062,7 @@ def delete_public_work_order_message(
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
         
-    is_seller = str(role or "").lower().strip() == "seller"
-    if not is_seller and msg.sender != 'client':
+    if msg.sender != 'client':
         raise HTTPException(status_code=403, detail="Cannot delete admin messages")
         
     db.delete(msg)
@@ -1105,8 +1120,6 @@ def download_calendar_ics(wo_id: str, db: Session = Depends(get_db)):
     summary = f"Intervention {tenant_name} - {wo.client_name or 'Client'}"
     location = wo.site_address or ""
     description = f"Intervention planifiée par {tenant_name}"
-    if wo.token:
-        description += f"\\nDétails: https://davidechape.pontaj.app/public/proforma/{wo.token}"
     
     uid = f"{wo.id}@davidechape.pontaj.app"
     now = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
@@ -1208,7 +1221,12 @@ def get_public_work_order_live_truck(token: str, db: Session = Depends(get_db)):
         return {**base_meta, "available": False, "status": "completed"}
 
     today_str = _today_be_str()
-    if wo_start != today_str and wo_deadline != today_str:
+    is_active_today = (
+        wo_start == today_str
+        or wo_deadline == today_str
+        or (bool(wo_start and wo_deadline) and wo_start <= today_str <= wo_deadline)
+    )
+    if not is_active_today:
         return {
             **base_meta,
             "available": False,

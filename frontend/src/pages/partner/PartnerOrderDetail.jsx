@@ -379,8 +379,10 @@ export default function PartnerOrderDetail() {
     const getStatusLabel = (status) => t[status] || status
 
     // Navigation URL
-    const navUrl = order.latitude && order.longitude
-        ? `https://www.google.com/maps/dir/?api=1&destination=${order.latitude},${order.longitude}&travelmode=driving`
+    const mapLat = order.site_latitude ?? order.latitude
+    const mapLng = order.site_longitude ?? order.longitude
+    const navUrl = mapLat && mapLng
+        ? `https://www.google.com/maps/dir/?api=1&destination=${mapLat},${mapLng}&travelmode=driving`
         : order.site_address
             ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(order.site_address)}&travelmode=driving`
             : null
@@ -418,20 +420,24 @@ export default function PartnerOrderDetail() {
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
-                    <button
-                        onClick={() => setShowEditModal(true)}
-                        className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors"
-                        title={t.edit}
-                    >
-                        <Edit className="w-4 h-4" />
-                    </button>
-                    <button
-                        onClick={() => setShowDeleteConfirm(true)}
-                        className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-900/20 text-slate-600 hover:text-red-600 dark:text-slate-300 dark:hover:text-red-400 transition-colors"
-                        title={t.delete}
-                    >
-                        <Trash2 className="w-4 h-4" />
-                    </button>
+                    {!order.is_invoiced && !['in_progress', 'completed', 'done'].includes(order.status) && (
+                        <>
+                            <button
+                                onClick={() => setShowEditModal(true)}
+                                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors"
+                                title={t.edit}
+                            >
+                                <Edit className="w-4 h-4" />
+                            </button>
+                            <button
+                                onClick={() => setShowDeleteConfirm(true)}
+                                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-900/20 text-slate-600 hover:text-red-600 dark:text-slate-300 dark:hover:text-red-400 transition-colors"
+                                title={t.delete}
+                            >
+                                <Trash2 className="w-4 h-4" />
+                            </button>
+                        </>
+                    )}
                     <span className={`px-3 py-1.5 rounded-full text-sm font-semibold ${STATUS_COLORS[order.status] || STATUS_COLORS.draft}`}>
                         {getStatusLabel(order.status)}
                     </span>
@@ -474,10 +480,10 @@ export default function PartnerOrderDetail() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
                 {/* Map (2/3 width) */}
                 <div className="lg:col-span-2 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm">
-                    {(order.latitude && order.longitude) || order.site_address ? (
+                    {(mapLat && mapLng) || order.site_address ? (
                         <MapView
-                            latitude={order.latitude}
-                            longitude={order.longitude}
+                            latitude={mapLat}
+                            longitude={mapLng}
                             address={order.site_address}
                             height={350}
                             zoom={15}

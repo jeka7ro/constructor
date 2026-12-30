@@ -257,7 +257,10 @@ def update_client(
     
     if name_changed:
         from app.models import WorkOrder
-        db.query(WorkOrder).filter(WorkOrder.client_id == client_id).update({
+        db.query(WorkOrder).filter(
+            WorkOrder.client_id == client_id,
+            WorkOrder.is_invoiced != True
+        ).update({
             "client_name": client.name
         })
         

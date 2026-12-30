@@ -162,10 +162,15 @@ def send_work_order_to_peppol(
     if not wo:
         raise HTTPException(status_code=404, detail="Work Order not found")
 
-    if not wo.is_invoiced:
-        wo.is_invoiced = True
-        if not wo.invoiced_at:
-            wo.invoiced_at = datetime.utcnow()
+    if wo.status in ("cancelled", "deleted"):
+        raise HTTPException(status_code=400, detail="Impossible d'envoyer une commande annulée ou supprimée via Peppol.")
+    if not wo.is_invoiced or not wo.invoice_number:
+        raise HTTPException(
+            status_code=400,
+            detail="Veuillez d'abord émettre la facture (numéro de facture requis) avant l'envoi Peppol / Billtobox."
+        )
+    if wo.billtobox_status == "sent":
+        raise HTTPException(status_code=400, detail="Cette facture a déjà été transmise via Peppol / Billtobox.")
 
     client = db.query(Client).filter(Client.id == wo.client_id).first() if wo.client_id else None
     success, message, ext_id, provider = dispatch_peppol_invoice(db, wo, client)

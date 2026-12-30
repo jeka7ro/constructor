@@ -1305,7 +1305,7 @@
     "team_name": "Nom de l'équipe",
     "members": "Membres",
     "no_teams": "Aucune équipe",
-    "new_team": "Nouvelle Équipe",
+    "new_team": "Nouvelle équipe",
     "team_leader_label": "Leader",
     "select_leader": "Choisir un chef d'équipe...",
     "members_short": "membres",
@@ -1338,7 +1338,9 @@
       "name": "ex: Équipe d'électriciens"
     },
     "choose_leader": "Choisir le chef d'équipe...",
-    "search_placeholder": "Rechercher une équipe..."
+    "search_placeholder": "Rechercher une équipe...",
+    "subtitle": "Gestion des équipes de chantier et chefs d'équipe",
+    "leader": "Chef d'équipe"
   },
   "errors": {
     "change_site": "Error changing site",
@@ -2147,7 +2149,9 @@
       "pricing": "Prix & Facture",
       "media": "Photos & Documents",
       "chat": "Chat Client"
-    }
+    },
+    "reschedule_requested": "Reprogrammation demandée",
+    "requested_date": "Date souhaitée :"
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -2730,7 +2734,9 @@
     "confirm_peppol_btn": "Oui, transmettre",
     "confirm_storno_title": "Confirmer l'annulation (Storno)",
     "confirm_storno_msg": "La facture sera annulée (Storno) et reviendra au statut Proforma.",
-    "confirm_storno_btn": "Oui, annuler la facture"
+    "confirm_storno_btn": "Oui, annuler la facture",
+    "peppol_requires_invoice": "Émettre la facture avant l’envoi Peppol",
+    "storno_peppol_warning": "Attention : cette facture a déjà été transmise via Peppol / Billtobox. Vous devrez également émettre une note de crédit légale pour votre comptable."
   },
   "invoicing_details": {
     "title": "Détails Fiscaux",
@@ -3536,7 +3542,19 @@
     "date_mismatch_pick_new": "Nouvelle date pour déplacer le chantier",
     "date_mismatch_move_btn": "Reprogrammer",
     "date_mismatch_send_anyway": "Envoyer quand même",
-    "date_mismatch_moved_success": "Le chantier a été déplacé à la nouvelle date !"
+    "date_mismatch_moved_success": "Le chantier a été déplacé à la nouvelle date !",
+    "one_week_short": "1 Sem.",
+    "two_weeks_short": "2 Sem.",
+    "two_weeks_tooltip": "Afficher 2 semaines (14 jours)",
+    "cancel_order_btn": "Annuler le chantier",
+    "cancel_order_confirm": "Voulez-vous vraiment annuler ce chantier à la demande du client ?",
+    "order_cancelled_toast": "Chantier annulé.",
+    "cannot_modify_invoiced": "Impossible de modifier une commande déjà facturée.",
+    "cannot_move_invoiced": "Impossible de déplacer une commande déjà facturée.",
+    "reopen_order_title": "Rouvrir ce chantier ?",
+    "reopen_order_confirm": "Voulez-vous vraiment repasser ce chantier en statut Confirmé ?",
+    "reopen_day_title": "Rouvrir les chantiers du jour ?",
+    "reopen_day_confirm": "Voulez-vous vraiment repasser {{count}} chantier(s) terminé(s) en statut Confirmé ?"
   },
   "link": "link",
   "meta": "meta",
@@ -4020,7 +4038,11 @@
     "est_short": "est.",
     "no_jobs_today": "Aucun chantier planifié aujourd'hui",
     "open_planning": "Planning",
-    "team_rate_tooltip": "Estimé selon la cadence de l'équipe"
+    "team_rate_tooltip": "Estimé selon la cadence de l'équipe",
+    "reschedule_alert_title": "Demande de changement de date",
+    "reschedule_move_to": "Souhaite déplacer au",
+    "reschedule_section": "Demandes de report",
+    "cancel_alert_title": "Demande d’annulation de chantier"
   },
   "peppol": {
     "tab_label": "Peppol / e-Facture",

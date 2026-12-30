@@ -1260,13 +1260,27 @@ function TabTrimite({ order, completionPhotos, machinePhotos, actualSurface, set
                 <div className="text-center py-12">
                     <CheckCircle2 className="w-16 h-16 text-emerald-500 mx-auto mb-4" />
                     <h3 className="text-lg font-bold text-slate-900 mb-1">Commande finalisée</h3>
-                    <p className="text-sm text-slate-500">L'admin enverra le lien de signature au client.</p>
-                    <button
-                        onClick={onReopen}
-                        className="mt-6 text-sm text-blue-600 underline font-semibold"
-                    >
-                        Annuler la finalisation
-                    </button>
+                    <p className="text-sm text-slate-500">
+                        {order.is_invoiced
+                            ? 'Commande déjà facturée (verrouillée).'
+                            : "L'admin enverra le lien de signature au client."}
+                    </p>
+                    {!order.is_invoiced && (
+                        <button
+                            onClick={onReopen}
+                            className="mt-6 text-sm text-blue-600 underline font-semibold"
+                        >
+                            Annuler la finalisation
+                        </button>
+                    )}
+                </div>
+            ) : order.status === 'cancelled' || order.is_invoiced ? (
+                <div className="text-center py-12">
+                    <AlertCircle className="w-14 h-14 text-rose-500 mx-auto mb-3" />
+                    <h3 className="text-lg font-bold text-slate-900 mb-1">
+                        {order.status === 'cancelled' ? 'Commande annulée' : 'Commande déjà facturée'}
+                    </h3>
+                    <p className="text-sm text-slate-500">Cette commande est verrouillée et ne peut plus être modifiée.</p>
                 </div>
             ) : (
                 <>
@@ -1871,9 +1885,12 @@ export default function WorkerOrdersPage({ isHistory = false }) {
                 }
             }
 
+            const prevConsumed = (selected.materials_consumed || []).filter(
+                m => m && !['Sable (m³)', 'Ciment'].includes(m.name)
+            )
             const res = await api.post(`/worker/orders/${selected.id}/close`, {
                 materials_consumed: [
-                    ...(selected.materials_consumed || []),
+                    ...prevConsumed,
                     ...(actualSandM3 ? [{ name: 'Sable (m³)', quantity: parseFloat(actualSandM3), unit: 'm³' }] : []),
                     ...(actualCement ? [{ name: 'Ciment', quantity: parseFloat(actualCement), unit: 'kg' }] : [])
                 ],

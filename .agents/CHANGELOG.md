@@ -1,5 +1,93 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-30 15:05 — Plafonare strictă `m²` opțiuni (≤ suprafața totală, default = toată suprafața) & 100% Tenant Color Engine pe modalele de deviz
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `pricingEngine.js`, `pricing_engine.py`, `WorkOrderDetail.jsx`, `QuickAddWizard.jsx`, `WorkOrderForm.jsx`: la bifarea oricărei opțiuni (PUR: *Nettoyage*, *Laser*, *Rabotage / Ponçage*, *Protection*; Chape: *Feuille*, *Treillis*, *Fibres/Duramint*), câmpul `m²` se pre-completează cu **întreaga suprafață a zonei** și **nu permite valori mai mari decât suprafața zonei** (`Math.min(surface, val)` atât în UI cât și în motoarele de calcul; reducerea suprafeței zonei ajustează automat și opțiunile).
+  - Eliminat complet „curcubeul” (`emerald`, `indigo`, `blue` hardcodate) și dublul chenar de pe tabul activ în modalul **Éditer le Calcul**, `QuickAddWizard.jsx` și `WorkOrderForm.jsx`: toate butoanele (`+ Ajouter PUR`, `+ Ajouter EPS`, `Enregistrer`), taburile segmented, bifele, badge-urile și cardul `Total Net HT` folosesc exclusiv `var(--tenant-accent)` / `var(--tenant-accent-fg)` pe suprafețe neutre.
+- **Fișiere:** `frontend/src/utils/pricingEngine.js`, `backend/app/services/pricing_engine.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/components/QuickAddWizard.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright E2E + verificare vizuală PASS (0 erori) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 15:00 — Suprafață parțială (m²) editabilă per fiecare opțiune (Chape & Isolation PUR) + suport complet devize doar izolare
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/utils/pricingEngine.js`, `backend/app/services/pricing_engine.py`, `backend/app/api/admin_work_orders.py`: adăugat suport pentru suprafețe parțiale opționale per fiecare opțiune (`foil_surface`, `mesh_surface`, `fiber_surface` pentru Chape și `pur_aspiration_surface`, `pur_niveller_surface`, `pur_poncage_surface`, `pur_protection_surface` pentru PUR) — dacă câmpul e gol se aplică 100% din suprafața zonei (compatibilitate 100% retroactivă), iar dacă e completat se facturează exact suprafața introdusă (ex. `60 m²` Ponçage din `150 m²` PUR sau `80 m²` Treillis din `200 m²` Chape); respectat explicit `False` pe opțiunile PUR la audit backend.
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: adăugate câmpuri inline `[ m² ]` lângă fiecare opțiune bifată din modalul **Éditer le Calcul** (atât pe tabul Chape cât și pe Isolation PUR), sincronizate în live preview și salvare (`handleCalcEditSave`), cu butonul `Enregistrer` activ inclusiv pe devize 100% izolare (0 Chape).
+  - `frontend/src/components/QuickAddWizard.jsx` & `frontend/src/pages/admin/WorkOrderForm.jsx`: mutate opțiunile Chape per suprafață în wizard-ul de creare deviz (`+ Ajout Rapide Devis`), adăugate câmpuri inline `[ m² ]` per fiecare opțiune bifată (Chape + PUR), plafon `20 cm` pe PUR și salvare `eps_surface` + `volume_m3` pentru EPS.
+- **Fișiere:** `frontend/src/utils/pricingEngine.js`, `backend/app/services/pricing_engine.py`, `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/components/QuickAddWizard.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + unit test math (frontend + backend) PASS + Playwright E2E read-only PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 14:40 — Adăugare Izolare PUR & EPS (cu opțiuni per fiecare izolare) direct din editarea devizelor
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: tabul `Isolation (PUR / EPS)` din modalul **Éditer le Calcul** este acum mereu vizibil (chiar dacă devizul a venit inițial doar cu Chape și fără nicio izolare); ambele secțiuni **Isolation PUR** (`+ Ajouter PUR`, multiple zone, grosime limitată la max `20 cm`, cu cele 4 opțiuni independente per fiecare izolare: `Nettoyage / Asp.`, `Laser / Nivellement`, `Rabotage / Ponçage`, `Protection (>1m)`) și **Isolation EPS** (`+ Ajouter EPS`, multiple zone, calcul automat + editabil `Volume m³`, praguri de volum) sunt permanent accesibile; previzualizarea live din modal folosește acum sursa unică `buildQuoteItems()` cu fallback din `pricingSettings` (inclusiv `pur_price_matrix` și tarife EPS/PUR) și permite salvarea chiar și pe devize exclusiv cu izolare.
+  - `frontend/src/pages/admin/WorkOrderForm.jsx`: adăugate butoane rapide `+ Isolation PUR` și `+ Isolation EPS` în secțiunea `Quantités Estimées`, opțiuni standard `Chape` / `Isolation PUR` / `Isolation EPS` în selector, plafon `20 cm` și bife individuale per rând pentru opțiunile PUR (`Aspiration / Nettoyage`, `Laser / Nivellement`, `Rabotage / Ponçage`, `Protection (>1m)`), plus afișare live `Volume EPS estimé (m³)` și calcul nisip restrâns strict la rândurile Chape.
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright E2E read-only PASS (0 erori) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 13:40 — Hardening Securitate Autentificare, RBAC, Rate-Limiting, Webhook-uri & XSS
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/rate_limiter.py`: creat rate-limiter ușor thread-safe în memorie (fără Redis) cu auto-curățare și extragere IP real din proxy.
+  - `backend/app/api/admin_auth.py`: blocată escaladarea **PARTNER → ADMIN** atât în `get_current_admin()` cât și în `POST /api/admin/login`; adăugat rate-limiting anti-brute-force (10 încercări/15 min per IP+email) și auto-migrare transparentă a parolelor SHA-256 vechi la `bcrypt`.
+  - `backend/app/auth.py` & `backend/app/api/auth.py`: păstrat PIN-ul de 4 cifre al angajaților, protejat cu rate-limiting anti-brute-force (15 încercări/15 min), lookup prioritizat pe subdomeniul organizației, și blocat refresh-token-ul ca access token în `get_current_user()`.
+  - `backend/app/api/partner_auth.py`: adăugat rate-limiting anti-brute-force și auto-migrare SHA-256 → `bcrypt`.
+  - `backend/app/api/alerts.py` & `admin_backups.py`: securizate `POST /api/alerts/` & `GET /api/alerts/all` cu `Depends(get_current_admin)` (izolate pe organizație); restricționat `admin_backups.py` strict la `SUPER_ADMIN`.
+  - `backend/app/api/public_work_orders.py`, `webhooks.py`, `public_tenant.py`: eliminat bypass-ul `?role=seller` la ștergerea mesajelor Admin și eliminat `wo.token` din `.ics` public; adăugată verificare HMAC-SHA256 (`X-Hub-Signature-256` cu `WHATSAPP_APP_SECRET`) și `ULTRAMSG_WEBHOOK_SECRET` pe webhook-uri; rate-limit pe `/demo-signup`.
+  - `backend/main.py`: dezactivat `/docs`, `/redoc`, `/openapi.json` în producție; blocat accesul static direct (`403`) la folderele private din `uploads/` (`documents`, `contracts`, `id_cards`, `user_documents`, `invoices`, `partner_attachments`); adăugate headere HTTP de securitate (`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `HSTS`); rate-limit pe cele 4 proxy-uri Google Maps (60 req/min/IP); scos `.svg` din `upload-logo`; `html.escape()` și verificare path containment pe SPA fallback.
+  - `frontend/src/pages/admin/EmailLogs.jsx`: eliminat Stored XSS prin înlocuirea `dangerouslySetInnerHTML` cu `<iframe srcDoc={modalHtml} sandbox="" />`.
+- **Fișiere:** `backend/app/services/rate_limiter.py`, `backend/app/api/admin_auth.py`, `backend/app/auth.py`, `backend/app/api/auth.py`, `backend/app/api/partner_auth.py`, `backend/app/api/alerts.py`, `backend/app/api/admin_backups.py`, `backend/app/api/public_work_orders.py`, `backend/app/api/webhooks.py`, `backend/app/api/public_tenant.py`, `backend/main.py`, `frontend/src/pages/admin/EmailLogs.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Security unit & live tests PASS + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 13:20 — Audit Complet Business-Logic, Securitate Multi-Tenant, Facturare/Peppol, Planificare/WhatsApp & Teren (48 remedieri: P0 + P1 + P2 + P3 + 2 quick fixes)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Quick fixes & P0 (Securitate, Multi-Tenant & Crash-uri 500/JS):**
+    - `TeamsManagement.jsx`: trecut pe `apiClient` (`X-Tenant-Subdomain`) — Super Admin vede echipele Davide Chape; tradus `1 Sem. / 2 Sem.` → `1 Săpt. / 2 Săpt.` în `ShortWorksCalendar.jsx` + toate cele 5 locale.
+    - Securizate cu `Depends(get_current_admin)` / `get_current_admin_or_user` + `organization_id` toate rutele admin expuse (`admin_users.py` documente HR + fix escaladare parolă Super Admin + org isolation; `admin_work_orders.py` PDF/WhatsApp/Email/delete photo + token gate pe `raw-pdf`; `clockin.py` vehicles live + today-presence + cleanup-zombies scoped la org & `DRAFT`; `admin_vehicles.py` gps-history + fix 500 `plate_number`/`type`/`full_name`).
+    - Fix crash-uri 500/JS: `timesheets.py` approve/reject pentru `Admin`, `worker_orders.py` `_get_user_team_ids`/`full_name` + blocare ștergere poze pe lucrări închise/facturate, `user_warehouse.py` `report_defective`, `ShortWorksCalendar.jsx` (`showToast`), `WorkOrderConfirm.jsx` (`t.addressUpdated`), `HeaderDynamicIsland.jsx` (`/admin/chat-notifications/mark-read`), `devis_online.py` (nu suprascrie clienții preferențiali existenți).
+  - **P1 (Facturare, Peppol, Bază de Calcul & Motoare de Preț):**
+    - `admin_peppol.py` & `admin_work_orders.py`: Peppol/Billtobox necesită obligatoriu `is_invoiced` + `invoice_number`, blochează duplicate (`sent`) și anulate/șterse; blochează facturarea comenzilor anulate și ștergerea celor facturate/trimise Peppol; `_serialize_slim`/`_serialize_invoice_mode` fallback corect `"fizica"` și respectă `disable_preferential_pricing`; `admin_clients.py` nu rescrie numele clientului pe facturile deja emise.
+    - `pricing_engine.py` & `devis_online.py`: păstrează linia `Fibre / Duramint` la `0 €` pentru clienți preferențiali + etichete 100% FR, izolează pragul minim Chape doar la `total_surface > 0`, izolează opțiunile PUR per zonă și forțează opțiunile obligatorii PUR, repară `GOOGLE_MAPS_API_KEY`.
+    - `InvoicingManagement.jsx`, `InvoiceDetails.jsx`, `ProformaView.jsx`, `DevisView.jsx`: sincronizare imediată `invoice_number` după facturare, excludere `cancelled`/`deleted` și comenzi deschise din media `Ø €/m²` Bază de Calcul, buton Peppol dezactivat (`—`) pe nefacturate + avertisment roșu Storno pe facturi trimise Peppol, `Promise.all` pe tarife, scădere `discountAmount` în `manual_override`, dată factură + scadență +30 zile și clauza belgiană *Autoliquidation (art. 20 §3)* exclusiv când `vatRate === 0`.
+    - `DevisOnline.jsx` & `LocalDevisWizard.jsx`: eliminat complet webhook-ul n8n copiat de la Jordi (`n8n-uk6n.onrender.com`), guard dublu-submit + honeypot `b_name` + merge opțiuni PUR obligatorii. Fișierele lui Jordi (`public_calculator.py`, `PublicCalculator.jsx`) 100% NEATINSE.
+  - **P2 (Planificare, Reminder, WhatsApp NLP, Reprogramări/Anulări & Live Track):**
+    - `public_work_orders.py`: eliminată fabricarea `date_confirmed_at` din `updated_at`, blocate editările/reprogramările pe lucrări finalizate/anulate/facturate sau date din trecut, `mode="date"` curăță flag-urile de reprogramare și revine fără email/WA duplicat de confirmare deviz, fix `UnboundLocalError` `client_lang`, suport multi-day pe `live-truck`.
+    - `translation_service.py`, `webhooks.py`, `admin_work_orders.py`: parser WhatsApp protejat contra dimensiunilor (`8.5 cm`, `12.5 m²`, `14.50 €`) și codurilor operaționale (`Merci de sonner au portail, code 4512`), webhook-urile și reconcilierea nu mai modifică lucrări finalizate/anulate și nu mai contaminează alte comenzi ale aceluiași telefon; Dynamic Island distinge cererile de anulare (`cancel`) de reprogramări.
+    - `ShortWorksCalendar.jsx`, `WorkOrderDetail.jsx`, `WorkOrderConfirm.jsx`: ascuns `✓✓ Marchează Confirmat` și tabul `Poziție Live (Uber)` când există cerere de reprogramare/anulare sau lucrarea nu e azi; adăugat buton `Anulează lucrarea` la cereri de anulare; blocat drag/redeschidere pe facturate + confirmare modală la dublu-click pe finalizate; resetare completă stare reminder după reprogramare.
+  - **P3 (Teren / Șef Șantier, Pontaje, Depozit & Portal Parteneri):**
+    - `worker_orders.py` & `WorkerOrdersPage.jsx`: blocate `close`/`reopen`/`upload`/`re-ocr` pe comenzi facturate/anulate/draft, adăugat `"TEAM_LEAD"`, ascuns `"Annuler la finalisation"` pe facturate, deduplicat `materials_consumed`.
+    - `timesheets.py`, `clockin.py`, `teams.py`, `user_warehouse.py`, `warehouse.py`: izolare `organization_id` pe rutele admin pontaje/depozit/echipe, validări `check_out > check_in` / `break >= 0` / `quantity > 0`, `BreakRequest` GPS opțional, blocare pontaj dublu în aceeași zi, `get_local_now()` în `teams.py`.
+    - `partner_work_orders.py`, `PartnerWorkOrderModal.jsx`, `PartnerOrderDetail.jsx`: restricție `source_system == "partner"`, blocare editare/ștergere pe lucrări în curs/finalizate/facturate, validare echipă în organizație/permisiuni, fix `partner.full_name` & `translations`, fix `start_time`, atașamente (`file_path`/`filename`) și coordonate hartă (`site_latitude`/`site_longitude`).
+- **Fișiere:** 18 fișiere backend + 14 fișiere frontend + 5 fișiere i18n (`ro/fr/en/nl/de.json`) + `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** AST 18 fișiere + unit tests NLP/Pricing + live P0 auth locks (401/403) + `npm run build` PASS + Playwright E2E PASS (0 500s, 0 404s, 0 JS errors, 0 bucle) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 12:32 — Fizică Apple-pro pe `HeaderDynamicIsland` + alerte live unificate (Vreme Severă, Cereri Schimbare Dată & Mesaje Client)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_work_orders.py`: extins endpoint-ul ușor `GET /admin/chat-notifications/unread` (< 2 KB) să returneze și `reschedule_requests` (cererile active de schimbare dată ale clienților).
+  - `frontend/src/components/HeaderDynamicIsland.jsx`:
+    - Rescrisă fizica de intrare/ieșire (State 2 & State 3): semnătură `transform` unificată (`translate(-50%, ...) scale(...)`), morph curat `border-radius` (`32px/36px ↔ 22px/24px`, fără efect de ou din `9999px`), micro-blur liquid (`2px ↔ 0px`), spring Apple (`460ms cubic-bezier(0.22, 1.06, 0.36, 1)` la ieșire, `300ms cubic-bezier(0.4, 0, 0.2, 1)` la retragere în capsulă), `truncate` curat pe textul capsulei, puls elastic la lansare și absorbție, respectare `prefers-reduced-motion`.
+    - Alerte live din Dynamic Island pentru **cereri schimbare dată** (`type: 'reschedule'`), **mesaje client noi** (`type: 'message'`) și **vreme severă** (`type: 'weather'`), deduplicate per sesiune (watcher ușor 25s strict pe `/admin/chat-notifications/unread`, doar când tabul e activ) + listă clickabilă de cereri de reprogramare direct în panoul Dynamic Island.
+  - Traduceri adăugate în toate cele 5 limbi (`ro`, `fr`, `en`, `nl`, `de`).
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `frontend/src/components/HeaderDynamicIsland.jsx`, `frontend/src/i18n/{ro,fr,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright E2E PASS.
+
+### 2026-12-30 12:23 — Mutare avertizări vreme severă nativ în `HeaderDynamicIsland` (`HeaderDynamicIsland.jsx`, `HeaderWeatherPopover.jsx`, `AdminDashboard.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminat complet cardul plutitor separat (`SevereWeatherPopup`) care acoperea colțul dreapta al calendarului.
+  - Integrat avertizările de vreme severă direct în `HeaderDynamicIsland.jsx` (State 2: iese cu animația Apple din capsula Dynamic Island și se retrage automat după 7s; click → deschide popover-ul Apple Weather; State 3: apare ca rând discret în interiorul Dynamic Island cât timp alerta e activă).
+- **Fișiere:** `frontend/src/components/HeaderDynamicIsland.jsx`, `frontend/src/components/HeaderWeatherPopover.jsx`, `frontend/src/pages/admin/AdminDashboard.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + Playwright PASS.
+
 ### 2026-12-30 09:15 — Apple Weather Popover (24h + 7 zile) & Avertizări Vreme Severă (`HeaderWeatherPopover.jsx`, `AdminDashboard.jsx`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

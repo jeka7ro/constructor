@@ -469,7 +469,43 @@ export default function WorkOrderForm() {
         site_geofence_radius: form.site_mode === 'new' ? (parseInt(form.site_geofence_radius) || 100) : null,
         assigned_team_id: form.assigned_team_id || null,
         assigned_vehicle_id: form.assigned_vehicle_id || null,
-        volumes: form.volumes.filter(v => v.label),
+        volumes: form.volumes.filter(v => v.label).map(v => {
+            const lblNorm = (v.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            const isPur = /isolation\s*pur/i.test(lblNorm);
+            const isEps = /isolation\s*eps/i.test(lblNorm);
+            const optSurf = (val, maxS) => {
+                const n = parseFloat(val);
+                if (isNaN(n) || n <= 0) return null;
+                return maxS > 0 ? Math.min(maxS, n) : n;
+            };
+            const q = parseFloat(v.quantity) || 0;
+            if (isPur) {
+                const clampedThick = v.thickness !== '' && v.thickness !== null && v.thickness !== undefined
+                    ? String(Math.min(20, Math.max(0, parseFloat(v.thickness) || 0)))
+                    : v.thickness;
+                return {
+                    ...v,
+                    unit: 'm²',
+                    thickness: clampedThick,
+                    pur_aspiration_surface: v.pur_aspiration ? optSurf(v.pur_aspiration_surface, q) : null,
+                    pur_niveller_surface: v.pur_niveller ? optSurf(v.pur_niveller_surface, q) : null,
+                    pur_poncage_surface: v.pur_poncage ? optSurf(v.pur_poncage_surface, q) : null,
+                    pur_protection_surface: v.pur_protection ? optSurf(v.pur_protection_surface, q) : null,
+                };
+            }
+            if (isEps) {
+                const s = parseFloat(v.quantity) || 0;
+                const tVal = parseFloat(v.thickness) || 0;
+                const volM3 = s > 0 && tVal > 0 ? Number(((s * tVal) / 100).toFixed(2)) : (parseFloat(v.volume_m3) || 0);
+                return { ...v, unit: 'm³', eps_surface: s, volume_m3: volM3 };
+            }
+            return {
+                ...v,
+                foil_surface: v.has_foil ? optSurf(v.foil_surface, q) : null,
+                mesh_surface: v.has_mesh ? optSurf(v.mesh_surface, q) : null,
+                fiber_surface: (v.has_fiber || v.has_duramint) ? optSurf(v.fiber_surface, q) : null,
+            };
+        }),
         materials: form.materials.filter(m => m.name),
         prices: form.prices,
     }
@@ -1056,32 +1092,67 @@ export default function WorkOrderForm() {
             <Section icon={FileText} title={t('work_order_form.volumes_works', 'Quantités Estimées')} zIndex={30}>
                 {/* Volumes */}
                 <div className="space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">{t('work_order_form.volumes_works', 'Travaux / Volumes')}</span>
-                        <button onClick={() => addRow('volumes', { label: '', quantity: '', unit: 'm²', thickness: '' })}
-                            className="flex items-center gap-1 px-3 h-7 rounded-full text-xs font-bold bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-100 transition-colors">
-                            <Plus className="w-3 h-3" /> {t('common.add', 'Ajouter')}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <button type="button" onClick={() => addRow('volumes', { label: 'Chape', quantity: '', unit: 'm²', thickness: '', has_foil: false, has_mesh: false, has_fiber: false, has_duramint: true })}
+                                className="flex items-center gap-1 px-3 h-7 rounded-full text-xs font-bold bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-100 transition-colors cursor-pointer">
+                                <Plus className="w-3 h-3" /> {t('common.add', 'Ajouter')}
+                            </button>
+                            <button type="button" onClick={() => addRow('volumes', { label: 'Isolation PUR', quantity: '', unit: 'm²', thickness: '10', pur_aspiration: false, pur_niveller: false, pur_poncage: false, pur_protection: false, pur_aspiration_surface: '', pur_niveller_surface: '', pur_poncage_surface: '', pur_protection_surface: '' })}
+                                className="flex items-center gap-1 px-3 h-7 rounded-full text-xs font-bold bg-[color-mix(in_srgb,var(--tenant-accent)_12%,transparent)] text-[var(--tenant-accent)] hover:bg-[color-mix(in_srgb,var(--tenant-accent)_20%,transparent)] transition-colors cursor-pointer">
+                                <Plus className="w-3 h-3" /> Isolation PUR
+                            </button>
+                            <button type="button" onClick={() => addRow('volumes', { label: 'Isolation EPS', quantity: '', unit: 'm³', thickness: '8', eps_surface: '', volume_m3: '' })}
+                                className="flex items-center gap-1 px-3 h-7 rounded-full text-xs font-bold bg-[color-mix(in_srgb,var(--tenant-accent)_12%,transparent)] text-[var(--tenant-accent)] hover:bg-[color-mix(in_srgb,var(--tenant-accent)_20%,transparent)] transition-colors cursor-pointer">
+                                <Plus className="w-3 h-3" /> Isolation EPS
+                            </button>
+                        </div>
                     </div>
                     {form.volumes.map((vol, i) => {
+                        const lblNorm = (vol.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                        const isPurRow = /isolation\s*pur/i.test(lblNorm);
+                        const isEpsRow = /isolation\s*eps/i.test(lblNorm);
+                        const isChapeRow = !isPurRow && !isEpsRow && (/sapa|chape/i.test(lblNorm));
                         const surface = parseFloat(vol.quantity) || 0;
                         const thickness = parseFloat(vol.thickness) || 0;
-                        const sandKg = surface * thickness * 16;
+                        const sandKg = isChapeRow ? surface * thickness * 16 : 0;
+                        const epsM3 = isEpsRow && surface > 0 && thickness > 0 ? ((surface * thickness) / 100).toFixed(2) : null;
+                        const activityOptions = [
+                            ...['Chape', 'Isolation PUR', 'Isolation EPS']
+                                .filter(std => !activities.some(a => a.name?.toLowerCase() === std.toLowerCase()))
+                                .map(std => ({ value: std, label: std })),
+                            ...activities.map(act => ({ value: act.name, label: act.name }))
+                        ];
                         
                         return (
                         <div key={i} className="flex flex-col gap-2 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-800">
                             <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center">
                                 <SearchableSelect 
                                     value={vol.label} 
-                                    onChange={val => updateRow('volumes', i, 'label', val)}
-                                    options={activities.map(act => ({ value: act.name, label: act.name }))}
+                                    onChange={val => {
+                                        updateRow('volumes', i, 'label', val);
+                                        const nextNorm = (val || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                                        if (/isolation\s*eps/i.test(nextNorm)) updateRow('volumes', i, 'unit', 'm³');
+                                        else if (/isolation\s*pur/i.test(nextNorm)) updateRow('volumes', i, 'unit', 'm²');
+                                    }}
+                                    options={activityOptions}
                                     placeholder={t('work_order_form.select_activity', "Choisir l'activité...")}
                                     className="flex-1 min-w-[150px]"
                                 />
                                 <div className="flex flex-wrap sm:flex-nowrap gap-2 w-full sm:w-auto">
                                     <div className="flex gap-2 flex-1 sm:flex-none">
-                                        <input value={vol.quantity} onChange={e => updateRow('volumes', i, 'quantity', e.target.value)}
-                                            placeholder={t('common.quantity_short', 'Qté.')} type="number" min="0"
+                                        <input value={vol.quantity} onChange={e => {
+                                            const val = e.target.value;
+                                            updateRow('volumes', i, 'quantity', val);
+                                            if (isEpsRow) {
+                                                updateRow('volumes', i, 'eps_surface', val);
+                                                const sVal = parseFloat(val) || 0;
+                                                const tVal = parseFloat(vol.thickness) || 0;
+                                                updateRow('volumes', i, 'volume_m3', sVal > 0 && tVal > 0 ? Number(((sVal * tVal) / 100).toFixed(2)) : '');
+                                            }
+                                        }}
+                                            placeholder={isPurRow || isEpsRow ? 'm²' : t('common.quantity_short', 'Qté.')} type="number" min="0"
                                             className="w-full sm:w-20 px-3 h-10 text-sm rounded-full border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-900 dark:text-white outline-none shadow-sm" />
                                         <select value={vol.unit} onChange={e => updateRow('volumes', i, 'unit', e.target.value)}
                                             className="w-20 px-2 h-10 text-sm rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 dark:text-white outline-none shadow-sm shrink-0">
@@ -1089,12 +1160,21 @@ export default function WorkOrderForm() {
                                         </select>
                                     </div>
                                     <div className="flex gap-2 w-full sm:w-auto">
-                                        <input value={vol.thickness} onChange={e => updateRow('volumes', i, 'thickness', e.target.value)}
-                                            placeholder={t('dashboard.quick_create.thickness', 'Épaisseur (cm)')} type="number" step="any" min="0"
+                                        <input value={vol.thickness} onChange={e => {
+                                            let val = e.target.value;
+                                            if (isPurRow && val !== '' && parseFloat(val) > 20) val = '20';
+                                            updateRow('volumes', i, 'thickness', val);
+                                            if (isEpsRow) {
+                                                const sVal = parseFloat(vol.quantity) || 0;
+                                                const tVal = parseFloat(val) || 0;
+                                                updateRow('volumes', i, 'volume_m3', sVal > 0 && tVal > 0 ? Number(((sVal * tVal) / 100).toFixed(2)) : '');
+                                            }
+                                        }}
+                                            placeholder={isPurRow ? 'cm (max 20)' : t('dashboard.quick_create.thickness', 'Épaisseur (cm)')} type="number" step="any" min="0" max={isPurRow ? 20 : undefined}
                                             className="flex-1 sm:w-32 px-3 h-10 text-sm rounded-full border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-900 dark:text-white outline-none shadow-sm" />
                                         
                                         {form.volumes.length > 1 && (
-                                            <button onClick={() => removeRow('volumes', i)}
+                                            <button type="button" onClick={() => removeRow('volumes', i)}
                                                 className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-red-50 dark:hover:bg-red-900/30 text-slate-400 hover:text-red-500 transition-colors shrink-0">
                                                 <Trash2 className="w-4 h-4" />
                                             </button>
@@ -1102,44 +1182,110 @@ export default function WorkOrderForm() {
                                     </div>
                                 </div>
                             </div>
-                            {(vol.label?.toLowerCase()?.includes('sapa') || vol.label?.toLowerCase()?.includes('chape')) && (
-                                <div className="flex flex-wrap gap-4 mt-2 px-1">
-                                    <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400 cursor-pointer">
-                                        <input 
-                                            type="checkbox" 
-                                            checked={!!vol.has_foil}
-                                            onChange={e => updateRow('volumes', i, 'has_foil', e.target.checked)}
-                                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
-                                        />
-                                        {t('dashboard.quick_create.include_foil', 'Inclure film plastique (1,2 EUR/m²)')}
-                                    </label>
-                                    <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400 cursor-pointer">
-                                        <input 
-                                            type="checkbox" 
-                                            checked={!!vol.has_mesh}
-                                            onChange={e => updateRow('volumes', i, 'has_mesh', e.target.checked)}
-                                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
-                                        />
-                                        {t('dashboard.quick_create.include_mesh', 'Inclure treillis métallique (2,50 EUR/m²)')}
-                                    </label>
-                                    <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400 cursor-pointer">
-                                        <input 
-                                            type="checkbox" 
-                                            checked={!!vol.has_fiber}
-                                            onChange={e => updateRow('volumes', i, 'has_fiber', e.target.checked)}
-                                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
-                                        />
-                                        {t('dashboard.quick_create.include_fiber', 'Inclure Fibres')}
-                                    </label>
-                                    <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400 cursor-pointer">
-                                        <input 
-                                            type="checkbox" 
-                                            checked={!!vol.has_duramint}
-                                            onChange={e => updateRow('volumes', i, 'has_duramint', e.target.checked)}
-                                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
-                                        />
-                                        {t('dashboard.quick_create.include_duramint', 'Include Duramint')}
-                                    </label>
+                            {isChapeRow && (
+                                <div className="flex flex-wrap gap-3 mt-2 px-1">
+                                    {[
+                                        { key: 'has_foil',     surfKey: 'foil_surface',  label: t('dashboard.quick_create.include_foil', 'Inclure film plastique (1,2 EUR/m²)') },
+                                        { key: 'has_mesh',     surfKey: 'mesh_surface',  label: t('dashboard.quick_create.include_mesh', 'Inclure treillis métallique (2,50 EUR/m²)') },
+                                        { key: 'has_fiber',    surfKey: 'fiber_surface', label: t('dashboard.quick_create.include_fiber', 'Inclure Fibres') },
+                                        { key: 'has_duramint', surfKey: 'fiber_surface', label: t('dashboard.quick_create.include_duramint', 'Include Duramint') },
+                                    ].map(({ key, surfKey, label }) => {
+                                        const checked = !!vol[key];
+                                        const maxS = parseFloat(vol.quantity) || 0;
+                                        const showSurfInput = checked && !(key === 'has_duramint' && vol.has_fiber);
+                                        return (
+                                            <div key={key} className="inline-flex items-center gap-2">
+                                                <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-zinc-300 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={checked}
+                                                        onChange={e => {
+                                                            const next = e.target.checked;
+                                                            updateRow('volumes', i, key, next);
+                                                            if (next && (!vol[surfKey] || vol[surfKey] === '') && maxS > 0) updateRow('volumes', i, surfKey, String(maxS));
+                                                            if (!next && !(surfKey === 'fiber_surface' && (key === 'has_fiber' ? vol.has_duramint : vol.has_fiber))) updateRow('volumes', i, surfKey, '');
+                                                        }}
+                                                        className="rounded border-slate-300 accent-[var(--tenant-accent)] w-4 h-4"
+                                                    />
+                                                    {label}
+                                                </label>
+                                                {showSurfInput && (
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <input
+                                                            type="number" min="0" max={maxS || undefined} step="0.5"
+                                                            value={vol[surfKey] ?? ''}
+                                                            onChange={e => {
+                                                                let val = e.target.value;
+                                                                if (val !== '' && maxS > 0 && parseFloat(val) > maxS) val = String(maxS);
+                                                                if (val !== '' && parseFloat(val) < 0) val = '0';
+                                                                updateRow('volumes', i, surfKey, val);
+                                                            }}
+                                                            placeholder={maxS > 0 ? String(maxS) : 'm²'}
+                                                            title={`Surface pour ${label} (max ${maxS || 0} m²)`}
+                                                            className="w-16 px-2 py-0.5 text-xs font-bold text-right rounded-lg border border-[color-mix(in_srgb,var(--tenant-accent)_35%,transparent)] bg-white dark:bg-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                        />
+                                                        <span className="text-[10.5px] font-bold text-slate-400">m²</span>
+                                                    </span>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+
+                            {isPurRow && (
+                                <div className="flex flex-wrap gap-3 mt-1 px-1">
+                                    {[
+                                        { key: 'pur_aspiration', surfKey: 'pur_aspiration_surface', label: t('materials.pur_aspiration', 'Nettoyage / Aspiration') },
+                                        { key: 'pur_niveller',   surfKey: 'pur_niveller_surface',   label: t('materials.pur_niveller', 'Nivellement au laser') },
+                                        { key: 'pur_poncage',    surfKey: 'pur_poncage_surface',    label: t('materials.pur_poncage', 'Rabotage / Ponçage') },
+                                        { key: 'pur_protection', surfKey: 'pur_protection_surface', label: t('materials.pur_protection', 'Protection > 1m') },
+                                    ].map(({ key, surfKey, label }) => {
+                                        const checked = !!vol[key];
+                                        const maxS = parseFloat(vol.quantity) || 0;
+                                        return (
+                                            <div key={key} className="inline-flex items-center gap-2">
+                                                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-zinc-200 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={checked}
+                                                        onChange={e => {
+                                                            const next = e.target.checked;
+                                                            updateRow('volumes', i, key, next);
+                                                            if (next && (!vol[surfKey] || vol[surfKey] === '') && maxS > 0) updateRow('volumes', i, surfKey, String(maxS));
+                                                            if (!next) updateRow('volumes', i, surfKey, '');
+                                                        }}
+                                                        className="rounded border-slate-300 accent-[var(--tenant-accent)] w-4 h-4"
+                                                    />
+                                                    {label}
+                                                </label>
+                                                {checked && (
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <input
+                                                            type="number" min="0" max={maxS || undefined} step="0.5"
+                                                            value={vol[surfKey] ?? ''}
+                                                            onChange={e => {
+                                                                let val = e.target.value;
+                                                                if (val !== '' && maxS > 0 && parseFloat(val) > maxS) val = String(maxS);
+                                                                if (val !== '' && parseFloat(val) < 0) val = '0';
+                                                                updateRow('volumes', i, surfKey, val);
+                                                            }}
+                                                            placeholder={maxS > 0 ? String(maxS) : 'm²'}
+                                                            title={`Surface pour ${label} (max ${maxS || 0} m²)`}
+                                                            className="w-16 px-2 py-0.5 text-xs font-bold text-right rounded-lg border border-[color-mix(in_srgb,var(--tenant-accent)_35%,transparent)] bg-white dark:bg-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--tenant-accent)] tabular-nums"
+                                                        />
+                                                        <span className="text-[10.5px] font-bold text-slate-400">m²</span>
+                                                    </span>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+
+                            {epsM3 && (
+                                <div className="text-xs font-semibold text-[var(--tenant-accent)] bg-[color-mix(in_srgb,var(--tenant-accent)_10%,transparent)] py-1.5 px-3 rounded-xl w-fit tabular-nums">
+                                    Volume EPS estimé : {epsM3} m³ ({surface} m² × {thickness} cm)
                                 </div>
                             )}
 

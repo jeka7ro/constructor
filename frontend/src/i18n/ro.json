@@ -1265,17 +1265,17 @@
   },
   "teams": {
     "save_error": "Une erreur est survenue lors de l'enregistrement de l'équipe",
-    "site": "Chantier",
+    "site": "Șantier",
     "edit_team": "Éditer l'équipe",
     "site_optional": "Chantier (Optionnel)",
     "no_site": "Aucun chantier alloué",
     "calendar_color": "Couleur allouée sur le calendrier",
-    "title": "Teams",
+    "title": "Echipe",
     "add_team": "New Team",
-    "team_name": "Team name",
-    "members": "Members",
+    "team_name": "Nume echipă",
+    "members": "Membri",
     "no_teams": "No teams",
-    "new_team": "New Team",
+    "new_team": "Echipă Nouă",
     "team_leader_label": "Leader",
     "select_leader": "Select team leader...",
     "members_short": "members",
@@ -1308,7 +1308,9 @@
       "name": "e.g. Electricians team"
     },
     "choose_leader": "Choose team leader...",
-    "search_placeholder": "Cauta o echipa..."
+    "search_placeholder": "Cauta o echipa...",
+    "subtitle": "Gestionarea echipelor de șantier și a șefilor de echipă",
+    "leader": "Șef echipă"
   },
   "errors": {
     "change_site": "Eroare la schimbarea șantierului",
@@ -2121,7 +2123,9 @@
       "pricing": "Prețuri & Factură",
       "media": "Poze & Documente",
       "chat": "Chat Client"
-    }
+    },
+    "reschedule_requested": "Reprogramare solicitată",
+    "requested_date": "Dată dorită:"
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -2653,7 +2657,9 @@
     "confirm_peppol_btn": "Da, transmite în Peppol",
     "confirm_storno_title": "Confirmă anularea facturii (Storno)",
     "confirm_storno_msg": "Factura va fi anulată (Storno) și lucrarea va reveni la stadiul de Proformă.",
-    "confirm_storno_btn": "Da, anulează factura"
+    "confirm_storno_btn": "Da, anulează factura",
+    "peppol_requires_invoice": "Emite mai întâi factura înainte de trimiterea Peppol",
+    "storno_peppol_warning": "Atenție: această factură a fost deja transmisă prin Peppol / Billtobox. Va trebui să emiți și o notă de credit legală pentru contabil."
   },
   "invoicing_details": {
     "title": "Detalii Fiscale",
@@ -3732,7 +3738,19 @@
     "date_mismatch_pick_new": "Alege noua dată pentru a muta lucrarea",
     "date_mismatch_move_btn": "Reprogramează",
     "date_mismatch_send_anyway": "Trimite oricum",
-    "date_mismatch_moved_success": "Lucrarea a fost mutată pe noua dată!"
+    "date_mismatch_moved_success": "Lucrarea a fost mutată pe noua dată!",
+    "one_week_short": "1 Săpt.",
+    "two_weeks_short": "2 Săpt.",
+    "two_weeks_tooltip": "Afișează 2 săptămâni (14 zile)",
+    "cancel_order_btn": "Anulează lucrarea",
+    "cancel_order_confirm": "Ești sigur că vrei să anulezi această lucrare la cererea clientului?",
+    "order_cancelled_toast": "Lucrarea a fost anulată.",
+    "cannot_modify_invoiced": "Nu poți modifica o lucrare deja facturată.",
+    "cannot_move_invoiced": "Nu poți muta o lucrare deja facturată.",
+    "reopen_order_title": "Redeschizi acest șantier?",
+    "reopen_order_confirm": "Ești sigur că vrei să treci din nou șantierul în status Confirmat?",
+    "reopen_day_title": "Redeschizi șantierele din această zi?",
+    "reopen_day_confirm": "Ești sigur că vrei să treci din nou {{count}} șantier(e) finalizat(e) în status Confirmat?"
   },
   "link": "link",
   "meta": "meta",
@@ -3996,7 +4014,11 @@
     "est_short": "est.",
     "no_jobs_today": "Nicio lucrare planificată astăzi",
     "open_planning": "Planning",
-    "team_rate_tooltip": "Estimat din viteza echipei"
+    "team_rate_tooltip": "Estimat din viteza echipei",
+    "reschedule_alert_title": "Cerere schimbare dată",
+    "reschedule_move_to": "Cere mutare pe",
+    "reschedule_section": "Cereri schimbare dată",
+    "cancel_alert_title": "Cerere de anulare lucrare"
   },
   "peppol": {
     "tab_label": "Peppol / e-Factură",

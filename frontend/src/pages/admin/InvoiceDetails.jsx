@@ -28,12 +28,19 @@ export default function InvoiceDetails() {
     useEffect(() => {
         const fetchWo = async () => {
             try {
-                const res = await api.get(`/admin/work-orders/${id}`)
+                // Regula 2: Promise.all pentru încărcarea simultană a devizului și a etalonului de tarife
+                const [res, defaultPsRes] = await Promise.all([
+                    api.get(`/admin/work-orders/${id}`),
+                    api.get('/admin/pricing-settings').catch(() => ({ data: null }))
+                ])
+                let effectivePs = defaultPsRes?.data || null
+                const disablePref = Boolean(res.data?.prices?.disable_preferential_pricing)
+                if (res.data?.client_id && !disablePref) {
+                    const clientPsRes = await api.get(`/admin/pricing-settings?client_id=${res.data.client_id}`).catch(() => ({ data: null }))
+                    if (clientPsRes?.data) effectivePs = clientPsRes.data
+                }
+                if (effectivePs) setPricingSettings(effectivePs)
                 setWo(res.data)
-                
-                // Sursa Unică de Adevăr: preluare tarife client (inclusiv clienți preferențiali precum Isoflex)
-                const psRes = await api.get(`/admin/pricing-settings${res.data?.client_id ? `?client_id=${res.data.client_id}` : ''}`).catch(() => ({ data: null }))
-                if (psRes.data) setPricingSettings(psRes.data)
 
                 // Citeste ?tab= din URL daca exista (de la WorkOrderDetail navigate)
                 const urlTab = new URLSearchParams(window.location.search).get('tab')
@@ -70,13 +77,19 @@ export default function InvoiceDetails() {
 
     const handleMarkInvoiced = async () => {
         try {
-            await api.patch(`/admin/work-orders/${wo.id}/invoice-status`, { is_invoiced: true })
-            setWo(prev => ({ ...prev, is_invoiced: true, invoiced_at: new Date().toISOString() }))
+            const res = await api.patch(`/admin/work-orders/${wo.id}/invoice-status`, { is_invoiced: true })
+            const updated = res?.data || {}
+            setWo(prev => ({
+                ...prev,
+                is_invoiced: true,
+                invoice_number: updated.invoice_number || prev.invoice_number,
+                invoiced_at: updated.invoiced_at || new Date().toISOString()
+            }))
             setActiveTab('invoice')
             showToast('La facture a été émise avec succès. Le numéro de facture a été généré.')
         } catch (error) {
             console.error('Failed to update invoice status:', error)
-            showToast('Une erreur est survenue lors de l’émission de la facture.')
+            showToast(error?.response?.data?.detail || 'Une erreur est survenue lors de l’émission de la facture.')
         }
     }
 
@@ -144,7 +157,7 @@ export default function InvoiceDetails() {
     }
 
     // Total DEVIS (estimatif — din proforma_data)
-    const subtotal = items.reduce((sum, it) => sum + (it.qty * it.price), 0)
+    const subtotal = items.reduce((sum, it) => (it?.isHeader || it?.isSubtotal) ? sum : sum + ((Number(it.qty) || 0) * (Number(it.price) || 0)), 0)
     const discountVal = (subtotal * (clientData.discount || 0)) / 100
     const netTotal = subtotal - discountVal
     

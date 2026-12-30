@@ -55,9 +55,9 @@ def _get_user_team_ids(db: Session, user_id: str, org_id: str) -> List[str]:
 
 
 def _is_team_leader(user: User, db: Session) -> bool:
-    """Check if user has TEAM_LEADER role code."""
+    """Check if user has TEAM_LEADER / TEAM_LEAD / SEF_ECHIPA role code."""
     role = db.query(Role).filter(Role.id == user.role_id).first()
-    return role and role.code in ("TEAM_LEADER", "SEF_ECHIPA")
+    return bool(role and role.code in ("TEAM_LEADER", "TEAM_LEAD", "SEF_ECHIPA"))
 
 
 def _serialize_order(wo: WorkOrder, user_id: str, db: Session) -> dict:
@@ -102,6 +102,7 @@ def _serialize_order(wo: WorkOrder, user_id: str, db: Session) -> dict:
         "bremat_data": wo.prices.get("bremat_data") if isinstance(wo.prices, dict) else None,
         "status": wo.status,
         "is_quote": wo.is_quote,
+        "is_invoiced": bool(wo.is_invoiced),
         "assigned_team_id": wo.assigned_team_id,
         "assigned_team_name": wo.assigned_team.name if wo.assigned_team else None,
             "assigned_team_color": wo.assigned_team.color if wo.assigned_team else None,
@@ -218,6 +219,7 @@ def get_my_orders(
             "ai_cement_kg": wo.ai_cement_kg,
             "bremat_data": wo.prices.get("bremat_data") if isinstance(wo.prices, dict) else None,
             "status": wo.status,
+            "is_invoiced": bool(wo.is_invoiced),
             "assigned_team_id": wo.assigned_team_id,
             "assigned_team_name": wo.assigned_team.name if wo.assigned_team else None,
             "assigned_team_color": wo.assigned_team.color if wo.assigned_team else None,
@@ -494,8 +496,8 @@ async def upload_photo(
     if not wo:
         raise HTTPException(status_code=404, detail="Comanda nu a fost gasita.")
 
-    if wo.status == "completed":
-        raise HTTPException(status_code=400, detail="Comanda este deja finalizata.")
+    if wo.is_invoiced or wo.status in ("completed", "cancelled", "deleted"):
+        raise HTTPException(status_code=400, detail="Comanda este deja finalizata, anulata sau facturata.")
 
     # Seful de echipa poate adauga doar poze 'internal', 'machine_computer' sau 'completion'
     is_leader = _is_team_leader(current_user, db)
@@ -575,6 +577,8 @@ def re_ocr_photo(
     ).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Comanda nu a fost gasita.")
+    if wo.is_invoiced or wo.status in ("cancelled", "deleted"):
+        raise HTTPException(status_code=400, detail="Comanda este facturata sau anulata si nu poate fi modificata.")
 
     photo = db.query(WorkOrderPhoto).filter(
         WorkOrderPhoto.id == photo_id,
@@ -690,6 +694,8 @@ def reopen_order(
     ).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Comanda nu a fost gasita.")
+    if wo.is_invoiced or wo.status in ("cancelled", "deleted"):
+        raise HTTPException(status_code=400, detail="Comanda este deja facturata sau anulata si nu poate fi redeschisa.")
 
     if wo.status != "completed":
         raise HTTPException(status_code=400, detail="Doar comenzile finalizate dar inca netrimise pot fi redeschise.")
@@ -728,6 +734,10 @@ def close_order(
     ).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Comanda nu a fost gasita.")
+    if wo.is_invoiced or wo.status in ("cancelled", "deleted"):
+        raise HTTPException(status_code=400, detail="Comanda este anulata sau deja facturata.")
+    if wo.status == "draft":
+        raise HTTPException(status_code=400, detail="O comanda in stadiu draft/deviz nu poate fi inchisa din teren.")
 
     if wo.status == "completed":
         raise HTTPException(status_code=400, detail="Comanda este deja finalizata.")
@@ -862,8 +872,20 @@ def delete_worker_photo(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """Muncitorul sterge o poza incarcata de el din comanda."""
+    """Muncitorul sterge o poza incarcata de el din comanda (blocat pe comenzi finalizate/facturate)."""
     from app.storage import delete_file
+    wo = db.query(WorkOrder).filter(
+        WorkOrder.id == order_id,
+        WorkOrder.organization_id == current_user.organization_id,
+    ).first()
+    if not wo:
+        raise HTTPException(status_code=404, detail="Comanda nu a fost gasita.")
+    if wo.is_invoiced or wo.status in ("completed", "done", "cancelled", "deleted"):
+        raise HTTPException(status_code=403, detail="Nu se pot sterge pozele pe o lucrare finalizata sau facturata.")
+    user_team_ids = _get_user_team_ids(db, current_user.id, current_user.organization_id)
+    if wo.assigned_team_id and wo.assigned_team_id not in user_team_ids:
+        raise HTTPException(status_code=403, detail="Nu ai acces la aceasta comanda.")
+
     photo = db.query(WorkOrderPhoto).filter(
         WorkOrderPhoto.id == photo_id,
         WorkOrderPhoto.work_order_id == order_id
@@ -894,7 +916,7 @@ def get_worker_work_order_messages(
     current_user: User = Depends(get_current_user)
 ):
     """Get chat messages for a specific work order"""
-    user_team_ids = _get_user_teams(current_user.id, current_user.organization_id, db)
+    user_team_ids = _get_user_team_ids(db, current_user.id, current_user.organization_id)
         
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
@@ -929,7 +951,7 @@ def post_worker_work_order_message(
     current_user: User = Depends(get_current_user)
 ):
     """Post a chat message for a specific work order"""
-    user_team_ids = _get_user_teams(current_user.id, current_user.organization_id, db)
+    user_team_ids = _get_user_team_ids(db, current_user.id, current_user.organization_id)
         
     wo = db.query(WorkOrder).filter(
         WorkOrder.id == wo_id,
@@ -958,7 +980,7 @@ def post_worker_work_order_message(
     new_msg = WorkOrderMessage(
         work_order_id=wo_id,
         sender='admin', # Team leaders are internal, so sender is admin but with their name
-        sender_name=f"{current_user.first_name} {current_user.last_name} (Chef)",
+        sender_name=f"{current_user.full_name} (Chef)",
         message=payload.message,
         is_read_by_admin=False,
         translations=translations

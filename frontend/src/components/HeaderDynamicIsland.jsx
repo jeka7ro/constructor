@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
     Truck,
@@ -11,8 +11,10 @@ import {
     Bell,
     X,
     Check,
+    AlertTriangle,
 } from 'lucide-react'
 import api from '../lib/api'
+import { getAlertCopy } from './HeaderWeatherPopover'
 
 function formatDurationCompact(minutes) {
     const m = Math.max(0, Math.round(Number(minutes) || 0))
@@ -85,9 +87,19 @@ function getUpcomingHolidays(count = 2) {
     return upcoming
 }
 
-export default function HeaderDynamicIsland() {
+const EMPTY_ALERTS = []
+
+export default function HeaderDynamicIsland({
+    severeWeatherAlerts = EMPTY_ALERTS,
+    weatherCity = '',
+    weatherAlertTriggerId = 0,
+    onOpenWeatherForecast,
+    onDismissWeatherAlert,
+}) {
     const { t } = useTranslation()
     const navigate = useNavigate()
+    const location = useLocation()
+    const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const [isOpen, setIsOpen] = useState(false)
     const [activeSectionTab, setActiveSectionTab] = useState('today') // 'today' | 'quotes'
     // On mobile & iPhone Duo / tablet (< 1280px): stay strictly as a compact circular icon, opening ONLY on click/tap
@@ -101,25 +113,54 @@ export default function HeaderDynamicIsland() {
     const [isAlertVisible, setIsAlertVisible] = useState(false)
     // isAbsorbing = true briefly when a notification bubble or popover retracts back into the capsule (Apple cushion bounce)
     const [isAbsorbing, setIsAbsorbing] = useState(false)
+    const [isLaunching, setIsLaunching] = useState(false)
     const islandRef = useRef(null)
     const alertTimeoutRef = useRef(null)
     const peekTimeoutRef = useRef(null)
     const absorbDelayRef = useRef(null)
     const absorbTimeoutRef = useRef(null)
+    const launchTimeoutRef = useRef(null)
     const isInitialFetchRef = useRef(true)
     const prevCountsRef = useRef({ unreadMsgs: 0, lastMsgId: null, pendingTotal: 0, lastQuoteId: null, movingTrucks: 0 })
+    const seenLiveKeysRef = useRef((() => {
+        try {
+            const raw = sessionStorage.getItem('pontaj_island_seen_alerts_v1')
+            return new Set(raw ? JSON.parse(raw) : [])
+        } catch (_) {
+            return new Set()
+        }
+    })())
+
+    const markSeenLiveKey = useCallback((key) => {
+        if (!key) return
+        seenLiveKeysRef.current.add(key)
+        try {
+            const arr = Array.from(seenLiveKeysRef.current).slice(-60)
+            sessionStorage.setItem('pontaj_island_seen_alerts_v1', JSON.stringify(arr))
+        } catch (_) {}
+    }, [])
+
+    const triggerLaunchPulse = useCallback(() => {
+        if (prefersReducedMotion) return
+        if (launchTimeoutRef.current) clearTimeout(launchTimeoutRef.current)
+        setIsLaunching(true)
+        launchTimeoutRef.current = setTimeout(() => {
+            setIsLaunching(false)
+        }, 210)
+    }, [prefersReducedMotion])
 
     const triggerAbsorbPulse = useCallback(() => {
+        if (prefersReducedMotion) return
         if (absorbDelayRef.current) clearTimeout(absorbDelayRef.current)
         if (absorbTimeoutRef.current) clearTimeout(absorbTimeoutRef.current)
-        // Trigger the capsule cushion pulse right as the retracting card reaches the capsule (~130ms into retraction)
+        // Synced with the exact moment the retracting card slips back into the capsule (~160ms)
         absorbDelayRef.current = setTimeout(() => {
             setIsAbsorbing(true)
             absorbTimeoutRef.current = setTimeout(() => {
                 setIsAbsorbing(false)
-            }, 240)
-        }, 120)
-    }, [])
+            }, 220)
+        }, 160)
+    }, [prefersReducedMotion])
 
     const closeAlert = useCallback(() => {
         setIsAlertVisible(prev => {
@@ -155,6 +196,7 @@ export default function HeaderDynamicIsland() {
         latestQuoteSqm: 0,
         unreadMessagesCount: 0,
         unreadMessages: [],
+        rescheduleRequests: [],
     })
 
     const triggerPeek = useCallback((durationMs = 5000) => {
@@ -165,17 +207,40 @@ export default function HeaderDynamicIsland() {
         }, durationMs)
     }, [])
 
-    const triggerLiveAlert = useCallback((alertObj) => {
+    const triggerLiveAlert = useCallback((alertObj, durationMs = 6000) => {
         setDisplayedAlert(alertObj)
-        // Ensure next frame triggers the spring emergence from inside the island
+        triggerLaunchPulse()
+        // Double-rAF guarantees browser commits closed geometry before starting spring transition
         requestAnimationFrame(() => {
-            setIsAlertVisible(true)
+            requestAnimationFrame(() => {
+                setIsAlertVisible(true)
+            })
         })
         if (alertTimeoutRef.current) clearTimeout(alertTimeoutRef.current)
         alertTimeoutRef.current = setTimeout(() => {
             closeAlert()
-        }, 5500)
-    }, [closeAlert])
+        }, durationMs)
+    }, [closeAlert, triggerLaunchPulse])
+
+    // Broadcast severe outdoor weather hazards directly through Dynamic Island (no separate floating popup)
+    const lastWeatherTriggerRef = useRef(0)
+    useEffect(() => {
+        if (!weatherAlertTriggerId || weatherAlertTriggerId === lastWeatherTriggerRef.current) return
+        if (!severeWeatherAlerts || severeWeatherAlerts.length === 0) return
+        lastWeatherTriggerRef.current = weatherAlertTriggerId
+        const primary = severeWeatherAlerts[0]
+        const extraCount = severeWeatherAlerts.length - 1
+        const { title, desc } = getAlertCopy(primary, t)
+        const badgePrefix = weatherCity ? `${weatherCity} · ` : ''
+        triggerLiveAlert({
+            type: 'weather',
+            severity: primary.severity,
+            Icon: primary.Icon || AlertTriangle,
+            badge: `${badgePrefix}${t('weather_apple.severe_badge', 'Alerte météo')}${extraCount > 0 ? ` (+${extraCount})` : ''}`,
+            title,
+            subtitle: desc,
+        }, 7000)
+    }, [weatherAlertTriggerId, severeWeatherAlerts, weatherCity, t, triggerLiveAlert])
 
     const fetchIslandData = useCallback(async () => {
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
@@ -197,6 +262,7 @@ export default function HeaderDynamicIsland() {
 
             const unreadMessagesCount = Number(resMsgs.data?.unread_count || 0)
             const rawMsgs = Array.isArray(resMsgs.data?.messages) ? resMsgs.data.messages : []
+            const rescheduleRequests = Array.isArray(resMsgs.data?.reschedule_requests) ? resMsgs.data.reschedule_requests : []
             const groupedMap = {}
             rawMsgs.forEach(m => {
                 if (!groupedMap[m.work_order_id]) {
@@ -384,6 +450,38 @@ export default function HeaderDynamicIsland() {
                 todayLivePct = Math.min(100 - todayDonePct, Math.round((todayLiveCount / todayJobsCount) * 50))
             }
 
+            // Seed initial IDs so we only pop genuinely NEW live alerts after load
+            if (isInitialFetchRef.current) {
+                unreadMessages.forEach((m) => markSeenLiveKey(`msg:${m.id || m.created_at}`))
+                rescheduleRequests.forEach((r) => markSeenLiveKey(`resched:${r.id}:${r.requested_date || r.updated_at}`))
+            } else {
+                const freshResched = rescheduleRequests.find((r) => !seenLiveKeysRef.current.has(`resched:${r.id}:${r.requested_date || r.updated_at}`))
+                if (freshResched) {
+                    markSeenLiveKey(`resched:${freshResched.id}:${freshResched.requested_date || freshResched.updated_at}`)
+                    triggerLiveAlert({
+                        type: 'reschedule',
+                        title: freshResched.client_name,
+                        subtitle: freshResched.issue_type === 'cancel'
+                            ? `${t('dynamic_island.cancel_alert_title', 'Demande d’annulation de chantier')}${freshResched.reason ? ` — ${freshResched.reason}` : ''}`
+                            : (freshResched.requested_date
+                                ? `${t('dynamic_island.reschedule_move_to', 'Souhaite déplacer au')} ${freshResched.requested_date}`
+                                : (freshResched.reason || t('dynamic_island.reschedule_alert_title', 'Demande de changement de date'))),
+                        link: `/admin/work-orders/${freshResched.id}`,
+                    }, 6500)
+                } else {
+                    const freshMsg = unreadMessages.find((m) => !seenLiveKeysRef.current.has(`msg:${m.id || m.created_at}`))
+                    if (freshMsg) {
+                        markSeenLiveKey(`msg:${freshMsg.id || freshMsg.created_at}`)
+                        triggerLiveAlert({
+                            type: 'message',
+                            title: freshMsg.client_name || freshMsg.work_order_title || 'Client',
+                            subtitle: freshMsg.message || '',
+                            link: `/admin/work-orders/${freshMsg.work_order_id}`,
+                        }, 6000)
+                    }
+                }
+            }
+
             const newestMsgId = unreadMessages[0]?.id || unreadMessages[0]?.created_at || null
             const newestQuoteId = recentPendingQuotes[0]?.id || null
             prevCountsRef.current = {
@@ -419,25 +517,115 @@ export default function HeaderDynamicIsland() {
                 latestQuoteSqm,
                 unreadMessagesCount,
                 unreadMessages,
+                rescheduleRequests,
             })
         } catch (_) { }
-    }, [t, triggerLiveAlert, triggerPeek])
+    }, [t, triggerLiveAlert, triggerPeek, markSeenLiveKey])
+
+    // Lightweight live watcher ONLY on /admin/chat-notifications/unread (~1-2 KB, visible tab only)
+    // so incoming client messages and date-change requests emerge live from Dynamic Island
+    const pollLiveClientEvents = useCallback(async () => {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+        if (isInitialFetchRef.current) return
+        try {
+            const res = await api.get('/admin/chat-notifications/unread')
+            const unreadMessagesCount = Number(res.data?.unread_count || 0)
+            const rawMsgs = Array.isArray(res.data?.messages) ? res.data.messages : []
+            const rescheduleRequests = Array.isArray(res.data?.reschedule_requests) ? res.data.reschedule_requests : []
+
+            const groupedMap = {}
+            rawMsgs.forEach(m => {
+                if (!groupedMap[m.work_order_id]) {
+                    groupedMap[m.work_order_id] = { ...m, count: 1 }
+                } else {
+                    groupedMap[m.work_order_id].count += 1
+                    if (new Date(m.created_at) > new Date(groupedMap[m.work_order_id].created_at)) {
+                        groupedMap[m.work_order_id] = { ...m, count: groupedMap[m.work_order_id].count }
+                    }
+                }
+            })
+            const unreadMessages = Object.values(groupedMap)
+                .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+                .slice(0, 4)
+
+            setSummary((prev) => ({
+                ...prev,
+                unreadMessagesCount,
+                unreadMessages,
+                rescheduleRequests,
+            }))
+
+            const freshResched = rescheduleRequests.find((r) => !seenLiveKeysRef.current.has(`resched:${r.id}:${r.requested_date || r.updated_at}`))
+            if (freshResched) {
+                markSeenLiveKey(`resched:${freshResched.id}:${freshResched.requested_date || freshResched.updated_at}`)
+                triggerLiveAlert({
+                    type: 'reschedule',
+                    title: freshResched.client_name,
+                    subtitle: freshResched.issue_type === 'cancel'
+                        ? `${t('dynamic_island.cancel_alert_title', 'Demande d’annulation de chantier')}${freshResched.reason ? ` — ${freshResched.reason}` : ''}`
+                        : (freshResched.requested_date
+                            ? `${t('dynamic_island.reschedule_move_to', 'Souhaite déplacer au')} ${freshResched.requested_date}`
+                            : (freshResched.reason || t('dynamic_island.reschedule_alert_title', 'Demande de changement de date'))),
+                    link: `/admin/work-orders/${freshResched.id}`,
+                }, 6500)
+                return
+            }
+
+            const freshMsg = unreadMessages.find((m) => !seenLiveKeysRef.current.has(`msg:${m.id || m.created_at}`))
+            if (freshMsg) {
+                markSeenLiveKey(`msg:${freshMsg.id || freshMsg.created_at}`)
+                triggerLiveAlert({
+                    type: 'message',
+                    title: freshMsg.client_name || freshMsg.work_order_title || 'Client',
+                    subtitle: freshMsg.message || '',
+                    link: `/admin/work-orders/${freshMsg.work_order_id}`,
+                }, 6000)
+            }
+        } catch (_) {}
+    }, [t, markSeenLiveKey, triggerLiveAlert])
+
+    // Optional preview trigger (?test_island_alert=reschedule|message) to test smooth Dynamic Island motion
+    useEffect(() => {
+        const params = new URLSearchParams(location.search)
+        const testType = params.get('test_island_alert')
+        if (!testType) return
+        if (testType === 'reschedule') {
+            triggerLiveAlert({
+                type: 'reschedule',
+                title: 'Eugeniu Cazmal • DEV1052',
+                subtitle: `${t('dynamic_island.reschedule_move_to', 'Souhaite déplacer au')} 08/01/2027`,
+                link: '/admin/planning',
+            }, 6500)
+        } else if (testType === 'message') {
+            triggerLiveAlert({
+                type: 'message',
+                title: 'Eugeniu Cazmal',
+                subtitle: 'Bonjour, est-ce que votre camion arrive vers 8h ?',
+                link: '/admin/chats',
+            }, 6000)
+        }
+    }, [location.search, t, triggerLiveAlert])
 
     useEffect(() => {
-        // Fetch ONCE on page load/refresh — no background 30s polling or dynamic popups
         void fetchIslandData()
+
+        const liveTimer = setInterval(() => {
+            void pollLiveClientEvents()
+        }, 25000)
 
         const handleRefresh = () => { void fetchIslandData() }
         window.addEventListener('refresh-notifications', handleRefresh)
 
         return () => {
+            clearInterval(liveTimer)
             if (alertTimeoutRef.current) clearTimeout(alertTimeoutRef.current)
             if (peekTimeoutRef.current) clearTimeout(peekTimeoutRef.current)
             if (absorbDelayRef.current) clearTimeout(absorbDelayRef.current)
             if (absorbTimeoutRef.current) clearTimeout(absorbTimeoutRef.current)
+            if (launchTimeoutRef.current) clearTimeout(launchTimeoutRef.current)
             window.removeEventListener('refresh-notifications', handleRefresh)
         }
-    }, [fetchIslandData])
+    }, [fetchIslandData, pollLiveClientEvents])
 
     useEffect(() => {
         const handleClickOutside = (e) => {
@@ -452,7 +640,7 @@ export default function HeaderDynamicIsland() {
     const handleMarkAllMessagesRead = async (e) => {
         e.stopPropagation()
         try {
-            await api.post('/admin/work-orders/chat-notifications/mark-read')
+            await api.post('/admin/chat-notifications/mark-read')
             void fetchIslandData()
             window.dispatchEvent(new Event('refresh-notifications'))
         } catch (_) { }
@@ -510,7 +698,7 @@ export default function HeaderDynamicIsland() {
 
     // Static ticker (no 5s automatic rotation — stays completely calm after initial refresh)
     const currentTicker = tickerItems[0]
-    const totalBadgeCount = summary.unreadMessagesCount + summary.pendingQuotesTotal
+    const totalBadgeCount = summary.unreadMessagesCount + summary.pendingQuotesTotal + (summary.rescheduleRequests?.length || 0) + (severeWeatherAlerts.length > 0 ? 1 : 0)
 
     return (
         <div ref={islandRef} className="relative flex items-center justify-center z-50 select-none">
@@ -522,18 +710,25 @@ export default function HeaderDynamicIsland() {
                     if (isOpen) {
                         closePopover()
                     } else {
+                        triggerLaunchPulse()
                         setIsOpen(true)
                         void fetchIslandData()
                     }
                 }}
                 title={isOpen ? undefined : t('dynamic_island.tooltip', 'Dynamic Island — Activité en direct, Messages & Devis')}
                 style={{
-                    transform: isAbsorbing
-                        ? 'scale(1.08, 0.92)'
-                        : 'none',
-                    transition: isAbsorbing
-                        ? 'transform 170ms cubic-bezier(0.22, 1, 0.36, 1), padding 480ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease, border-color 240ms ease, box-shadow 240ms ease'
-                        : 'transform 520ms cubic-bezier(0.22, 1.28, 0.36, 1), padding 480ms cubic-bezier(0.22, 1, 0.36, 1), background-color 280ms ease, border-color 280ms ease, box-shadow 280ms ease',
+                    transform: prefersReducedMotion
+                        ? 'scale(1, 1)'
+                        : isAbsorbing
+                            ? 'scale(1.055, 0.945)'
+                            : isLaunching
+                                ? 'scale(1.035, 0.965)'
+                                : 'scale(1, 1)',
+                    transition: prefersReducedMotion
+                        ? 'none'
+                        : isAbsorbing || isLaunching
+                            ? 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1), padding 460ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease, border-color 240ms ease, box-shadow 240ms ease'
+                            : 'transform 520ms cubic-bezier(0.22, 1.24, 0.36, 1), padding 460ms cubic-bezier(0.22, 1, 0.36, 1), background-color 280ms ease, border-color 280ms ease, box-shadow 280ms ease',
                 }}
                 className={`relative z-20 h-8 md:h-[34px] min-w-8 md:min-w-[34px] ${
                     showExpandedText ? 'px-2.5 md:px-3.5' : 'px-2 md:px-[9px]'
@@ -543,9 +738,9 @@ export default function HeaderDynamicIsland() {
             >
                 {/* Morphing Broadcast Section (0px when resting as icon, full text when broadcasting a notification) */}
                 <div style={morphTextWrapStyle} className="overflow-hidden flex items-center shrink-0">
-                    <div key={currentTicker.key} className="flex items-center gap-1.5 pr-2 mr-2 border-r border-slate-200 dark:border-white/15 whitespace-nowrap">
+                    <div key={currentTicker.key} className="flex items-center gap-1.5 pr-2 mr-2 border-r border-slate-200 dark:border-white/15 whitespace-nowrap min-w-0">
                         <span className={`w-2 h-2 rounded-full shrink-0 ${currentTicker.dotClass}`} />
-                        <span className="text-[11.5px] md:text-[12.5px] font-bold text-slate-900 dark:text-white tabular-nums tracking-tight whitespace-nowrap">
+                        <span className="text-[11.5px] md:text-[12.5px] font-bold text-slate-900 dark:text-white tabular-nums tracking-tight whitespace-nowrap truncate max-w-[210px]">
                             {currentTicker.text}
                         </span>
                     </div>
@@ -560,24 +755,32 @@ export default function HeaderDynamicIsland() {
                 </span>
             </button>
 
-            {/* State 2: Incoming Notification Bubble — Crisp Retina text when open, smooth spring emergence & suction return */}
+            {/* State 2: Incoming Notification Bubble — Apple-pro spring emergence & smooth suction return into capsule */}
             <div
                 aria-hidden={!isAlertVisible}
                 onClick={() => {
+                    const alertType = displayedAlert?.type
                     const target = displayedAlert?.link
                     closeAlert()
-                    if (target) navigate(target)
+                    if (alertType === 'weather') {
+                        onOpenWeatherForecast?.()
+                    } else if (target) {
+                        navigate(target)
+                    }
                 }}
                 style={{
                     transformOrigin: '50% 0%',
-                    borderRadius: isAlertVisible ? '22px' : '44px',
-                    transition: isAlertVisible
-                        ? 'transform 460ms cubic-bezier(0.22, 1.08, 0.36, 1), border-radius 460ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out'
-                        : 'transform 380ms cubic-bezier(0.32, 0, 0.15, 1), border-radius 340ms cubic-bezier(0.32, 0, 0.15, 1), opacity 220ms cubic-bezier(0.32, 0, 0.2, 1) 100ms',
+                    borderRadius: isAlertVisible ? '22px' : '32px',
                     transform: isAlertVisible
-                        ? 'translateX(-50%) translateY(8px)'
-                        : 'translate3d(-50%, -24px, 0) scale3d(0.30, 0.25, 1)',
+                        ? 'translate(-50%, 10px) scale(1, 1)'
+                        : 'translate(-50%, -14px) scale(0.76, 0.58)',
                     opacity: isAlertVisible ? 1 : 0,
+                    filter: prefersReducedMotion ? 'none' : (isAlertVisible ? 'blur(0px)' : 'blur(2px)'),
+                    transition: prefersReducedMotion
+                        ? 'opacity 180ms ease'
+                        : isAlertVisible
+                            ? 'transform 460ms cubic-bezier(0.22, 1.06, 0.36, 1), border-radius 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out, filter 260ms ease-out'
+                            : 'transform 300ms cubic-bezier(0.4, 0, 0.2, 1), border-radius 260ms ease-in, opacity 180ms ease-in 50ms, filter 180ms ease-in',
                 }}
                 className={`max-md:fixed max-md:top-[52px] md:absolute md:top-full left-1/2 z-[9998] w-[390px] max-w-[92vw] bg-[#F2F4F8] dark:bg-slate-900 text-slate-950 dark:text-white border-[1.5px] border-slate-300 dark:border-slate-600 ring-1 ring-slate-900/10 dark:ring-white/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.38),0_6px_18px_-4px_rgba(15,23,42,0.18),inset_0_1px_0_rgba(255,255,255,1)] dark:shadow-[0_24px_54px_-12px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.16)] p-2.5 cursor-pointer overflow-hidden antialiased ${isAlertVisible
                     ? 'pointer-events-auto'
@@ -587,61 +790,104 @@ export default function HeaderDynamicIsland() {
                 <div
                     style={{
                         opacity: isAlertVisible ? 1 : 0,
-                        transition: isAlertVisible
-                            ? 'opacity 220ms ease-out 50ms'
-                            : 'opacity 150ms ease-out',
+                        transform: isAlertVisible ? 'translateY(0px)' : 'translateY(-6px)',
+                        transition: prefersReducedMotion
+                            ? 'opacity 150ms ease'
+                            : isAlertVisible
+                                ? 'opacity 260ms ease-out 75ms, transform 360ms cubic-bezier(0.22, 1, 0.36, 1) 50ms'
+                                : 'opacity 150ms ease-in, transform 200ms ease-in',
                     }}
                     className="flex items-center gap-3 rounded-[15px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2.5 shadow-2xs"
                 >
-                    <span className="w-9 h-9 rounded-full bg-sky-50 dark:bg-sky-400/15 border border-sky-200 dark:border-sky-500/25 flex items-center justify-center shrink-0">
-                        {displayedAlert?.type === 'quote' ? (
-                            <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400" />
-                        ) : (
-                            <MessageSquare className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                        )}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate">
-                                {displayedAlert?.type === 'quote'
-                                    ? t('dynamic_island.new_quote_title', 'Nouveau devis')
-                                    : t('dynamic_island.new_message_alert', 'Nouveau message client')}
-                            </span>
-                        </div>
-                        <div className="text-[13px] font-bold text-slate-950 dark:text-white truncate">
-                            {displayedAlert?.title}
-                        </div>
-                        <div className="text-[12px] font-semibold text-slate-700 dark:text-slate-300 truncate">
-                            {displayedAlert?.subtitle}
-                        </div>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            e.stopPropagation()
-                            closeAlert()
-                        }}
-                        className="w-6 h-6 rounded-full hover:bg-slate-200 dark:hover:bg-white/15 flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-white shrink-0"
-                    >
-                        <X className="w-3.5 h-3.5" />
-                    </button>
+                    {(() => {
+                        const isWeather = displayedAlert?.type === 'weather'
+                        const isReschedule = displayedAlert?.type === 'reschedule'
+                        const isDanger = displayedAlert?.severity === 'danger'
+                        const WIcon = displayedAlert?.Icon || AlertTriangle
+                        return (
+                            <>
+                                <span
+                                    className={`w-9 h-9 rounded-full border flex items-center justify-center shrink-0 ${
+                                        isWeather
+                                            ? (isDanger
+                                                ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400'
+                                                : 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-600 dark:text-amber-400')
+                                            : isReschedule
+                                                ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400'
+                                                : 'bg-sky-50 dark:bg-sky-400/15 border-sky-200 dark:border-sky-500/25'
+                                    }`}
+                                >
+                                    {isWeather ? (
+                                        <WIcon className="w-4 h-4" />
+                                    ) : isReschedule ? (
+                                        <CalendarDays className="w-4 h-4" />
+                                    ) : displayedAlert?.type === 'quote' ? (
+                                        <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400" />
+                                    ) : (
+                                        <MessageSquare className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                                    )}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                        <span
+                                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                                isWeather
+                                                    ? (isDanger ? 'bg-rose-500 animate-pulse' : 'bg-amber-500')
+                                                    : isReschedule
+                                                        ? 'bg-rose-500 animate-pulse'
+                                                        : 'bg-emerald-500'
+                                            }`}
+                                        />
+                                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate">
+                                            {isWeather
+                                                ? displayedAlert?.badge
+                                                : isReschedule
+                                                    ? t('dynamic_island.reschedule_alert_title', 'Demande de changement de date')
+                                                    : displayedAlert?.type === 'quote'
+                                                        ? t('dynamic_island.new_quote_title', 'Nouveau devis')
+                                                        : t('dynamic_island.new_message_alert', 'Nouveau message client')}
+                                        </span>
+                                    </div>
+                                    <div className="text-[13px] font-bold text-slate-950 dark:text-white truncate">
+                                        {displayedAlert?.title}
+                                    </div>
+                                    <div className="text-[12px] font-semibold text-slate-700 dark:text-slate-300 truncate">
+                                        {displayedAlert?.subtitle}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation()
+                                        if (isWeather) onDismissWeatherAlert?.()
+                                        closeAlert()
+                                    }}
+                                    className="w-6 h-6 rounded-full hover:bg-slate-200 dark:hover:bg-white/15 flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-white shrink-0 cursor-pointer"
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            </>
+                        )
+                    })()}
                 </div>
             </div>
 
-            {/* State 3: Full Expanded Dynamic Island Live Activity Sheet — Crisp Retina text (no GPU scale3d bitmap blur when open, solid opaque background) */}
+            {/* State 3: Full Expanded Dynamic Island Live Activity Sheet — Apple-pro spring emerge & absorb */}
             <div
                 aria-hidden={!isOpen}
                 style={{
                     transformOrigin: '50% 0%',
-                    borderRadius: isOpen ? '24px' : '44px',
-                    transition: isOpen
-                        ? 'transform 440ms cubic-bezier(0.22, 1.06, 0.36, 1), border-radius 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out'
-                        : 'transform 380ms cubic-bezier(0.32, 0, 0.15, 1), border-radius 340ms cubic-bezier(0.32, 0, 0.15, 1), opacity 220ms cubic-bezier(0.32, 0, 0.2, 1) 100ms',
+                    borderRadius: isOpen ? '24px' : '36px',
                     transform: isOpen
-                        ? 'translateX(-50%) translateY(8px)'
-                        : 'translate3d(-50%, -24px, 0) scale3d(0.28, 0.20, 1)',
+                        ? 'translate(-50%, 10px) scale(1, 1)'
+                        : 'translate(-50%, -14px) scale(0.78, 0.62)',
                     opacity: isOpen ? 1 : 0,
+                    filter: prefersReducedMotion ? 'none' : (isOpen ? 'blur(0px)' : 'blur(2px)'),
+                    transition: prefersReducedMotion
+                        ? 'opacity 180ms ease'
+                        : isOpen
+                            ? 'transform 440ms cubic-bezier(0.22, 1.05, 0.36, 1), border-radius 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease-out, filter 250ms ease-out'
+                            : 'transform 290ms cubic-bezier(0.4, 0, 0.2, 1), border-radius 240ms ease-in, opacity 170ms ease-in 45ms, filter 180ms ease-in',
                 }}
                 className={`max-md:fixed max-md:top-[52px] md:absolute md:top-full left-1/2 w-[420px] max-w-[94vw] bg-[#F2F4F8] dark:bg-slate-900 text-slate-950 dark:text-white border-[1.5px] border-slate-300 dark:border-slate-600 ring-1 ring-slate-900/10 dark:ring-white/10 shadow-[0_28px_64px_-12px_rgba(15,23,42,0.42),0_8px_24px_-4px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,1)] dark:shadow-[0_28px_64px_-12px_rgba(0,0,0,0.9),0_8px_24px_-4px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.16)] p-3.5 z-[9999] overflow-hidden antialiased ${isOpen
                     ? 'pointer-events-auto'
@@ -651,11 +897,90 @@ export default function HeaderDynamicIsland() {
                 <div
                     style={{
                         opacity: isOpen ? 1 : 0,
-                        transition: isOpen
-                            ? 'opacity 200ms ease-out 40ms'
-                            : 'opacity 140ms ease-out',
+                        transform: isOpen ? 'translateY(0px)' : 'translateY(-6px)',
+                        transition: prefersReducedMotion
+                            ? 'opacity 150ms ease'
+                            : isOpen
+                                ? 'opacity 250ms ease-out 70ms, transform 360ms cubic-bezier(0.22, 1, 0.36, 1) 45ms'
+                                : 'opacity 140ms ease-in, transform 180ms ease-in',
                     }}
                 >
+                {/* 0. Active Severe Weather Alert Row inside Dynamic Island (clickable -> opens Apple Weather Popover) */}
+                {severeWeatherAlerts.length > 0 && (() => {
+                    const primary = severeWeatherAlerts[0]
+                    const extraCount = severeWeatherAlerts.length - 1
+                    const { title, desc } = getAlertCopy(primary, t)
+                    const WIcon = primary.Icon || AlertTriangle
+                    const isDanger = primary.severity === 'danger'
+                    return (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                closePopover()
+                                onOpenWeatherForecast?.()
+                            }}
+                            className={`w-full mb-3 flex items-center gap-2.5 rounded-[14px] px-3 py-2.5 text-left border transition-colors cursor-pointer ${
+                                isDanger
+                                    ? 'bg-rose-50/90 hover:bg-rose-100/80 dark:bg-rose-950/40 dark:hover:bg-rose-950/60 border-rose-200/90 dark:border-rose-500/30'
+                                    : 'bg-amber-50/90 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-950/60 border-amber-200/90 dark:border-amber-500/30'
+                            }`}
+                        >
+                            <span
+                                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                                    isDanger
+                                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                }`}
+                            >
+                                <WIcon className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                                <p className={`text-[12px] font-bold leading-snug truncate ${isDanger ? 'text-rose-700 dark:text-rose-300' : 'text-amber-800 dark:text-amber-300'}`}>
+                                    {title}{extraCount > 0 ? ` (+${extraCount})` : ''}
+                                </p>
+                                <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
+                                    {desc}
+                                </p>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                        </button>
+                    )
+                })()}
+
+                {/* 0b. Active Client Date-Change / Reschedule Requests inside Dynamic Island */}
+                {summary.rescheduleRequests?.length > 0 && (
+                    <div className="mb-3 space-y-1.5">
+                        {summary.rescheduleRequests.slice(0, 3).map((r) => (
+                            <button
+                                key={r.id}
+                                type="button"
+                                onClick={() => {
+                                    closePopover()
+                                    navigate(`/admin/work-orders/${r.id}`)
+                                }}
+                                className="w-full flex items-center gap-2.5 rounded-[14px] px-3 py-2 text-left bg-rose-50/85 hover:bg-rose-100/80 dark:bg-rose-950/35 dark:hover:bg-rose-950/55 border border-rose-200/90 dark:border-rose-500/30 transition-colors cursor-pointer"
+                            >
+                                <span className="w-8 h-8 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                                    <CalendarDays className="w-4 h-4" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-[12px] font-bold text-rose-800 dark:text-rose-300 leading-snug truncate">
+                                        {r.client_name}{r.quote_number ? ` · ${r.quote_number}` : ''}
+                                    </p>
+                                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                                        {r.issue_type === 'cancel'
+                                            ? `${t('dynamic_island.cancel_alert_title', 'Demande d’annulation de chantier')}${r.reason ? ` — ${r.reason}` : ''}`
+                                            : (r.requested_date
+                                                ? `${t('dynamic_island.reschedule_move_to', 'Souhaite déplacer au')} ${r.requested_date}`
+                                                : (r.reason || t('dynamic_island.reschedule_alert_title', 'Demande de changement de date')))}
+                                    </p>
+                                </div>
+                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                            </button>
+                        ))}
+                    </div>
+                )}
+
                 {/* 1. Unified Apple Inset Grouped Summary Strip */}
                 <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-700 rounded-[14px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] mb-3.5 overflow-hidden">
                     <div

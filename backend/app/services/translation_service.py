@@ -216,21 +216,36 @@ def is_client_confirmation_message(text: str) -> bool:
         return False
 
     # Direct affirmative emoji-only or emoji-rich short reply
+    words = [w for w in re.split(r'\s+', norm) if w]
+    has_operational_digits = bool(re.search(r'\b\d{3,}\b', raw))
     if any(em in cleaned_emojis for em in positive_emojis):
-        # Allow any message containing a positive emoji when there are no negations/questions and it isn't a long unrelated paragraph
-        if len(raw) <= 80:
+        # Allow short positive-emoji replies when they don't look like operational instructions (codes, addresses, measurements)
+        if len(raw) <= 50 and len(words) <= 6 and not has_operational_digits:
             return True
 
-    # Explicit confirmation phrases or short affirmative replies (including 'k', 'kk', 'oke', 'top', 'super', 'merci', etc.)
-    confirm_pattern = (
-        r"\b(je confirme|nous confirmons|confirme|c'est bon|c est bon|d'accord|d accord|dacord|"
-        r"oui|ok|oke|oki|okay|k|kk|top|super|nickel|nikel|impec|impeccable|cool|parfait|tres bien|ca marche|entendu|bien recu|"
-        r"chantier est pret|chantier pret|tout est pret|merci|merci beaucoup|"
-        r"ja|in orde|akkoord|ik bevestig|wij bevestigen|bevestigd|bevestig|prima|goed|goed zo|klopt|werf is klaar|alles is klaar|bedankt|dank u|dank je|"
-        r"yes|i confirm|we confirm|confirmed|confirm|all good|sounds good|site is ready|ready|thanks|thank you|"
-        r"da|confirm|confirmam|de acord|este gata|santierul este gata|multumesc|mersi|perfect)\b"
+    # Explicit confirmation verbs (allowed even in slightly longer sentences, still without operational codes)
+    explicit_confirm_pattern = (
+        r"\b(je confirme|nous confirmons|c'est confirme|c est confirme|date confirmee|"
+        r"ik bevestig|wij bevestigen|bevestigd|bevestig|"
+        r"i confirm|we confirm|confirmed|date confirmed|"
+        r"confirm|confirmam|chantier est pret|chantier pret|tout est pret|werf is klaar|site is ready|santierul este gata)\b"
     )
-    if re.search(confirm_pattern, norm):
+    if re.search(explicit_confirm_pattern, norm) and len(raw) <= 100 and not has_operational_digits:
+        return True
+
+    # Short affirmative replies (e.g. 'OK', 'K', 'Oui', 'Ja', 'Merci', 'Top', 'Super') — NEVER hijack long operational notes like "Merci de sonner au portail, code 4512"
+    if len(raw) > 45 or len(words) > 6 or has_operational_digits:
+        return False
+
+    short_confirm_pattern = (
+        r"\b(confirme|c'est bon|c est bon|d'accord|d accord|dacord|"
+        r"oui|ok|oke|oki|okay|k|kk|top|super|nickel|nikel|impec|impeccable|cool|parfait|tres bien|ca marche|entendu|bien recu|"
+        r"merci|merci beaucoup|"
+        r"ja|in orde|akkoord|prima|goed|goed zo|klopt|alles is klaar|bedankt|dank u|dank je|"
+        r"yes|all good|sounds good|ready|thanks|thank you|"
+        r"da|de acord|este gata|multumesc|mersi|perfect)\b"
+    )
+    if re.search(short_confirm_pattern, norm):
         return True
 
     return False
@@ -318,11 +333,23 @@ def extract_natural_date(text: str, ref_year: int = None, ref_month: int = None)
             return iso_d, disp_d
 
     # 3. Check Numeric DD.MM(.YYYY), DD/MM(/YYYY), DD-MM(-YYYY)
-    m3 = re.search(r'\b(\d{1,2})[\./\-](\d{1,2})(?:[\./\-](20\d{2}|\d{2}))?\b', norm)
-    if m3:
+    # Guard against construction measurements / prices / times (e.g. "8.5 cm", "12.5 m2", "2.5m", "14.50 €", "8.30 h")
+    _meas_prefix_re = re.compile(
+        r'(?:epaisseur|grosime|dikte|thickness|surface|suprafata|oppervlakte|chape|isolation|isolatie|prix|pret|prijs|total|tva|btw|vat|hauteur|hoogte|€)\s*[:=]?\s*$'
+    )
+    for m3 in re.finditer(
+        r'(?<!\d)(\d{1,2})([\./\-])(\d{1,2})(?:[\./\-](20\d{2}|\d{2}))?(?!\d)(?!\s*(?:cm|mm|m²|m2|m3|m³|m\b|kg|t\b|€|eur|%|h\b|min\b|u\b))',
+        norm
+    ):
+        sep = m3.group(2)
+        y_raw = m3.group(4)
+        # If decimal dot without year, reject when preceded by a measurement/price label (e.g. "epaisseur 8.5", "prix 12.5")
+        if sep == '.' and not y_raw:
+            prefix = norm[max(0, m3.start() - 25):m3.start()]
+            if _meas_prefix_re.search(prefix):
+                continue
         d_val = int(m3.group(1))
-        m_val = int(m3.group(2))
-        y_raw = m3.group(3)
+        m_val = int(m3.group(3))
         iso_d, disp_d = _build_valid_date(d_val, m_val, y_raw)
         if iso_d:
             return iso_d, disp_d
@@ -372,9 +399,12 @@ def parse_client_reminder_reply(text: str, ref_date=None) -> dict:
     has_resched_kw = bool(re.search(resched_pattern, norm))
 
     if has_resched_kw or iso_date:
-        # If only a date was written (or REPORT + date), treat as reschedule if it has resched keyword or isn't an explicit "OK for <current_date>"
+        # If only a date was written (or REPORT + date), treat as reschedule if it has resched keyword,
+        # or if it's a concise date reply / explicit date context (never hijack long technical notes with incidental numbers)
         ref_iso = str(ref_date).split('T')[0] if ref_date else None
-        if has_resched_kw or (iso_date and iso_date != ref_iso):
+        words_count = len([w for w in re.split(r'\s+', norm) if w])
+        has_date_context = bool(re.search(r'\b(le|du|pour le|op|on|pe|din|data|date|datum|plutot|liever|prefer\w*|semaine|week|saptamana)\b', norm))
+        if has_resched_kw or (iso_date and iso_date != ref_iso and (words_count <= 7 or len(raw) <= 45 or has_date_context)):
             return {
                 "intent": "reschedule",
                 "requested_date": iso_date,

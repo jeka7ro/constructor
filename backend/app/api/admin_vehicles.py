@@ -183,7 +183,7 @@ def get_expiring_documents(
                             alerts.append({
                                 "vehicle_id": v.id,
                                 "vehicle_name": v.name,
-                                "registration": v.registration_number or v.chassis_number or "N/A",
+                                "registration": v.plate_number or v.chassis_number or "N/A",
                                 "document_id": doc.get("id"),
                                 "document_name": doc.get("name"),
                                 "url": doc.get("url"),
@@ -262,13 +262,13 @@ def fleet_report(
         if last_logs and last_logs[0].operator_id:
             op = db.query(User).filter(User.id == last_logs[0].operator_id).first()
             if op:
-                last_op_name = f"{op.first_name} {op.last_name}"
+                last_op_name = op.full_name
 
         result.append({
             "vehicle_id": v.id,
             "vehicle_name": v.name,
-            "registration": v.registration_number or v.chassis_number or "N/A",
-            "type": v.vehicle_type or "—",
+            "registration": v.plate_number or v.chassis_number or "N/A",
+            "type": v.type or "—",
             "status": v.status,
             "days_used": days_used,
             "days_idle": len(logs) - days_used,
@@ -585,6 +585,7 @@ def get_gps_history(
     from_hour: int = 0,
     to_hour: int = 24,
     db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
 ):
     """
     Fetches GPS history for a vehicle on a given date directly from Flespi.
@@ -594,7 +595,10 @@ def get_gps_history(
     import os
     from datetime import datetime, timezone
 
-    vehicle = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+    vq = db.query(Vehicle).filter(Vehicle.id == vehicle_id)
+    if current_admin.organization_id:
+        vq = vq.filter(Vehicle.organization_id == current_admin.organization_id)
+    vehicle = vq.first()
     if not vehicle or not vehicle.imei:
         return {"points": [], "error": "Vehicle has no IMEI configured"}
 

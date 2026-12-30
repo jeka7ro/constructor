@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import Optional
@@ -107,10 +107,12 @@ def generate_slug(name: str) -> str:
     return slug
 
 @router.post("/demo-signup")
-def create_demo_signup(request: DemoSignupRequest, db: Session = Depends(get_db)):
+def create_demo_signup(request: DemoSignupRequest, http_request: Request, db: Session = Depends(get_db)):
     """
     Create a new tenant organization with a 30-day trial and its primary admin owner.
     """
+    from app.services.rate_limiter import get_client_ip, check_rate_limit
+    check_rate_limit("demo_signup", get_client_ip(http_request), limit=5, window_seconds=3600, detail="Too many signup attempts. Please try again later.")
     if not request.company_name or not request.admin_email or not request.admin_password:
         raise HTTPException(status_code=400, detail="Missing required fields")
 
