@@ -38,19 +38,33 @@ class UserCreate(BaseModel):
     last_name: str = Field(..., min_length=1, max_length=100)
     first_name: str = Field(..., min_length=1, max_length=100)
     role_id: str
-    employee_code: str
-    first_name: str
-    last_name: str
     email: Optional[str] = None
-    role_id: str
     pin: Optional[str] = None
+    password: Optional[str] = None
     contract_path: Optional[str] = None
     id_card_path: Optional[str] = None
     avatar_path: Optional[str] = None
     cnp: Optional[str] = None
+    birth_date: Optional[str] = None
+    birth_place: Optional[str] = None
+    id_card_series: Optional[str] = None
     phone: Optional[str] = None
+    address: Optional[str] = None
+    site_id: Optional[str] = None
+    hourly_rate: Optional[float] = None
     organization_id: Optional[str] = None
     receive_quote_alerts: Optional[bool] = False
+
+    @field_validator('hourly_rate', mode='before')
+    @classmethod
+    def coerce_hourly_rate(cls, v):
+        if v is None or v == '':
+            return None
+        if isinstance(v, str):
+            v = v.strip().replace(',', '.')
+            if not v:
+                return None
+        return float(v)
 
 
 class UserUpdate(BaseModel):
@@ -60,13 +74,31 @@ class UserUpdate(BaseModel):
     email: Optional[str] = None
     role_id: Optional[str] = None
     is_active: Optional[bool] = None
+    password: Optional[str] = None
     contract_path: Optional[str] = None
     id_card_path: Optional[str] = None
     avatar_path: Optional[str] = None
     cnp: Optional[str] = None
+    birth_date: Optional[str] = None
+    birth_place: Optional[str] = None
+    id_card_series: Optional[str] = None
     phone: Optional[str] = None
+    address: Optional[str] = None
+    site_id: Optional[str] = None
+    hourly_rate: Optional[float] = None
     organization_id: Optional[str] = None
     receive_quote_alerts: Optional[bool] = None
+
+    @field_validator('hourly_rate', mode='before')
+    @classmethod
+    def coerce_hourly_rate(cls, v):
+        if v is None or v == '':
+            return None
+        if isinstance(v, str):
+            v = v.strip().replace(',', '.')
+            if not v:
+                return None
+        return float(v)
 
 
 class UserPinReset(BaseModel):
@@ -808,13 +840,26 @@ def create_user(user_data: UserCreate, db: Session = Depends(get_db), current_ad
     # Ensure organization_id is set correctly for the admin creating the user
     org_id_to_use = user_data.organization_id or current_admin.organization_id
     
+    parsed_birth_date = None
+    if user_data.birth_date:
+        try:
+            parsed_birth_date = datetime.strptime(user_data.birth_date, "%Y-%m-%d").date()
+        except (ValueError, TypeError):
+            parsed_birth_date = None
+
     new_user = User(
         organization_id=org_id_to_use,
         employee_code=user_data.employee_code,
         full_name=full_name, role_id=user_data.role_id,
         pin_hash=hash_pin(user_data.pin or "1234"), is_active=True,
         cnp=user_data.cnp,
+        birth_date=parsed_birth_date,
+        birth_place=user_data.birth_place,
+        id_card_series=user_data.id_card_series,
         phone=user_data.phone, email=user_data.email,
+        address=user_data.address,
+        site_id=user_data.site_id if user_data.site_id else None,
+        hourly_rate=user_data.hourly_rate,
         avatar_path=user_data.avatar_path
     )
     db.add(new_user)
@@ -906,8 +951,8 @@ def update_user(user_id: str, user_data: UserUpdate, db: Session = Depends(get_d
                     raise HTTPException(status_code=400, detail="Acest CNP este deja înregistrat pentru alt utilizator.")
             setattr(user, field, val)
 
-    # hourly_rate — handle separately (0.0 is a valid value)
-    if user_data.hourly_rate is not None:
+    # hourly_rate — handle separately (0.0 is a valid value; allow clearing back to None)
+    if 'hourly_rate' in user_data.model_fields_set:
         user.hourly_rate = user_data.hourly_rate
 
     if user_data.site_id is not None:
@@ -1458,7 +1503,7 @@ def anonymize_employee(user_id: str, db: Session = Depends(get_db), admin=Depend
     This replaces personal data with generic info, removes files, and deactivates the user,
     but keeps timesheet records intact for accounting purposes.
     """
-    user = db.query(User).filter(User.id == user_id, User.tenant_id == admin.tenant_id).first()
+    user = db.query(User).filter(User.id == user_id, User.organization_id == admin.organization_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
         

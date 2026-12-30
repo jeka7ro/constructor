@@ -19,7 +19,7 @@ export default function ExpensesManagement() {
     const { t } = useTranslation()
     const tenantFeatures = tenant?.features || []
     const hasSites = tenantFeatures.includes('sites') || tenant?.has_sites === true
-    const currency = tenant?.currency || 'RON'
+    const currency = tenant?.currency || 'EUR'
 
     // Filters
     const [selectedSite, setSelectedSite] = useState('')
@@ -35,7 +35,7 @@ export default function ExpensesManagement() {
         user_id: '',
         category: 'Cheltuieli diverse',
         amount: '',
-        currency: 'RON',
+        currency: 'EUR',
         date: new Date().toISOString().split('T')[0],
         description: '',
         document_url: ''
@@ -107,7 +107,7 @@ export default function ExpensesManagement() {
             setShowModal(false)
             setFormData({
                 site_id: '', user_id: '', category: 'Cheltuieli diverse',
-                amount: '', currency: 'RON', date: new Date().toISOString().split('T')[0],
+                amount: '', currency: 'EUR', date: new Date().toISOString().split('T')[0],
                 description: '', document_url: ''
             })
             loadData()

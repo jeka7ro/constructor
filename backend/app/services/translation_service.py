@@ -178,8 +178,8 @@ def is_client_confirmation_message(text: str) -> bool:
     """
     Detects if an incoming client message (via WhatsApp or confirmation chat)
     is an affirmative confirmation of the scheduled work date / site readiness.
-    Supports French, Dutch, English, and Romanian.
-    Carefully excludes questions or messages containing negations / reschedule requests.
+    Supports French, Dutch, English, and Romanian, including 'K', 'OK', and positive emojis.
+    Carefully excludes questions, abusive messages, or messages containing negations / reschedule requests.
     """
     if not text or not text.strip():
         return False
@@ -188,9 +188,18 @@ def is_client_confirmation_message(text: str) -> bool:
     if '?' in raw:
         return False
 
-    # Direct affirmative emoji message
-    if raw in {'👍', '👍🏻', '👍🏼', '👍🏽', '✅', '☑️', '✔️', '👌', '🙏'}:
-        return True
+    # Never treat abusive/profane messages as confirmations
+    try:
+        from app.services.moderation_service import detect_abusive_message
+        is_abusive, _ = detect_abusive_message(raw)
+        if is_abusive:
+            return False
+    except Exception:
+        pass
+
+    # Positive / affirmative emojis (strip skin-tone modifiers and variation selectors)
+    cleaned_emojis = re.sub(r'[\U0001F3FB-\U0001F3FF\uFE0F\u200D]', '', raw)
+    positive_emojis = ('👍', '✅', '☑', '✔', '👌', '🙏', '🤝', '💯', '🙌', '👏', '💪', '😊', '🙂', '😁', '😄', '❤', '💚', '💙', '🤙', '✌')
 
     import unicodedata
     norm = unicodedata.normalize('NFD', raw.lower())
@@ -206,18 +215,22 @@ def is_client_confirmation_message(text: str) -> bool:
     if re.search(neg_pattern, norm):
         return False
 
-    # Explicit confirmation phrases or short affirmative replies
+    # Direct affirmative emoji-only or emoji-rich short reply
+    if any(em in cleaned_emojis for em in positive_emojis):
+        # Allow any message containing a positive emoji when there are no negations/questions and it isn't a long unrelated paragraph
+        if len(raw) <= 80:
+            return True
+
+    # Explicit confirmation phrases or short affirmative replies (including 'k', 'kk', 'oke', 'top', 'super', 'merci', etc.)
     confirm_pattern = (
         r"\b(je confirme|nous confirmons|confirme|c'est bon|c est bon|d'accord|d accord|dacord|"
-        r"oui|ok|okay|parfait|tres bien|ca marche|entendu|bien recu|chantier est pret|chantier pret|tout est pret|"
-        r"ja|in orde|akkoord|ik bevestig|wij bevestigen|bevestigd|bevestig|prima|goed|klopt|werf is klaar|alles is klaar|"
-        r"yes|i confirm|we confirm|confirmed|confirm|all good|sounds good|site is ready|ready|"
-        r"da|confirm|confirmam|de acord|este gata|santierul este gata)\b"
+        r"oui|ok|oke|oki|okay|k|kk|top|super|nickel|nikel|impec|impeccable|cool|parfait|tres bien|ca marche|entendu|bien recu|"
+        r"chantier est pret|chantier pret|tout est pret|merci|merci beaucoup|"
+        r"ja|in orde|akkoord|ik bevestig|wij bevestigen|bevestigd|bevestig|prima|goed|goed zo|klopt|werf is klaar|alles is klaar|bedankt|dank u|dank je|"
+        r"yes|i confirm|we confirm|confirmed|confirm|all good|sounds good|site is ready|ready|thanks|thank you|"
+        r"da|confirm|confirmam|de acord|este gata|santierul este gata|multumesc|mersi|perfect)\b"
     )
     if re.search(confirm_pattern, norm):
-        return True
-
-    if any(em in raw for em in ('👍', '✅', '☑️', '✔️')):
         return True
 
     return False
@@ -391,7 +404,19 @@ def mark_work_order_reminder_confirmed(wo, db, source: str = "message", detail: 
         now_iso = now_dt.isoformat() + "Z"
 
         prices_dict = dict(wo.prices or {})
-        already_confirmed = bool(prices_dict.get("reminder_confirmed_at"))
+        already_confirmed = bool(
+            prices_dict.get("reminder_confirmed_at")
+            or getattr(wo, "date_confirmed_at", None)
+            or (not getattr(wo, "start_date", None) and getattr(wo, "confirmed_at", None))
+        )
+        repeat_count = int(prices_dict.get("reminder_repeat_confirm_count") or 0)
+        if already_confirmed:
+            repeat_count += 1
+            prices_dict["reminder_repeat_confirm_count"] = repeat_count
+        else:
+            repeat_count = 0
+            prices_dict["reminder_repeat_confirm_count"] = 0
+
         prices_dict["reminder_confirmed_at"] = now_iso
         prices_dict.pop("reminder_issue_type", None)
         prices_dict.pop("reminder_requested_date", None)
@@ -399,7 +424,8 @@ def mark_work_order_reminder_confirmed(wo, db, source: str = "message", detail: 
         wo.prices = prices_dict
         flag_modified(wo, "prices")
 
-        wo.date_confirmed_at = now_dt
+        if getattr(wo, "start_date", None):
+            wo.date_confirmed_at = now_dt
         wo.reschedule_requested = False
 
         hist = list(wo.date_history) if isinstance(wo.date_history, list) else []
@@ -412,8 +438,9 @@ def mark_work_order_reminder_confirmed(wo, db, source: str = "message", detail: 
         wo.date_history = hist
         flag_modified(wo, "date_history")
 
+        date_label = wo.start_date.strftime('%d/%m/%Y') if hasattr(wo.start_date, 'strftime') and wo.start_date else (str(wo.start_date or '').split('T')[0] or '')
+
         if not already_confirmed:
-            date_label = wo.start_date.strftime('%d/%m/%Y') if hasattr(wo.start_date, 'strftime') and wo.start_date else (str(wo.start_date or '').split('T')[0] or '')
             sys_msg = WorkOrderMessage(
                 work_order_id=wo.id,
                 sender="system",
@@ -424,6 +451,10 @@ def mark_work_order_reminder_confirmed(wo, db, source: str = "message", detail: 
 
         db.commit()
 
+        raw_c_lang = (prices_dict.get("reminder_lang") or getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
+        c_lang = raw_c_lang if raw_c_lang in ("fr", "nl", "en", "ro") else "fr"
+        client_phone = getattr(wo, "client_phone", None) or (wo.client.phone if getattr(wo, "client", None) else None)
+
         if not already_confirmed:
             try:
                 from app.services.whatsapp_service import send_admin_date_confirmed_whatsapp, send_chat_text_whatsapp
@@ -432,21 +463,109 @@ def mark_work_order_reminder_confirmed(wo, db, source: str = "message", detail: 
                     confirmation_source=source,
                     client_reply_text=detail
                 )
-                # Send polite auto-acknowledgement to client on WhatsApp when they confirm via WhatsApp
-                client_phone = getattr(wo, "client_phone", None) or (wo.client.phone if getattr(wo, "client", None) else None)
+                # Send polite auto-acknowledgement to client when they confirm via WhatsApp or chat
+                date_part_fr = f" ({date_label})" if date_label else ""
+                date_part_nl = f" ({date_label})" if date_label else ""
+                date_part_en = f" ({date_label})" if date_label else ""
+                date_part_ro = f" ({date_label})" if date_label else ""
+                if c_lang == "nl":
+                    ack_msg = f"✅ Bedankt! Uw uitvoeringsdatum{date_part_nl} is goed bevestigd. U kunt gerust zijn, het team van Davide Chape regelt alles.\n\nMet vriendelijke groet,\nHet Davide Chape Team"
+                elif c_lang == "en":
+                    ack_msg = f"✅ Thank you! Your scheduled date{date_part_en} is confirmed. You can rest assured, the Davide Chape team is taking care of everything.\n\nBest regards,\nThe Davide Chape Team"
+                elif c_lang == "ro":
+                    ack_msg = f"✅ Mulțumim! Data lucrării{date_part_ro} este confirmată. Puteți sta liniștit, echipa Davide Chape se ocupă de tot.\n\nCu stimă,\nEchipa Davide Chape"
+                else:
+                    ack_msg = f"✅ Merci ! Votre date d'intervention{date_part_fr} est bien confirmée. Vous pouvez être tranquille, l'équipe Davide Chape s'occupe de tout.\n\nCordialement,\nL'équipe Davide Chape"
+
+                if source in ("whatsapp", "message", "chat"):
+                    db.add(WorkOrderMessage(
+                        work_order_id=wo.id,
+                        sender="admin",
+                        sender_name="Davide Chape",
+                        message=ack_msg,
+                        is_read_by_admin=True,
+                        translations={"_auto_confirm_ack": True}
+                    ))
+                    db.commit()
                 if source == "whatsapp" and client_phone:
-                    raw_c_lang = (prices_dict.get("reminder_lang") or getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
-                    c_lang = raw_c_lang if raw_c_lang in ("fr", "nl", "en") else "fr"
-                    d_lbl = wo.start_date.strftime('%d/%m/%Y') if hasattr(wo.start_date, 'strftime') and wo.start_date else (str(wo.start_date or '').split('T')[0] or '')
-                    if c_lang == "nl":
-                        ack_msg = f"✅ Bedankt ! Uw uitvoeringsdatum ({d_lbl}) is goed bevestigd.\n\nMet vriendelijke groet,\nHet Davide Chape Team"
-                    elif c_lang == "en":
-                        ack_msg = f"✅ Thank you! Your scheduled date ({d_lbl}) is confirmed.\n\nBest regards,\nThe Davide Chape Team"
-                    else:
-                        ack_msg = f"✅ Merci ! Votre date d'intervention ({d_lbl}) est bien confirmée.\n\nCordialement,\nL'équipe Davide Chape"
                     send_chat_text_whatsapp(client_phone, ack_msg)
             except Exception as wa_err:
                 logger.warning(f"Failed to send admin group date confirmed WhatsApp: {wa_err}")
+        else:
+            # Already confirmed:
+            # - Repeats 1..10 -> reply warmly every time
+            # - Repeat 11 (>10 repeats) -> send block warning + alert Chat group
+            # - Repeat >11 -> stay silent (auto-reply muted)
+            if repeat_count <= 10:
+                try:
+                    from app.services.whatsapp_service import send_chat_text_whatsapp
+                    if c_lang == "nl":
+                        date_seg = f" voor {date_label}" if date_label else ""
+                        reassure_msg = f"✅ Alles is al goed bevestigd{date_seg}! U kunt gerust zijn, het team van Davide Chape regelt alles.\n\nMet vriendelijke groet,\nHet Davide Chape Team"
+                    elif c_lang == "en":
+                        date_seg = f" for {date_label}" if date_label else ""
+                        reassure_msg = f"✅ Everything is already confirmed{date_seg}! You can rest assured, the Davide Chape team is taking care of everything.\n\nBest regards,\nThe Davide Chape Team"
+                    elif c_lang == "ro":
+                        date_seg = f" pentru data de {date_label}" if date_label else ""
+                        reassure_msg = f"✅ Totul este deja confirmat{date_seg}! Puteți sta liniștit, echipa Davide Chape se ocupă de tot.\n\nCu stimă,\nEchipa Davide Chape"
+                    else:
+                        date_seg = f" pour le {date_label}" if date_label else ""
+                        reassure_msg = f"✅ Tout est déjà bien confirmé{date_seg} ! Vous pouvez être tranquille, l'équipe Davide Chape s'occupe de tout.\n\nCordialement,\nL'équipe Davide Chape"
+
+                    if source in ("whatsapp", "message", "chat"):
+                        db.add(WorkOrderMessage(
+                            work_order_id=wo.id,
+                            sender="admin",
+                            sender_name="Davide Chape",
+                            message=reassure_msg,
+                            is_read_by_admin=True,
+                            translations={"_auto_already_confirmed_ack": True}
+                        ))
+                        db.commit()
+                    if source == "whatsapp" and client_phone:
+                        send_chat_text_whatsapp(client_phone, reassure_msg)
+                except Exception as ack2_err:
+                    logger.warning(f"Failed sending already-confirmed reassurance reply: {ack2_err}")
+            elif repeat_count == 11:
+                try:
+                    import os
+                    from app.services.whatsapp_service import send_chat_text_whatsapp, send_admin_client_message_whatsapp
+                    if c_lang == "nl":
+                        warn_msg = "⚠️ Uw afspraak is al bevestigd. Vanwege het grote aantal herhaalde berichten zal uw nummer tijdelijk worden geblokkeerd door ons automatische systeem.\n\nHet Davide Chape Team"
+                    elif c_lang == "en":
+                        warn_msg = "⚠️ Your appointment is already confirmed. Due to the high number of repetitive messages, your number will be temporarily blocked by our automated system.\n\nThe Davide Chape Team"
+                    elif c_lang == "ro":
+                        warn_msg = "⚠️ Lucrarea dvs. este deja confirmată. Din cauza numărului ridicat de mesaje repetitive, numărul dvs. va fi blocat temporar de sistemul nostru automat.\n\nEchipa Davide Chape"
+                    else:
+                        warn_msg = "⚠️ Votre intervention est déjà confirmée. En raison du nombre élevé de messages répétitifs, votre numéro sera temporairement bloqué par notre système automatique.\n\nL'équipe Davide Chape"
+
+                    if source in ("whatsapp", "message", "chat"):
+                        db.add(WorkOrderMessage(
+                            work_order_id=wo.id,
+                            sender="admin",
+                            sender_name="Davide Chape",
+                            message=warn_msg,
+                            is_read_by_admin=True,
+                            translations={"_auto_spam_block_warning": True}
+                        ))
+                        db.commit()
+                    if source == "whatsapp" and client_phone:
+                        send_chat_text_whatsapp(client_phone, warn_msg)
+                    chat_group_id = os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us")
+                    if chat_group_id:
+                        send_admin_client_message_whatsapp(
+                            target_id=chat_group_id,
+                            client_name=getattr(wo, "client_name", None) or "Client",
+                            client_phone=client_phone or "",
+                            message_text=(detail or "Mesaj repetitiv"),
+                            quote_number=getattr(wo, "quote_number", None),
+                            wo_id=wo.id,
+                            token=getattr(wo, "token", None),
+                            client_language=c_lang,
+                            sender_label="🚫 Spam repetitiv (>10 confirmări) — avertisment blocare trimis automat"
+                        )
+                except Exception as warn_err:
+                    logger.warning(f"Failed sending repeat spam block warning: {warn_err}")
 
         return True
     except Exception as e:
@@ -482,6 +601,7 @@ def mark_work_order_reminder_issue(
 
         prices_dict = dict(wo.prices or {}) if isinstance(wo.prices, dict) else {}
         prices_dict.pop("reminder_confirmed_at", None)
+        prices_dict["reminder_repeat_confirm_count"] = 0
         prices_dict["reminder_issue_type"] = issue_type
         prices_dict["reminder_issue_at"] = now_iso
         prices_dict["reminder_issue_message"] = (client_message or "").strip()[:200]
@@ -533,18 +653,20 @@ def mark_work_order_reminder_issue(
         db.add(sys_msg)
         db.commit()
 
-        # 1. Send automatic acknowledgement to the client on WhatsApp
+        # 1. Send automatic acknowledgement to the client (WhatsApp + save in web chat)
         client_phone = getattr(wo, "client_phone", None) or (wo.client.phone if getattr(wo, "client", None) else None)
-        if source == "whatsapp" and client_phone:
+        if source in ("whatsapp", "chat", "message"):
             try:
                 from app.services.whatsapp_service import send_chat_text_whatsapp
                 raw_c_lang = (prices_dict.get("reminder_lang") or getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
-                c_lang = raw_c_lang if raw_c_lang in ("fr", "nl", "en") else "fr"
+                c_lang = raw_c_lang if raw_c_lang in ("fr", "nl", "en", "ro") else "fr"
                 if issue_type == "cancel":
                     if c_lang == "nl":
                         reply_txt = "❌ Uw annuleringsverzoek is goed ontvangen en doorgestuurd naar ons team. Wij nemen zo snel mogelijk contact met u op.\n\nMet vriendelijke groet,\nHet Davide Chape Team"
                     elif c_lang == "en":
                         reply_txt = "❌ Your cancellation request has been received and forwarded to our team. We will contact you shortly.\n\nBest regards,\nThe Davide Chape Team"
+                    elif c_lang == "ro":
+                        reply_txt = "❌ Cererea dvs. de anulare a fost primită și transmisă echipei noastre. Vă vom contacta în cel mai scurt timp.\n\nCu stimă,\nEchipa Davide Chape"
                     else:
                         reply_txt = "❌ Votre demande d'annulation a bien été reçue et transmise à notre équipe. Nous vous recontacterons dans les plus brefs délais.\n\nCordialement,\nL'équipe Davide Chape"
                 else:
@@ -554,12 +676,25 @@ def mark_work_order_reminder_issue(
                     elif c_lang == "en":
                         d_part = f" to {requested_date_display}" if requested_date_display else ""
                         reply_txt = f"📅 Your reschedule request{d_part} has been registered.\n⏳ Please wait for our team's confirmation — we are checking the schedule and will confirm your new date shortly.\n\nBest regards,\nThe Davide Chape Team"
+                    elif c_lang == "ro":
+                        d_part = f" pentru data de {requested_date_display}" if requested_date_display else ""
+                        reply_txt = f"📅 Cererea dvs. de reprogramare{d_part} a fost înregistrată.\n⏳ Vă rugăm să așteptați confirmarea echipei noastre — verificăm programarea și revenim în cel mai scurt timp.\n\nCu stimă,\nEchipa Davide Chape"
                     else:
                         d_part = f" pour le {requested_date_display}" if requested_date_display else ""
                         reply_txt = f"📅 Votre demande de report{d_part} a bien été enregistrée.\n⏳ Veuillez attendre la confirmation de notre équipe — nous vérifions le planning et vous confirmerons la nouvelle date dans les plus brefs délais.\n\nCordialement,\nL'équipe Davide Chape"
-                send_chat_text_whatsapp(client_phone, reply_txt)
+                db.add(WorkOrderMessage(
+                    work_order_id=wo.id,
+                    sender="admin",
+                    sender_name="Davide Chape",
+                    message=reply_txt,
+                    is_read_by_admin=True,
+                    translations={"_auto_reschedule_ack": True}
+                ))
+                db.commit()
+                if source == "whatsapp" and client_phone:
+                    send_chat_text_whatsapp(client_phone, reply_txt)
             except Exception as ack_err:
-                logger.warning(f"Failed sending WhatsApp auto-reply for reminder issue: {ack_err}")
+                logger.warning(f"Failed sending WhatsApp/chat auto-reply for reminder issue: {ack_err}")
 
         # 2. Send clear alert to the company WhatsApp group
         try:

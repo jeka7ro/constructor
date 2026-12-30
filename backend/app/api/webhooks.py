@@ -154,9 +154,9 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                                 flag_modified(reacted_msg, "reactions")
                                 db.commit()
                                 logger.info(f"Updated client WhatsApp reaction '{emoji}' on message {target_wamid}")
-                                if emoji in ("👍", "👍🏻", "👍🏼", "✅", "☑️", "✔️", "👌", "🙏", "❤️"):
+                                if emoji in ("👍", "👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿", "✅", "☑️", "✔️", "👌", "👌🏻", "👌🏼", "👌🏽", "🙏", "🙏🏻", "🙏🏼", "❤️", "🤝", "💯", "🙌", "👏", "💪"):
                                     reacted_wo = db.query(WorkOrder).filter(WorkOrder.id == reacted_msg.work_order_id).first()
-                                    if reacted_wo and isinstance(reacted_wo.prices, dict) and reacted_wo.prices.get("reminder_sent_at") and not reacted_wo.prices.get("reminder_confirmed_at"):
+                                    if reacted_wo and (reacted_wo.start_date or reacted_wo.confirmed_at or (isinstance(reacted_wo.prices, dict) and reacted_wo.prices.get("reminder_sent_at"))):
                                         from app.services.translation_service import mark_work_order_reminder_confirmed
                                         mark_work_order_reminder_confirmed(reacted_wo, db, source="whatsapp", detail=f"Reacție {emoji}")
                         except Exception as err:
@@ -214,6 +214,7 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                             )
                             has_pending_or_active_date = bool(
                                 recent_wo.start_date
+                                or recent_wo.confirmed_at
                                 or (isinstance(recent_wo.prices, dict) and recent_wo.prices.get("reminder_sent_at"))
                             )
                             if has_pending_or_active_date:
@@ -393,6 +394,7 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
             )
             has_pending_or_active_date = bool(
                 recent_wo.start_date
+                or recent_wo.confirmed_at
                 or (isinstance(recent_wo.prices, dict) and recent_wo.prices.get("reminder_sent_at"))
             )
             if has_pending_or_active_date:

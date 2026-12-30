@@ -9,6 +9,15 @@ import LanguageSelector from '../../components/LanguageSelector'
 import HeaderNotifications from '../../components/HeaderNotifications'
 import HeaderDynamicIsland from '../../components/HeaderDynamicIsland'
 import GlobalSearch from '../../components/GlobalSearch'
+import HeaderWeatherPopover, {
+    SevereWeatherPopup,
+    fetchDetailedForecast,
+    detectSevereWeatherAlerts,
+    buildTestSevereWeatherAlerts,
+    getAlertFingerprint,
+    isAlertDismissed,
+    dismissAlertFingerprint
+} from '../../components/HeaderWeatherPopover'
 import {
     LayoutDashboard, Users, Building2, FileText, Settings, LogOut,
     ChevronLeft, Clock, Activity, Bell, ChevronRight, Camera, Sun, Moon, Truck, Package, Briefcase, Shield, HardHat, MessageSquareWarning, BedDouble, Wallet, PackageSearch, AlertTriangle, Megaphone, Globe, Navigation, ClipboardList, CalendarDays, Menu, BarChart3, Calculator, Radio, History, MessageSquare, Search, Mail, MapIcon, HardDrive, Handshake, Maximize2, Minimize2, Cloud, CloudSun, CloudRain, CloudSnow, CloudLightning, RefreshCw
@@ -147,12 +156,33 @@ export default function AdminDashboard() {
             code: 2,
             wind: 14,
             city: 'Bruxelles',
+            lat: 50.8503,
+            lon: 4.3517,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Brussels',
             ts: 0,
         }
     })
+    const weatherTriggerRef = useRef(null)
+    const [weatherPopoverOpen, setWeatherPopoverOpen] = useState(false)
+    const [detailedForecast, setDetailedForecast] = useState(null)
+    const [loadingForecast, setLoadingForecast] = useState(false)
+    const [severeWeatherAlerts, setSevereWeatherAlerts] = useState([])
+    const [showSevereWeatherPopup, setShowSevereWeatherPopup] = useState(false)
 
     const fetchUserLocationWeather = useCallback(async (forceGpsPrompt = false) => {
+        // Hard 15-minute cache guard: never re-fetch on reload/remount when fresh coords + weather exist
+        if (!forceGpsPrompt) {
+            try {
+                const raw = localStorage.getItem('pontaj_user_header_weather_v3')
+                if (raw) {
+                    const parsed = JSON.parse(raw)
+                    if (parsed?.ts && (Date.now() - parsed.ts) < 15 * 60 * 1000 && parsed.lat && parsed.lon && parsed.temp != null) {
+                        return
+                    }
+                }
+            } catch (_) {}
+        }
+
         const mapMetSymbolToWmo = (sym = '') => {
             const s = String(sym).toLowerCase()
             if (s.includes('thunder')) return 95
@@ -203,6 +233,8 @@ export default function AdminDashboard() {
                         code: codeVal,
                         wind: windVal,
                         city,
+                        lat: Number(lat),
+                        lon: Number(lon),
                         timezone: tzVal,
                         ts: Date.now(),
                     }
@@ -707,6 +739,93 @@ export default function AdminDashboard() {
         }))
     }
 
+    const weatherCoordKey = `${Number(userWeather?.lat || 50.8503).toFixed(2)}_${Number(userWeather?.lon || 4.3517).toFixed(2)}`
+
+    // Load detailed 7-day forecast in background (15-min cached + in-flight deduped) & trigger severe outdoor weather popup ONLY for critical hazards
+    const loadDetailedWeather = useCallback(async (force = false) => {
+        const [rLat, rLon] = weatherCoordKey.split('_').map(Number)
+        setLoadingForecast(true)
+        try {
+            const fc = await fetchDetailedForecast(rLat, rLon, force)
+            if (fc) {
+                setDetailedForecast(fc)
+                if (fc.current && fc.current.temp != null) {
+                    setUserWeather((prev) => {
+                        if (!prev) return prev
+                        if (prev.temp === fc.current.temp && prev.code === fc.current.code && prev.wind === fc.current.wind) {
+                            return prev
+                        }
+                        return {
+                            ...prev,
+                            temp: fc.current.temp,
+                            code: fc.current.code,
+                            wind: fc.current.wind,
+                        }
+                    })
+                }
+                const isTestAlertMode = Boolean(new URLSearchParams(window.location.search).get('test_weather_alert'))
+                if (!isTestAlertMode) {
+                    const alerts = detectSevereWeatherAlerts(fc)
+                    setSevereWeatherAlerts(alerts)
+                    if (alerts.length > 0) {
+                        const fp = getAlertFingerprint(alerts)
+                        if (!isAlertDismissed(fp)) {
+                            setShowSevereWeatherPopup(true)
+                        }
+                    } else {
+                        setShowSevereWeatherPopup(false)
+                    }
+                }
+            }
+        } finally {
+            setLoadingForecast(false)
+        }
+    }, [weatherCoordKey])
+
+    useEffect(() => {
+        void loadDetailedWeather(false)
+    }, [loadDetailedWeather])
+
+    // Optional preview trigger (?test_weather_alert=frost|storm|wind|heavy_rain|snow_ice|heat)
+    useEffect(() => {
+        const params = new URLSearchParams(location.search)
+        const testKind = params.get('test_weather_alert')
+        if (!testKind) return
+        const mockAlerts = buildTestSevereWeatherAlerts(testKind === '1' || testKind === 'true' ? 'frost' : testKind)
+        setSevereWeatherAlerts(mockAlerts)
+        setShowSevereWeatherPopup(true)
+    }, [location.search])
+
+    const handleToggleWeatherPopover = () => {
+        const nextOpen = !weatherPopoverOpen
+        setWeatherPopoverOpen(nextOpen)
+        if (nextOpen) {
+            if (showSevereWeatherPopup) {
+                dismissAlertFingerprint(getAlertFingerprint(severeWeatherAlerts))
+                setShowSevereWeatherPopup(false)
+            }
+            if (!detailedForecast) {
+                void loadDetailedWeather(false)
+            }
+        }
+    }
+
+    const handleRefreshWeatherGps = async () => {
+        await fetchUserLocationWeather(true)
+        await loadDetailedWeather(true)
+    }
+
+    const handleDismissSevereWeather = () => {
+        dismissAlertFingerprint(getAlertFingerprint(severeWeatherAlerts))
+        setShowSevereWeatherPopup(false)
+    }
+
+    const handleViewSevereWeatherForecast = () => {
+        dismissAlertFingerprint(getAlertFingerprint(severeWeatherAlerts))
+        setShowSevereWeatherPopup(false)
+        setWeatherPopoverOpen(true)
+    }
+
     const [darkMode, setDarkMode] = useState(() => {
         if (typeof window !== 'undefined') {
             return localStorage.getItem('theme') === 'dark'
@@ -969,12 +1088,28 @@ export default function AdminDashboard() {
                                     <>
                                         <div className="w-[1px] h-7 bg-white/20" />
                                         <button
+                                            ref={weatherTriggerRef}
                                             type="button"
-                                            onClick={() => { void fetchUserLocationWeather(true) }}
-                                            title={`${userWeather.city}: ${userWeather.temp}°C · ${userWeather.wind} km/h (Click pentru actualizare GPS)`}
-                                            className="flex items-center gap-2 text-left cursor-pointer hover:opacity-90 transition-opacity"
+                                            onClick={handleToggleWeatherPopover}
+                                            aria-expanded={weatherPopoverOpen}
+                                            aria-haspopup="dialog"
+                                            title={`${userWeather.city}: ${userWeather.temp}°C · ${userWeather.wind} km/h — ${t('weather_apple.click_forecast', 'Cliquer pour les prévisions détaillées (7 jours)')}`}
+                                            className={`relative flex items-center gap-2 text-left cursor-pointer px-2 py-1 -mx-2 rounded-xl transition-all ${
+                                                weatherPopoverOpen
+                                                    ? 'bg-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]'
+                                                    : 'hover:bg-white/12'
+                                            }`}
                                         >
-                                            <WeatherIcon className={`w-5 h-5 shrink-0 ${iconColor}`} />
+                                            <div className="relative shrink-0">
+                                                <WeatherIcon className={`w-5 h-5 shrink-0 ${iconColor}`} />
+                                                {severeWeatherAlerts.length > 0 && (
+                                                    <span
+                                                        className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white/90 ${
+                                                            severeWeatherAlerts[0].severity === 'danger' ? 'bg-rose-500 animate-pulse' : 'bg-amber-400'
+                                                        }`}
+                                                    />
+                                                )}
+                                            </div>
                                             <div className="flex flex-col justify-center leading-tight tabular-nums">
                                                 <span className="text-[15px] font-black tracking-tight text-white">
                                                     {userWeather.temp}°C
@@ -1397,6 +1532,26 @@ export default function AdminDashboard() {
                 isOpen={showGlobalSearch} 
                 onClose={() => setShowGlobalSearch(false)} 
             />
+
+            <HeaderWeatherPopover
+                open={weatherPopoverOpen}
+                anchorRef={weatherTriggerRef}
+                city={userWeather?.city}
+                forecast={detailedForecast}
+                alerts={severeWeatherAlerts}
+                loading={loadingForecast}
+                onClose={() => setWeatherPopoverOpen(false)}
+                onRefreshGps={handleRefreshWeatherGps}
+            />
+
+            {showSevereWeatherPopup && !weatherPopoverOpen && (
+                <SevereWeatherPopup
+                    alerts={severeWeatherAlerts}
+                    city={userWeather?.city}
+                    onViewForecast={handleViewSevereWeatherForecast}
+                    onDismiss={handleDismissSevereWeather}
+                />
+            )}
         </div>
     )
 }

@@ -1,5 +1,50 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-30 09:15 — Apple Weather Popover (24h + 7 zile) & Avertizări Vreme Severă (`HeaderWeatherPopover.jsx`, `AdminDashboard.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Creat `frontend/src/components/HeaderWeatherPopover.jsx` conform Apple HIG (`popovers.md`, `liquid-glass.md`, `apple-tahoe-tenant-design`):
+    - **Popover Regular Liquid Glass** ancorat sub pastila de vreme din header pe desktop/iPad (`createPortal`, `z-[99999]`, suprafețe neutre Light/Dark, `--tenant-accent`, închidere la click în afară / `Esc`) și **Bottom Sheet** adaptiv pe mobil (`< 640px`).
+    - Conținut stil Apple Weather: antet Hero (oraș + refresh GPS + temperatură + Max/Min), prognoză pe ore (24h), prognoză pe **7 zile cu bare termice proporționale** (expandabile pe click pentru vânt/rafale/ploaie/răsărit-apus) și carduri Inset Grouped 2×2 (resimțită, vânt, umiditate, soare/ploaie).
+    - **Motor avertizări vreme severă (`SevereWeatherPopup`):** declanșează popup flotant Apple HIG *doar* pentru pericole majore la lucrul afară în următoarele 48h (îngheț ≤ 0°C / ≤ -1°C, furtună/grindină, ninsoare abundentă/polei, rafale ≥ 65 km/h, ploaie torențială ≥ 20 mm, caniculă ≥ 33°C), deduplicat zilnic per alertă în `localStorage` + bulină de semnalizare pe iconița de vreme din header.
+  - Integrat în `frontend/src/pages/admin/AdminDashboard.jsx` (salvează `lat/lon`, cache strict 15 min în `localStorage`, deduplicare in-flight, backoff 10 min la eroare/429, fallback MET Norway, zero apeluri la backend, preview `?test_weather_alert=...`) și tradus complet în toate cele 5 limbi (`ro`, `fr`, `en`, `nl`, `de`).
+- **Fișiere:** `frontend/src/components/HeaderWeatherPopover.jsx`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/i18n/{ro,fr,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + unit test alerte severe + Playwright PASS.
+
+### 2026-12-30 08:56 — Fix crash 500 `Save failed` pe Angajați/Utilizatori + audit global scheme Pydantic/ORM & curățare `RON/Lei` și traduceri (`admin_users.py`, `EmployeesManagement.jsx`, `ExpensesManagement.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_users.py`: adăugate toate cele 7 câmpuri lipsă din `UserUpdate` (`hourly_rate`, `site_id`, `birth_date`, `password`, `birth_place`, `id_card_series`, `address`) + validare Pydantic rezilientă la `""` și `,` pe `hourly_rate` (repară crash-ul 500 `AttributeError` la orice editare de angajat/utilizator); completat `UserCreate` & `create_user()` cu aceleași câmpuri (și scoase 4 câmpuri dublate); reparat crash-ul 500 din `anonymize_employee()` (`User.tenant_id` → `User.organization_id`).
+  - Audit AST pe întreg backend-ul (`backend/app/api/*.py` & `services/*.py`): **0** mismatch-uri Pydantic `AttributeError` și **0** mismatch-uri directe ORM rămase.
+  - `frontend/src/pages/admin/EmployeesManagement.jsx` & `ExpensesManagement.jsx`: curățat `hourly_rate: ''` la creare angajat, schimbat moneda implicită din `RON` → `EUR` și `Lei/h` → `€/h`.
+  - `frontend/src/i18n/{ro,fr,en,nl,de}.json`: curățat complet mixul de limbi din `employees`, `users_modal`, `users.errors`, `users.success`, `users.hourly_rate` (`Edit Employee` / `Série et Numéro CI` / `Save failed` / `Tarif Orar (Lei/h)` → traduceri 100% curate pe fiecare limbă, `0` referințe `Lei`/`RON`).
+- **Fișiere:** `backend/app/api/admin_users.py`, `frontend/src/pages/admin/EmployeesManagement.jsx`, `frontend/src/pages/admin/ExpensesManagement.jsx`, `frontend/src/i18n/{ro,fr,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** AST backend 0 erori + Pydantic unit test + `npm run build` + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
+### 2026-12-30 08:40 — Guard atenționare neconcordanță dată la trimitere confirmare + reprogramare directă din calendar (`DateMismatchGuardModal.jsx`, `ShortWorksCalendar.jsx`, `WorkOrderDetail.jsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Creat `frontend/src/components/DateMismatchGuardModal.jsx` (`createPortal`, `z-[999999]`, `getReminderDateMismatch` + `parseFlexDate` compatibil ISO / `DD.MM.YYYY` / `DD/MM/YYYY`): compară data planificată curentă cu data solicitată de client (`reschedule_requested_date` / `prices.reminder_requested_date`).
+  - Integrat în ambele puncte de trimitere confirmare/reminder (`frontend/src/components/ShortWorksCalendar.jsx` și `frontend/src/pages/admin/WorkOrderDetail.jsx`):
+    - **Direct în chenarul roșu** de reprogramare din modalul de reminder: selector de dată pre-completat cu data dorită de client + buton `📅 Reprogramează` (mută instant lucrarea în backend & calendar și actualizează mesajul cu noua dată).
+    - **Guard de siguranță** dacă adminul apasă `Trimite reminderul` fără să fi reprogramat: modal de confirmare cu opțiunile **Reprogramează** sau **Trimite oricum** pe data veche.
+  - Curățat emoji-ul dublat `⚠️` din bannerul de reprogramare, corectat `Rappel & Confirmare` → `Reminder & Confirmare` în `ro.json` și adăugate traduceri complete în toate cele 5 limbi (`ro`, `fr`, `en`, `nl`, `de`).
+- **Fișiere:** `frontend/src/components/DateMismatchGuardModal.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{ro,fr,en,nl,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` + `run_prepush_audit.py` (🟢 VERDE) + 5/5 unit assertions `getReminderDateMismatch` + Playwright E2E read-only (`0` POST-uri scăpate, calendar pre-completat `2027-01-07`, `0px` overflow pe `375px`, `0` erori consolă) PASS.
+
+### 2026-12-30 08:23 — Recunoaștere `K` + emoji-uri + răspuns automat calm când lucrarea e deja confirmată (`translation_service.py`, `webhooks.py`, `public_work_orders.py`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/translation_service.py`: extins `is_client_confirmation_message` să recunoască `K`, `KK`, `Ok`, `Oké`, `Top`, `Super`, `Merci`, `Bedankt`, `Thanks` și toate emoji-urile afirmative (`👍`, `👌`, `✅`, `🙏`, `🤝`, `💯`, `🙌`, `👏`, `💪`, `😊`, `❤️`, inclusiv cu tonuri de piele), excluzând strict întrebările (`?`), negațiile și mesajele agresive.
+  - În `mark_work_order_reminder_confirmed`: dacă lucrarea/data este **deja confirmată** și clientul mai scrie `Ok` / `K` / emoji, răspunde de fiecare dată cu mesajul liniștitor în limba clientului (FR / NL / EN / RO) până la 10 repetări; la peste 10 repetări trimite avertisment că numărul va fi blocat temporar + alertă în `Chat - Davide Chape`, apoi trece pe tăcere; în `mark_work_order_reminder_issue` răspunsul de reprogramare/anulare se salvează și în chat-ul web.
+  - `backend/app/api/webhooks.py` & `backend/app/api/public_work_orders.py`: activată verificarea și pentru lucrări cu deviz deja confirmat (`wo.confirmed_at`) și reacții WhatsApp extinse.
+- **Fișiere:** `backend/app/services/translation_service.py`, `backend/app/api/webhooks.py`, `backend/app/api/public_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** test unitar 22 cazuri (pozitive + negative + mock deja-confirmat) + `run_prepush_audit.py` (🟢 VERDE) PASS.
+
 ### 2026-12-29 20:35 — 5 Carduri KPI Smart combinate pe Bază de Calcul (`InvoicingManagement.jsx`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

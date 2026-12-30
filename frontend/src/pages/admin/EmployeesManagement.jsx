@@ -273,7 +273,7 @@ export default function EmployeesManagement() {
             } else {
                 // Clean empty strings to null for optional fields
                 const cleanData = { ...formData }
-                const optionalFields = ['birth_date', 'cnp', 'birth_place', 'id_card_series', 'phone', 'email', 'address', 'avatar_path']
+                const optionalFields = ['birth_date', 'cnp', 'birth_place', 'id_card_series', 'phone', 'email', 'address', 'avatar_path', 'hourly_rate']
                 optionalFields.forEach(f => { if (cleanData[f] === '') cleanData[f] = null })
                 const resp = await api.post('/admin/users/', cleanData)
                 savedUser = resp.data
@@ -939,7 +939,7 @@ export default function EmployeesManagement() {
                                 {/* Hourly Rate */}
                                 <div>
                                     <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1.5">
-                                        {t('employees.hourly_rate', 'Tarif Orar (Lei/h)')} <span className="normal-case font-normal">{t('employees.confidential', 'confidential')}</span>
+                                        {t('employees.hourly_rate', 'Taux horaire (€/h)')} <span className="normal-case font-normal">{t('employees.confidential', 'confidentiel')}</span>
                                     </label>
                                     <input
                                         type="number"

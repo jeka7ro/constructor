@@ -10,6 +10,7 @@ import { useUIStore } from '../store/uiStore';
 import { useTenantStore } from '../store/tenantStore';
 import api from '../lib/api';
 import WeatherWidget from './WeatherWidget';
+import DateMismatchGuardModal, { getReminderDateMismatch, parseFlexDate } from './DateMismatchGuardModal';
 import { evaluateTeamDaySchedule, estimateSingleOrderDuration, DEFAULT_TRUCK_SCHEDULE, formatEstimatedEndClock, parseHHMMToMinutes } from '../utils/workDurationEstimator';
 
 const PUBLIC_HOLIDAYS_BE = [
@@ -176,6 +177,9 @@ export default function ShortWorksCalendar({
     const [reminderMode, setReminderMode] = useState('reminder'); // 'reminder' | 'live_track'
     const [reminderText, setReminderText] = useState('');
     const [sendingReminder, setSendingReminder] = useState(false);
+    const [dateMismatchGuard, setDateMismatchGuard] = useState(null);
+    const [reschedulingFromGuard, setReschedulingFromGuard] = useState(false);
+    const [quickRescheduleDate, setQuickRescheduleDate] = useState('');
     const [togglingConfirm, setTogglingConfirm] = useState(false);
     const [remindedOrderIds, setRemindedOrderIds] = useState(new Set());
     const [remindedChannelsById, setRemindedChannelsById] = useState({});
@@ -422,10 +426,13 @@ export default function ShortWorksCalendar({
         setReminderLang(initLang);
         setReminderMode(initMode);
         setReminderText(initMode === 'live_track' ? buildLiveTrackMessage(wo, initLang) : buildReminderMessage(wo, initLang));
+        const reqIso = parseFlexDate(wo.prices?.reminder_requested_date || wo.reschedule_requested_date).iso;
+        const curIso = parseFlexDate(wo.start_date || wo.deadline_date).iso;
+        setQuickRescheduleDate(reqIso || curIso || '');
         setReminderModalOrder(wo);
     };
 
-    const handleSendReminder = async () => {
+    const executeSendReminder = async () => {
         if (!reminderModalOrder || !reminderText.trim() || sendingReminder) return;
         setSendingReminder(true);
         try {
@@ -463,6 +470,83 @@ export default function ShortWorksCalendar({
             );
         } finally {
             setSendingReminder(false);
+        }
+    };
+
+    const handleSendReminder = async () => {
+        if (!reminderModalOrder || !reminderText.trim() || sendingReminder) return;
+        if (reminderMode !== 'live_track') {
+            const mm = getReminderDateMismatch(reminderModalOrder);
+            if (mm.hasMismatch) {
+                setDateMismatchGuard(mm);
+                return;
+            }
+        }
+        await executeSendReminder();
+    };
+
+    const handleRescheduleFromGuard = async (newDateIso) => {
+        if (!reminderModalOrder || !newDateIso || reschedulingFromGuard) return;
+        setReschedulingFromGuard(true);
+        try {
+            const targetTime = reminderModalOrder.start_time || '08:00';
+            const res = await apiClient.put(`${apiBasePath}/${reminderModalOrder.id}`, {
+                start_date: newDateIso,
+                deadline_date: newDateIso,
+                start_time: targetTime,
+                send_notification: false,
+            });
+            const cleanedPrices = { ...(reminderModalOrder.prices || {}) };
+            delete cleanedPrices.reminder_issue_type;
+            delete cleanedPrices.reminder_issue_at;
+            delete cleanedPrices.reminder_issue_message;
+            delete cleanedPrices.reminder_requested_date;
+
+            const updatedWo = {
+                ...reminderModalOrder,
+                ...(res?.data && typeof res.data === 'object' ? res.data : {}),
+                start_date: newDateIso,
+                deadline_date: newDateIso,
+                start_time: targetTime,
+                reschedule_requested: false,
+                reschedule_requested_date: null,
+                prices: res?.data?.prices || cleanedPrices,
+            };
+
+            setConfirmedOrderIds(prev => {
+                const next = new Set(prev);
+                next.delete(reminderModalOrder.id);
+                return next;
+            });
+            setRemindedOrderIds(prev => {
+                const next = new Set(prev);
+                next.delete(reminderModalOrder.id);
+                return next;
+            });
+
+            if (onOrderRescheduled) {
+                onOrderRescheduled(reminderModalOrder.id, newDateIso, targetTime, false, undefined, res?.data);
+            }
+
+            setReminderModalOrder(updatedWo);
+            setReminderText(
+                reminderMode === 'live_track'
+                    ? buildLiveTrackMessage(updatedWo, reminderLang)
+                    : buildReminderMessage(updatedWo, reminderLang)
+            );
+            setDateMismatchGuard(null);
+            showToast(
+                t('planning.date_mismatch_moved_success', 'Chantier déplacé ! Le message a été mis à jour avec la nouvelle date.'),
+                'success'
+            );
+        } catch (err) {
+            console.error('Failed to reschedule from mismatch guard:', err);
+            showToast(
+                err?.response?.data?.detail || t('common.error', 'Erreur lors de la mise à jour.'),
+                'error'
+            );
+        } finally {
+            setReschedulingFromGuard(false);
         }
     };
 
@@ -2863,9 +2947,9 @@ export default function ShortWorksCalendar({
                                                 )}
                                                 <span className="text-[11.5px] font-bold leading-snug">
                                                     {issueType === 'cancel'
-                                                        ? t('planning.status_cancel_banner', '🚨 Clientul a cerut ANULAREA lucrării!')
+                                                        ? t('planning.status_cancel_banner', "Le client demande l'ANNULATION du chantier !")
                                                         : issueType === 'reschedule'
-                                                            ? `${t('planning.status_reschedule_banner', '⚠️ Clientul cere REPROGRAMARE')}${requestedDate ? ` ➔ ${requestedDate}` : ''}`
+                                                            ? `${t('planning.status_reschedule_banner', 'Le client demande un REPORT')}${requestedDate ? ` → ${requestedDate}` : ''}`
                                                             : isConfirmed
                                                                 ? t('planning.status_confirmed_banner', 'Confirmé par le client ✓✓')
                                                                 : isSent
@@ -2891,6 +2975,30 @@ export default function ShortWorksCalendar({
                                         {issueType && issueMessage && (
                                             <div className="text-[11px] font-semibold text-rose-800 dark:text-rose-300 bg-white/70 dark:bg-slate-900/60 px-2.5 py-1.5 rounded-lg border border-rose-500/20">
                                                 💬 "{issueMessage}"
+                                            </div>
+                                        )}
+                                        {issueType === 'reschedule' && (
+                                            <div className="flex items-center gap-1.5 pt-1">
+                                                <input
+                                                    type="date"
+                                                    value={quickRescheduleDate}
+                                                    onChange={(e) => setQuickRescheduleDate(e.target.value)}
+                                                    disabled={reschedulingFromGuard}
+                                                    className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-300/90 dark:border-rose-700/70 text-[13px] font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]/40 tabular-nums"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    disabled={reschedulingFromGuard || !quickRescheduleDate}
+                                                    onClick={() => handleRescheduleFromGuard(quickRescheduleDate)}
+                                                    className="h-9 px-3 rounded-lg bg-[color:var(--tenant-bg)] hover:brightness-95 disabled:opacity-50 text-[color:var(--tenant-accent-fg,#ffffff)] text-[12px] font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+                                                >
+                                                    {reschedulingFromGuard ? (
+                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                    ) : (
+                                                        <CalendarIcon className="w-3.5 h-3.5 shrink-0" />
+                                                    )}
+                                                    <span>{t('planning.date_mismatch_move_btn', 'Reprogrammer')}</span>
+                                                </button>
                                             </div>
                                         )}
                                     </div>
@@ -3027,6 +3135,18 @@ export default function ShortWorksCalendar({
                 </div>,
                 document.body
             )}
+            <DateMismatchGuardModal
+                open={Boolean(dateMismatchGuard)}
+                wo={reminderModalOrder}
+                mismatch={dateMismatchGuard}
+                busy={sendingReminder || reschedulingFromGuard}
+                onCancel={() => setDateMismatchGuard(null)}
+                onSendAnyway={async () => {
+                    setDateMismatchGuard(null);
+                    await executeSendReminder();
+                }}
+                onReschedule={handleRescheduleFromGuard}
+            />
         </div>
         </div>
         </div>

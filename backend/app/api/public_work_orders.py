@@ -901,7 +901,7 @@ def post_public_work_order_message(
             mark_work_order_reminder_confirmed,
             mark_work_order_reminder_issue,
         )
-        has_date_or_reminder = bool(wo.start_date or (isinstance(wo.prices, dict) and wo.prices.get("reminder_sent_at")))
+        has_date_or_reminder = bool(wo.start_date or wo.confirmed_at or (isinstance(wo.prices, dict) and wo.prices.get("reminder_sent_at")))
         if has_date_or_reminder:
             parsed = parse_client_reminder_reply(payload.message, ref_date=wo.start_date)
             if parsed["intent"] == "confirm":

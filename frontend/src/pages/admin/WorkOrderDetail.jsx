@@ -8,7 +8,7 @@ import { SAND_STATIONS } from '../../data/sandStations'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import {
     ChevronLeft, ClipboardList, MapPin, User, Calendar, Clock,
-    Package, Camera, Edit2, Timer, AlertCircle, FileText,
+    Package, Camera, Edit2, Timer, AlertCircle, AlertTriangle, FileText,
     Navigation, Send, Play, Ban, CheckCircle, CheckCircle2,
     Circle, Users, Wrench, BarChart2, ExternalLink, Activity, Paperclip, ImageIcon, Download, Share2, Layers, X, Calculator, CalendarDays, Trash2, Link, RefreshCw, ChevronRight, XCircle, Building2, MessageSquare, EyeOff, Globe, Eye, Mail, Smile, Copy, Check, CheckCheck, ShieldCheck, Plus, Loader2, Truck
 } from 'lucide-react'
@@ -27,6 +27,7 @@ import HourlyWeather from '../../components/HourlyWeather'
 import StreetViewPhotos from '../../components/StreetViewPhotos'
 import AddressAutocomplete from '../../components/AddressAutocomplete'
 import PricingAuditModal from '../../components/PricingAuditModal'
+import DateMismatchGuardModal, { getReminderDateMismatch, parseFlexDate } from '../../components/DateMismatchGuardModal'
 
 // ─── Status config ─────────────────────────────────────────────────────────────
 const getStatusConfig = (t) => ({
@@ -393,6 +394,9 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
     const [reminderMode, setReminderMode] = useState('reminder') // 'reminder' | 'live_track'
     const [reminderText, setReminderText] = useState('')
     const [sendingReminder, setSendingReminder] = useState(false)
+    const [dateMismatchGuard, setDateMismatchGuard] = useState(null)
+    const [reschedulingFromGuard, setReschedulingFromGuard] = useState(false)
+    const [quickRescheduleDate, setQuickRescheduleDate] = useState('')
     const [togglingConfirm, setTogglingConfirm] = useState(false)
 
     const { currentDateHist, lastDateChangeTs } = (() => {
@@ -578,10 +582,13 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
         setReminderLang(initLang)
         setReminderMode(initMode)
         setReminderText(initMode === 'live_track' ? buildLiveTrackMessage(wo, initLang) : buildReminderMessage(wo, initLang))
+        const reqIso = parseFlexDate(wo.prices?.reminder_requested_date || wo.reschedule_requested_date).iso
+        const curIso = parseFlexDate(wo.start_date || wo.deadline_date).iso
+        setQuickRescheduleDate(reqIso || curIso || '')
         setShowReminderModal(true)
     }
 
-    const handleSendReminder = async () => {
+    const executeSendReminder = async () => {
         if (!wo || !reminderText.trim() || sendingReminder) return
         setSendingReminder(true)
         try {
@@ -614,6 +621,64 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
             showToast(err?.response?.data?.detail || t('planning.reminder_sent_error', "Erreur lors de l'envoi du rappel."), 'error')
         } finally {
             setSendingReminder(false)
+        }
+    }
+
+    const handleSendReminder = async () => {
+        if (!wo || !reminderText.trim() || sendingReminder) return
+        if (reminderMode !== 'live_track') {
+            const mm = getReminderDateMismatch(wo)
+            if (mm.hasMismatch) {
+                setDateMismatchGuard(mm)
+                return
+            }
+        }
+        await executeSendReminder()
+    }
+
+    const handleRescheduleFromGuard = async (newDateIso) => {
+        if (!wo || !newDateIso || reschedulingFromGuard) return
+        setReschedulingFromGuard(true)
+        try {
+            const targetTime = wo.start_time || '08:00'
+            const res = await api.put(`/admin/work-orders/${wo.id}`, {
+                start_date: newDateIso,
+                deadline_date: newDateIso,
+                start_time: targetTime,
+                send_notification: false,
+            })
+            const cleanedPrices = { ...(wo.prices || {}) }
+            delete cleanedPrices.reminder_issue_type
+            delete cleanedPrices.reminder_issue_at
+            delete cleanedPrices.reminder_issue_message
+            delete cleanedPrices.reminder_requested_date
+
+            const updatedWo = {
+                ...wo,
+                ...(res?.data && typeof res.data === 'object' ? res.data : {}),
+                start_date: newDateIso,
+                deadline_date: newDateIso,
+                start_time: targetTime,
+                reschedule_requested: false,
+                reschedule_requested_date: null,
+                prices: res?.data?.prices || cleanedPrices,
+            }
+            setWo(updatedWo)
+            setReminderText(
+                reminderMode === 'live_track'
+                    ? buildLiveTrackMessage(updatedWo, reminderLang)
+                    : buildReminderMessage(updatedWo, reminderLang)
+            )
+            setDateMismatchGuard(null)
+            showToast(
+                t('planning.date_mismatch_moved_success', 'Chantier déplacé ! Le message a été mis à jour avec la nouvelle date.'),
+                'success'
+            )
+        } catch (err) {
+            console.error('Failed to reschedule from mismatch guard:', err)
+            showToast(err?.response?.data?.detail || t('common.error', 'Erreur lors de la mise à jour.'), 'error')
+        } finally {
+            setReschedulingFromGuard(false)
         }
     }
 
@@ -5531,43 +5596,82 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                             )}
 
                             {/* Live Status Banner + Manual Confirmation Toggle */}
-                            <div className={`mt-3.5 p-2.5 rounded-[12px] border flex items-center justify-between gap-2 ${
-                                isReminderConfirmed
-                                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-900 dark:text-emerald-200'
-                                    : isReminderSent
-                                        ? 'bg-sky-500/15 border-sky-500/30 text-sky-900 dark:text-sky-200'
-                                        : 'bg-slate-100 dark:bg-slate-900/70 border-slate-200/90 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            <div className={`mt-3.5 p-2.5 rounded-[12px] border flex flex-col gap-1.5 ${
+                                reminderIssueType
+                                    ? 'bg-rose-500/15 border-rose-500/35 text-rose-900 dark:text-rose-200'
+                                    : isReminderConfirmed
+                                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-900 dark:text-emerald-200'
+                                        : isReminderSent
+                                            ? 'bg-sky-500/15 border-sky-500/30 text-sky-900 dark:text-sky-200'
+                                            : 'bg-slate-100 dark:bg-slate-900/70 border-slate-200/90 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                             }`}>
-                                <div className="flex items-center gap-2 min-w-0">
-                                    {isReminderConfirmed ? (
-                                        <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 stroke-[2.6]" />
-                                    ) : isReminderSent ? (
-                                        <Send className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                                    ) : (
-                                        <Clock className="w-4 h-4 text-slate-400 shrink-0" />
-                                    )}
-                                    <span className="text-[11.5px] font-bold leading-snug">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        {reminderIssueType ? (
+                                            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 stroke-[2.6]" />
+                                        ) : isReminderConfirmed ? (
+                                            <CheckCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 stroke-[2.6]" />
+                                        ) : isReminderSent ? (
+                                            <Send className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                                        ) : (
+                                            <Clock className="w-4 h-4 text-slate-400 shrink-0" />
+                                        )}
+                                        <span className="text-[11.5px] font-bold leading-snug">
+                                            {reminderIssueType === 'cancel'
+                                                ? t('planning.status_cancel_banner', "Le client demande l'ANNULATION du chantier !")
+                                                : reminderIssueType === 'reschedule'
+                                                    ? `${t('planning.status_reschedule_banner', 'Le client demande un REPORT')}${reminderRequestedDate ? ` → ${reminderRequestedDate}` : ''}`
+                                                    : isReminderConfirmed
+                                                        ? t('planning.status_confirmed_banner', 'Confirmé par le client ✓✓')
+                                                        : isReminderSent
+                                                            ? t('planning.status_sent_banner', 'Rappel envoyé — en attente de confirmation')
+                                                            : t('planning.status_not_sent_banner', 'Rappel non envoyé')}
+                                        </span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={togglingConfirm}
+                                        onClick={() => handleToggleReminderConfirm(!isReminderConfirmed)}
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer border ${
+                                            isReminderConfirmed
+                                                ? 'bg-white/90 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border-slate-300/80'
+                                                : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                                        }`}
+                                    >
                                         {isReminderConfirmed
-                                            ? t('planning.status_confirmed_banner', 'Confirmé par le client ✓✓')
-                                            : isReminderSent
-                                                ? t('planning.status_sent_banner', 'Rappel envoyé — en attente de confirmation')
-                                                : t('planning.status_not_sent_banner', 'Rappel non envoyé')}
-                                    </span>
+                                            ? t('planning.unmark_confirmed_btn', 'Annuler')
+                                            : t('planning.mark_confirmed_btn', '✓✓ Marquer confirmé')}
+                                    </button>
                                 </div>
-                                <button
-                                    type="button"
-                                    disabled={togglingConfirm}
-                                    onClick={() => handleToggleReminderConfirm(!isReminderConfirmed)}
-                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all shrink-0 cursor-pointer border ${
-                                        isReminderConfirmed
-                                            ? 'bg-white/90 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border-slate-300/80'
-                                            : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 shadow-2xs'
-                                    }`}
-                                >
-                                    {isReminderConfirmed
-                                        ? t('planning.unmark_confirmed_btn', 'Annuler')
-                                        : t('planning.mark_confirmed_btn', '✓✓ Marquer confirmé')}
-                                </button>
+                                {reminderIssueType && reminderIssueMessage && (
+                                    <div className="text-[11px] font-semibold text-rose-800 dark:text-rose-300 bg-white/70 dark:bg-slate-900/60 px-2.5 py-1.5 rounded-lg border border-rose-500/20">
+                                        💬 "{reminderIssueMessage}"
+                                    </div>
+                                )}
+                                {reminderIssueType === 'reschedule' && (
+                                    <div className="flex items-center gap-1.5 pt-1">
+                                        <input
+                                            type="date"
+                                            value={quickRescheduleDate}
+                                            onChange={(e) => setQuickRescheduleDate(e.target.value)}
+                                            disabled={reschedulingFromGuard}
+                                            className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-300/90 dark:border-rose-700/70 text-[13px] font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]/40 tabular-nums"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={reschedulingFromGuard || !quickRescheduleDate}
+                                            onClick={() => handleRescheduleFromGuard(quickRescheduleDate)}
+                                            className="h-9 px-3 rounded-lg bg-[color:var(--tenant-bg)] hover:brightness-95 disabled:opacity-50 text-[color:var(--tenant-accent-fg,#ffffff)] text-[12px] font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+                                        >
+                                            {reschedulingFromGuard ? (
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                                            )}
+                                            <span>{t('planning.date_mismatch_move_btn', 'Reprogrammer')}</span>
+                                        </button>
+                                    </div>
+                                )}
                             </div>
 
                             {/* Mode Switcher: Reminder vs Live Truck Position (Uber-style dedicated page) */}
@@ -5698,6 +5802,19 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 </div>,
                 document.body
             )}
+
+            <DateMismatchGuardModal
+                open={Boolean(dateMismatchGuard)}
+                wo={wo}
+                mismatch={dateMismatchGuard}
+                busy={sendingReminder || reschedulingFromGuard}
+                onCancel={() => setDateMismatchGuard(null)}
+                onSendAnyway={async () => {
+                    setDateMismatchGuard(null)
+                    await executeSendReminder()
+                }}
+                onReschedule={handleRescheduleFromGuard}
+            />
 
         </div>
     );
