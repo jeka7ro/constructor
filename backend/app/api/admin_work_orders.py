@@ -357,6 +357,7 @@ def _serialize_audit_mode(wo) -> dict:
         "proforma_data": wo.proforma_data,
         "quote_number": wo.quote_number,
         "invoice_number": wo.invoice_number,
+        "site_logistics": (wo.prices or {}).get("site_logistics") if isinstance(wo.prices, dict) else None,
         "source_system": wo.source_system
     }
 
@@ -525,6 +526,7 @@ def _serialize_slim(wo: WorkOrder, partner_colors: dict = None) -> dict:
         "is_invoiced": bool(wo.is_invoiced),
         "quote_number": wo.quote_number,
         "invoice_number": wo.invoice_number,
+        "site_logistics": (wo.prices or {}).get("site_logistics") if isinstance(wo.prices, dict) else None,
         "estimated_price": wo.estimated_price,
         "computed_total": None,  # nu se calculeaza in slim mode
         "documents": [],
@@ -910,6 +912,7 @@ def _serialize(wo: WorkOrder, db: Session = None, force_recalc: bool = False, pa
         "ai_sand_kg": getattr(wo, "ai_sand_kg", None),
         "ai_cement_kg": getattr(wo, "ai_cement_kg", None),
         "bremat_data": wo_prices.get("bremat_data") if isinstance(wo_prices, dict) else None,
+        "site_logistics": wo_prices.get("site_logistics") if isinstance(wo_prices, dict) else None,
         "status": wo.status,
         "duration_days": getattr(wo, "duration_days", 1),
         "prices": wo_prices,
@@ -2191,7 +2194,7 @@ def update_work_order(
     _quote_meta_keys = (
         "quote_unsent_changes", "quote_modified_at", "quote_modified_by",
         "quote_last_sent_at", "quote_last_sent_by", "quote_last_sent_channels",
-        "quote_last_sent_was_update"
+        "quote_last_sent_was_update", "site_logistics", "bremat_data"
     )
     def _strip_non_quote_price_keys(d):
         if not isinstance(d, dict):
@@ -2199,7 +2202,7 @@ def update_work_order(
         return {
             k: v for k, v in d.items()
             if not str(k).startswith(("reminder_", "quote_", "_modified_", "actual_"))
-            and k not in ("invoice",)
+            and k not in ("invoice", "site_logistics", "bremat_data")
         }
 
     if isinstance(wo.prices, dict):
@@ -4809,6 +4812,43 @@ async def resend_work_order_quote_route(
         "errors": errors,
         "work_order": _serialize(wo, db),
     }
+
+class FieldMeasurementPayload(BaseModel):
+    stage: str = "morning"  # 'morning' | 'final'
+    surface_m2: float
+    thickness_cm: Optional[float] = None
+    notes: Optional[str] = None
+
+@router.post("/work-orders/{id}/field-measurement")
+def record_work_order_field_measurement(
+    id: str,
+    payload: FieldMeasurementPayload,
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """Salvează măsurătoarea de dimineață (Estimarea #2) sau finală și verifică automat necesarul de Grue."""
+    q = db.query(WorkOrder).filter(WorkOrder.id == id)
+    if current_admin.organization_id:
+        q = q.filter(WorkOrder.organization_id == current_admin.organization_id)
+    wo = q.first()
+    if not wo:
+        raise HTTPException(status_code=404, detail="Work order not found")
+    if payload.surface_m2 <= 0:
+        raise HTTPException(status_code=400, detail="Surface must be greater than 0")
+
+    from app.services.site_logistics_service import record_field_measurement
+    stage_clean = "final" if str(payload.stage).lower() == "final" else "morning"
+    sl = record_field_measurement(
+        db=db,
+        wo=wo,
+        stage=stage_clean,
+        surface_m2=payload.surface_m2,
+        thickness_cm=payload.thickness_cm,
+        raw_text=payload.notes or f"{payload.surface_m2:g} m² × {payload.thickness_cm or ''} cm",
+        sender_name=current_admin.full_name,
+        notify_telegram=True,
+    )
+    return {"status": "ok", "site_logistics": sl, "work_order": _serialize(wo, db)}
 
 @router.post("/work-orders/{id}/send-email")
 def send_work_order_email_route(id: str, payload: SendEmailPayload, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):

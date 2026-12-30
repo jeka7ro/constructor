@@ -325,9 +325,27 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
     data = payload.get("data", {})
     sender = data.get("from", "")
     
-    # Ignore group messages (@g.us) or messages sent by the bot itself to prevent loops
-    if "@g.us" in str(sender) or data.get("from_me") is True or data.get("fromMe") is True:
-        return {"status": "ignored", "message": "Group or self message ignored"}
+    # Always ignore messages sent by the bot itself to prevent any feedback loop
+    if data.get("from_me") is True or data.get("fromMe") is True:
+        return {"status": "ignored", "message": "Self message ignored"}
+
+    # Handle registered Team WhatsApp groups (@g.us) for morning measurements & Bremat photos
+    if "@g.us" in str(sender):
+        try:
+            from app.services.site_logistics_service import handle_team_whatsapp_group_message
+            sender_name = str(data.get("pushname") or data.get("author") or "Echipă")
+            res = await handle_team_whatsapp_group_message(
+                db=db,
+                group_id=str(sender),
+                sender_name=sender_name,
+                body=str(data.get("body") or ""),
+                media_url=str(data.get("media") or ""),
+                message_type=str(data.get("type") or "chat"),
+            )
+            return res
+        except Exception as grp_err:
+            logger.error(f"Team WhatsApp group handler error: {grp_err}")
+            return {"status": "ignored", "message": "Group handler error"}
 
     message_type = data.get("type", "chat")
     body = data.get("body", "")

@@ -1,5 +1,45 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-30 19:33 — Dynamic Island: afișare clară pe 2 rânduri + dată completă localizată pentru sărbători
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/components/HeaderDynamicIsland.jsx`: înlocuit rândul înghesuit care trunchia a doua sărbătoare (`Lunea Paștelui (29 ...`) și hardcoda luna în franceză (`janv.`) cu 2 rânduri curate (unul per sărbătoare, ambele clickabile spre data din Planning), cu data completă localizată în limba selectată (`1 ian. 2027`, `29 mar. 2027`), fără trunchiere.
+- **Fișiere:** `frontend/src/components/HeaderDynamicIsland.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 19:29 — 5 funcții operaționale noi: P&L real per camion, Bară Grue pe Planning, Alertă Deviz vs Real, Control Dozaj Ciment & Parser Plasă/Folie WhatsApp
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **#1 P&L real per camion (`InvoicingManagement.jsx`, `FleetManagement.jsx`, `models.py`, `admin_vehicles.py`, `admin_teams.py`):** adăugat `vehicles.daily_fixed_cost_eur` (cost fix zilnic camion) + panou colapsabil **Rentabilité réelle par camion (P&L)** în **Baza de Calcul** cu costuri unitare editabile (`25 €/T` nisip, `170 €/T` ciment, `4 €/m²` manoperă, fix/zi) și profit net + marjă `%` per echipă/camion.
+  - **#2 Bară pre-zi tonaj nisip & Grue pe Planning (`ShortWorksCalendar.jsx`):** calculează automat tonajul planificat per camion pe fiecare zi vs `sand_capacity_tons` (default `18 T`) și afișează pastila `Grue: Badea +X.XT` direct în antetul zilei.
+  - **#3 Alarmă Deviz vs. Real nefacturat (`InvoicingManagement.jsx`, `WorkOrderDetail.jsx`):** semnalează lucrările unde suprafața/grosimea reală depășește devizul cu `≥ 5%` / `+50 €` cu badge `+X € vs devis` și deschidere directă a facturii recalculate pe datele reale.
+  - **#4 Control automat dozaj ciment (`site_logistics_service.py`, `InvoicingManagement.jsx`, `WorkOrderDetail.jsx`):** flag automat `< 165 kg/m³` (subdozaj / risc fisuri) și `> 215 kg/m³` (surdozaj cu calcul cost pierdut `€`), + filtru rapid `Dozaj ⚠` în Baza de Calcul și alertă Telegram pe pozele Bremat.
+  - **#5 Parser WhatsApp Plasă & Folie (`site_logistics_service.py`):** extrage automat m² parțiali/totali de `plasa/metalic/treillis` și `folie/plastic/film` din mesajele echipelor direct în `prices.invoice.mesh_m2` / `foil_m2`.
+- **Fișiere:** `backend/main.py`, `backend/app/models.py`, `backend/app/api/admin_vehicles.py`, `backend/app/api/admin_teams.py`, `backend/app/services/site_logistics_service.py`, `frontend/src/pages/admin/FleetManagement.jsx`, `frontend/src/pages/admin/InvoicingManagement.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** 10/10 unit teste noi + 19/19 anterioare PASS + `npm run build` PASS + Playwright visual QA (Base de Calcul P&L/Dozaj/Gap + Planning Grue) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 19:16 — Import complet Bază de Calcul Noiembrie 2026 + Selector automat grupuri WhatsApp (UltraMsg) în Echipe
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Import DB Noiembrie 2026 (aprobat explicit de utilizator):** actualizate **115** lucrări existente + create **9** lucrări lipsă (`14/11/2026` ×6, `03/11` Namur, `12/11` Merchtem, `27/11` ISOFLEX Uccle) cu suprafețe reale, grosimi, nisip, ciment (inclusiv corecția `18.228 → 3.228 kg` pe `27/11 ROYAUX Wezembe`) și Metalic/Plastic → total Noiembrie 2026: **126 lucrări**, **14.040,0 m²**, **1.746,06 T nisip**, **206,20 T ciment**.
+  - **Selector automat grupuri WhatsApp:** adăugat endpoint `GET /admin/teams/whatsapp-groups` (`admin_teams.py`) care interoghează direct instanța UltraMsg și dropdown în `TeamsManagement.jsx` (cu buton *Reîncarcă* + traduceri în toate 5 limbile) ca grupurile echipelor să poată fi alese direct după nume, fără copy-paste de ID-uri.
+- **Fișiere:** `backend/app/api/admin_teams.py`, `frontend/src/pages/admin/TeamsManagement.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 19:06 — Faza 1 Logistică Șantier: Estimare #1 vs #2 Dimineață, Capacitate Nisip Camion, Alertă Grue & OCR Bremat din Grupuri WhatsApp
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Schema DB & API Flotă/Echipe:** adăugate coloanele additive `vehicles.sand_capacity_tons`, `teams.whatsapp_group_id`, `teams.default_vehicle_id` (`backend/main.py`, `backend/app/models.py`, `admin_vehicles.py`, `admin_teams.py`) cu validare Pydantic rezilientă (`""` → `None`, `,` → `.`).
+  - **Modul profund `backend/app/services/site_logistics_service.py`:** parser de teren RO/FR/NL/EN (`165 m2 x 7 cm`, `140 / 6`, multi-zonă `80x6 + 70x8`, ignoră date/ore/telefoane), calcul necesar nisip (`1.600 kg/m³` doar pe Chape, inclusiv cumul pe toate lucrările echipei din acea zi) vs `sand_capacity_tons` camion → alertă automată **GRUE NECESAR (+X.X T)** cu recomandare `Grue Alexei` / `Grue Ionel` după distanța GPS Flespi + verificare automată **Bremat OCR vs suprafață declarată** (`±15%` și `>= 0.8 m³`).
+  - **Webhook WhatsApp (`backend/app/api/webhooks.py`) & API manual (`admin_work_orders.py`):** mesajele și pozele Bremat trimise pe grupurile WhatsApp înregistrate ale echipelor (`@g.us`) se atașează automat pe lucrarea activă a echipei (fără a răspunde pe grup → zero bucle), plus endpoint manual `POST /admin/work-orders/{id}/field-measurement` și propagare `site_logistics` în `_serialize` și `_serialize_slim`.
+  - **UI & i18n (5 limbi):** `FleetManagement.jsx` (câmp + badge `T` capacitate nisip), `TeamsManagement.jsx` (camion implicit + ID grup WhatsApp), `HeaderDynamicIsland.jsx` (alerte live Grue & Bremat cu zero polling extra), `WorkOrderDetail.jsx` (bandă compactă Apple HIG `Est. #1 → Est. #2 Dimineață → Final / Bremat` + alertă Grue + formular inline de introducere rapidă), și toate cele 27 chei traduse în `ro/fr/nl/en/de`.
+- **Fișiere:** `backend/main.py`, `backend/app/models.py`, `backend/app/api/admin_vehicles.py`, `backend/app/api/admin_teams.py`, `backend/app/api/admin_work_orders.py`, `backend/app/api/webhooks.py`, `backend/app/services/site_logistics_service.py`, `frontend/src/pages/admin/FleetManagement.jsx`, `frontend/src/pages/admin/TeamsManagement.jsx`, `frontend/src/components/HeaderDynamicIsland.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** 19/19 unit teste backend PASS + `npm run build` PASS + Playwright visual QA (4/4 ecrane verificate) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-30 18:43 — Eliminare texte hardcodate & completare chei i18n pe WorkOrderDetail + MapView (5 limbi)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

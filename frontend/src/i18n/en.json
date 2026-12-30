@@ -700,7 +700,11 @@
     "car": "Voiture",
     "view_all_docs": "fleet.view_all_docs",
     "until": "fleet.until",
-    "imei_placeholder": "fleet.imei_placeholder"
+    "imei_placeholder": "fleet.imei_placeholder",
+    "sand_capacity_tons": "Sand capacity (tons)",
+    "sand_capacity_placeholder": "e.g. 18",
+    "daily_fixed_cost_eur": "Fixed cost / day (€)",
+    "daily_fixed_cost_placeholder": "e.g. 1200"
   },
   "reports": {
     "error_load": "Erreur de chargement des rapports :",
@@ -1270,7 +1274,15 @@
     "choose_leader": "Choose team leader...",
     "search_placeholder": "Rechercher une équipe...",
     "subtitle": "Manage site teams and team leaders",
-    "leader": "Leader"
+    "leader": "Leader",
+    "default_vehicle": "Default truck (sand & GPS)",
+    "no_default_vehicle": "Auto-detect via driver",
+    "whatsapp_group_id": "Team WhatsApp Group ID (measurements & Bremat)",
+    "whatsapp_group_placeholder": "e.g. 120363042198765432@g.us",
+    "whatsapp_group_hint": "Automatically reads morning measurements and Bremat screen photos from the team group.",
+    "whatsapp_connected": "WhatsApp active",
+    "whatsapp_select_group": "Choose a connected WhatsApp group...",
+    "whatsapp_refresh_groups": "Refresh"
   },
   "errors": {
     "change_site": "Error changing site",
@@ -4047,7 +4059,10 @@
     "reschedule_alert_title": "Date change request",
     "reschedule_move_to": "Requests move to",
     "reschedule_section": "Date change requests",
-    "cancel_alert_title": "Job cancellation request"
+    "cancel_alert_title": "Job cancellation request",
+    "grue_alert_title": "Crane supplement needed (sand)",
+    "grue_badge": "Crane needed",
+    "bremat_alert_title": "Bremat / reported area mismatch"
   },
   "peppol": {
     "tab_label": "Peppol / e-Invoice",
@@ -4226,7 +4241,28 @@
     "sand_short": "sand",
     "cement_short": "cement",
     "mesh_short": "mesh",
-    "foil_short": "foil"
+    "foil_short": "foil",
+    "dosage_low": "low",
+    "dosage_low_tip": "Low cement dosage (< 165 kg/m³) — cracking risk",
+    "dosage_high_tip": "High cement dosage (> 215 kg/m³) — material overrun",
+    "dosage_filter": "Dosage ⚠",
+    "billing_gap_tip": "Actual area/thickness exceeds quote — click to update invoice",
+    "billing_gap_filter": "Quote gap",
+    "vs_quote_short": "vs quote",
+    "pnl_title": "Real profitability per truck (P&L)",
+    "pnl_revenue": "Revenue HT",
+    "pnl_costs": "Costs",
+    "pnl_labor": "Labor",
+    "pnl_fixed": "Fixed",
+    "pnl_details": "Details per truck",
+    "pnl_unit_costs": "Unit costs",
+    "pnl_sand_rate": "Sand (€/T)",
+    "pnl_cement_rate": "Cement (€/T)",
+    "pnl_labor_rate": "Labor (€/m²)",
+    "pnl_fixed_rate": "Default fixed (€/day)",
+    "pnl_days": "Days",
+    "pnl_mat_labor": "Mat. + Labor",
+    "pnl_net_profit": "Net Profit"
   },
   "weather_apple": {
     "dialog_label": "Weather Forecast",
@@ -4272,5 +4308,24 @@
     "alert_heat_title": "Extreme Heat Alert",
     "alert_heat_desc": "{{when}} ({{metric}}) — Risk of rapid screed drying and heat stress.",
     "alert_generic": "Severe Weather Alert"
+  },
+  "site_logistics": {
+    "est1_label": "Est. #1 Quote",
+    "est2_label": "Est. #2 Morning",
+    "final_bremat_label": "Final / Bremat",
+    "awaiting_morning": "Awaiting team",
+    "grue_needed_badge": "Crane needed",
+    "truck_ok_badge": "Truck OK",
+    "add_measurement_btn": "Site measurement",
+    "stage_morning": "Morning (Est. #2)",
+    "stage_final": "Final (executed)",
+    "surface_input": "Area (m²)",
+    "thickness_input": "Thickness (cm)",
+    "save_check_grue": "Save & check crane",
+    "invalid_surface": "Please enter a valid area (m²).",
+    "saved_toast": "Site measurement saved.",
+    "save_error": "Error saving measurement.",
+    "grue_toast": "Crane alert: deficit +{{deficit}} T ({{total}} T / {{cap}} T)",
+    "real_exceeds_quote": "Actual > Quote"
   }
 }

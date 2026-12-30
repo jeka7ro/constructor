@@ -86,6 +86,10 @@ def _run_migrations(engine):
         "ALTER TABLE construction_sites ADD COLUMN IF NOT EXISTS max_overtime_minutes INTEGER DEFAULT 0;",
         "ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS chassis_number VARCHAR(100);",
         "ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS documents JSONB;",
+        "ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS sand_capacity_tons FLOAT;",
+        "ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS daily_fixed_cost_eur FLOAT;",
+        "ALTER TABLE teams ADD COLUMN IF NOT EXISTS whatsapp_group_id VARCHAR(120);",
+        "ALTER TABLE teams ADD COLUMN IF NOT EXISTS default_vehicle_id VARCHAR(36);",
         """CREATE TABLE IF NOT EXISTS equipment_daily_logs (
             id VARCHAR(36) PRIMARY KEY,
             vehicle_id VARCHAR(36) NOT NULL,

@@ -773,7 +773,11 @@
     "car": "Voiture",
     "view_all_docs": "fleet.view_all_docs",
     "until": "fleet.until",
-    "imei_placeholder": "fleet.imei_placeholder"
+    "imei_placeholder": "fleet.imei_placeholder",
+    "sand_capacity_tons": "Capacité sable (tonnes)",
+    "sand_capacity_placeholder": "Ex: 18",
+    "daily_fixed_cost_eur": "Coût fixe / jour (€)",
+    "daily_fixed_cost_placeholder": "Ex: 1200"
   },
   "reports": {
     "error_load": "Erreur de chargement des rapports :",
@@ -1346,7 +1350,15 @@
     "choose_leader": "Choisir le chef d'équipe...",
     "search_placeholder": "Rechercher une équipe...",
     "subtitle": "Gestion des équipes de chantier et chefs d'équipe",
-    "leader": "Chef d'équipe"
+    "leader": "Chef d'équipe",
+    "default_vehicle": "Camion par défaut (calcul sable & GPS)",
+    "no_default_vehicle": "Détection automatique via chauffeur",
+    "whatsapp_group_id": "ID Groupe WhatsApp équipe (mesures & Bremat)",
+    "whatsapp_group_placeholder": "Ex: 120363042198765432@g.us",
+    "whatsapp_group_hint": "Permet de lire automatiquement les mesures du matin et les photos Bremat envoyées sur le groupe.",
+    "whatsapp_connected": "WhatsApp actif",
+    "whatsapp_select_group": "Choisir un groupe WhatsApp connecté...",
+    "whatsapp_refresh_groups": "Actualiser"
   },
   "errors": {
     "change_site": "Error changing site",
@@ -4148,7 +4160,10 @@
     "reschedule_alert_title": "Demande de changement de date",
     "reschedule_move_to": "Souhaite déplacer au",
     "reschedule_section": "Demandes de report",
-    "cancel_alert_title": "Demande d’annulation de chantier"
+    "cancel_alert_title": "Demande d’annulation de chantier",
+    "grue_alert_title": "Renfort Grue nécessaire (sable)",
+    "grue_badge": "Grue nécessaire",
+    "bremat_alert_title": "Écart Bremat / surface déclarée"
   },
   "peppol": {
     "tab_label": "Peppol / e-Facture",
@@ -4327,7 +4342,28 @@
     "sand_short": "sable",
     "cement_short": "ciment",
     "mesh_short": "métallique",
-    "foil_short": "plastique"
+    "foil_short": "plastique",
+    "dosage_low": "bas",
+    "dosage_low_tip": "Sous-dosage ciment (< 165 kg/m³) — risque de fissuration",
+    "dosage_high_tip": "Surdosage ciment (> 215 kg/m³) — surcoût matière",
+    "dosage_filter": "Dosage ⚠",
+    "billing_gap_tip": "Surface/épaisseur réelle supérieure au devis — cliquez pour mettre à jour la facture",
+    "billing_gap_filter": "Écart devis",
+    "vs_quote_short": "vs devis",
+    "pnl_title": "Rentabilité réelle par camion (P&L)",
+    "pnl_revenue": "Revenu HT",
+    "pnl_costs": "Coûts",
+    "pnl_labor": "MO",
+    "pnl_fixed": "Fixe",
+    "pnl_details": "Détails par camion",
+    "pnl_unit_costs": "Coûts unitaires",
+    "pnl_sand_rate": "Sable (€/T)",
+    "pnl_cement_rate": "Ciment (€/T)",
+    "pnl_labor_rate": "Main-d’œuvre (€/m²)",
+    "pnl_fixed_rate": "Fixe défaut (€/jour)",
+    "pnl_days": "Jours",
+    "pnl_mat_labor": "Mat. + MO",
+    "pnl_net_profit": "Profit Net"
   },
   "weather_apple": {
     "dialog_label": "Prévisions météo",
@@ -4373,5 +4409,24 @@
     "alert_heat_title": "Alerte canicule",
     "alert_heat_desc": "{{when}} ({{metric}}) — Risque de séchage trop rapide de la chape et coup de chaleur.",
     "alert_generic": "Alerte météo sévère"
+  },
+  "site_logistics": {
+    "est1_label": "Est. #1 Devis",
+    "est2_label": "Est. #2 Matin",
+    "final_bremat_label": "Final / Bremat",
+    "awaiting_morning": "En attente équipe",
+    "grue_needed_badge": "Grue nécessaire",
+    "truck_ok_badge": "Camion OK",
+    "add_measurement_btn": "Mesure terrain",
+    "stage_morning": "Matin (Est. #2)",
+    "stage_final": "Final (exécuté)",
+    "surface_input": "Surface (m²)",
+    "thickness_input": "Épaisseur (cm)",
+    "save_check_grue": "Enregistrer & vérifier Grue",
+    "invalid_surface": "Veuillez saisir une surface valide (m²).",
+    "saved_toast": "Mesure terrain enregistrée.",
+    "save_error": "Erreur lors de la sauvegarde de la mesure.",
+    "grue_toast": "Alerte Grue : déficit de +{{deficit}} T ({{total}} T / {{cap}} T)",
+    "real_exceeds_quote": "Réel > Devis"
   }
 }

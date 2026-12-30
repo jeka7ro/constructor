@@ -309,6 +309,51 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
     const [resendIsUpdated, setResendIsUpdated] = useState(false)
     const [isResendingQuote, setIsResendingQuote] = useState(false)
     const [emailPreviewLoading, setEmailPreviewLoading] = useState(false)
+    const [fieldMeasureOpen, setFieldMeasureOpen] = useState(false)
+    const [fieldMeasureStage, setFieldMeasureStage] = useState('morning')
+    const [fieldMeasureSurface, setFieldMeasureSurface] = useState('')
+    const [fieldMeasureThickness, setFieldMeasureThickness] = useState('')
+    const [fieldMeasureSaving, setFieldMeasureSaving] = useState(false)
+
+    const handleSaveFieldMeasurement = async () => {
+        const surfVal = parseFloat(String(fieldMeasureSurface).replace(',', '.'))
+        const thickVal = fieldMeasureThickness !== '' ? parseFloat(String(fieldMeasureThickness).replace(',', '.')) : null
+        if (isNaN(surfVal) || surfVal <= 0) {
+            showToast(t('site_logistics.invalid_surface', 'Veuillez saisir une surface valide (m²).'), 'error')
+            return
+        }
+        setFieldMeasureSaving(true)
+        try {
+            const res = await api.post(`/admin/work-orders/${id}/field-measurement`, {
+                stage: fieldMeasureStage,
+                surface_m2: surfVal,
+                thickness_cm: (thickVal && !isNaN(thickVal) && thickVal > 0) ? thickVal : null,
+            })
+            if (res.data?.work_order) {
+                setWo(res.data.work_order)
+            }
+            setFieldMeasureOpen(false)
+            setFieldMeasureSurface('')
+            setFieldMeasureThickness('')
+            const ga = res.data?.site_logistics?.grue_alert
+            if (ga?.needs_grue) {
+                showToast(
+                    t('site_logistics.grue_toast', 'Alerte Grue : déficit de +{{deficit}} T ({{total}} T / {{cap}} T)', {
+                        deficit: Number(ga.deficit_tons || 0).toFixed(1),
+                        total: Number(ga.daily_total_sand_tons || 0).toFixed(1),
+                        cap: Number(ga.truck_capacity_tons || 18),
+                    }),
+                    'error'
+                )
+            } else {
+                showToast(t('site_logistics.saved_toast', 'Mesure terrain enregistrée.'), 'success')
+            }
+        } catch (err) {
+            showToast(err?.response?.data?.detail || t('site_logistics.save_error', 'Erreur lors de la sauvegarde de la mesure.'), 'error')
+        } finally {
+            setFieldMeasureSaving(false)
+        }
+    }
 
     const openQuoteSendModal = async (forceUpdated = null) => {
         const hasEmail = Boolean(wo?.client_email || wo?.client?.email);
@@ -2627,6 +2672,260 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                     : `${t('work_order_detail.kpi.vat_short', 'TVA')} 0% · ${wo.is_invoiced ? t('invoicing.status_invoiced', 'Facturé') : t('work_order_detail.invoicing.not_invoiced', 'Non facturé')}`}
                             </p>
                         </button>
+                    </div>
+                );
+            })()}
+
+            {/* ── Site Logistics & Sand Control Strip (Estimate #1 → Estimate #2 Morning → Final/Bremat + Grue Alert) ─── */}
+            {(() => {
+                const sl = wo.site_logistics || wo.prices?.site_logistics || null;
+                const brematData = wo.prices?.bremat_data || null;
+                const chapeVols = (wo.volumes || []).filter(v => {
+                    const lbl = String(v?.label || '').toLowerCase();
+                    return !lbl.includes('pur') && !lbl.includes('mousse') && !lbl.includes('eps') && (parseFloat(v?.quantity) || 0) > 0;
+                });
+                const est1Surf = sl?.grue_alert?.est1_surface_m2 ?? chapeVols.reduce((s, v) => s + (parseFloat(v.quantity) || 0), 0);
+                const est1Weighted = chapeVols.reduce((s, v) => s + (parseFloat(v.quantity) || 0) * (parseFloat(v.thickness) || 6), 0);
+                const est1Thick = sl?.grue_alert?.est1_thickness_cm ?? (est1Surf > 0 ? Number((est1Weighted / est1Surf).toFixed(1)) : 0);
+                const est1Sand = sl?.grue_alert?.est1_sand_tons ?? (est1Weighted > 0 ? Number(((est1Weighted * 16) / 1000).toFixed(2)) : 0);
+                const morningM = sl?.morning_measurement || null;
+                const finalM = sl?.final_report || sl?.final_measurement || null;
+                const grueAlert = sl?.grue_alert || null;
+                const brematCheck = sl?.bremat_crosscheck || null;
+                const cementDosage = sl?.cement_dosage || null;
+                const actualSurf = parseFloat(wo.actual_surface_m2 || finalM?.surface_m2 || 0) || 0;
+                const actualThick = parseFloat(wo.actual_thickness_cm || finalM?.thickness_cm || 0) || 0;
+                const hasUnbilledIncrease = Boolean(
+                    !wo.is_invoiced
+                    && est1Surf > 0
+                    && actualSurf > 0
+                    && ((actualSurf - est1Surf) / est1Surf >= 0.05 || (est1Thick > 0 && actualThick - est1Thick >= 1.0))
+                );
+                const hasAnyChape = est1Surf > 0 || Boolean(sl) || Boolean(brematData);
+                if (!hasAnyChape) return null;
+
+                const needsGrue = Boolean(grueAlert?.needs_grue);
+                const hasBrematDiff = Boolean(brematCheck?.has_discrepancy);
+                const hasDosageAnomaly = Boolean(cementDosage?.is_anomaly);
+
+                return (
+                    <div className={`rounded-2xl border px-3.5 py-2.5 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.06)] transition-colors ${
+                        needsGrue
+                            ? 'bg-rose-50/75 dark:bg-rose-950/25 border-rose-200/90 dark:border-rose-800/70'
+                            : hasBrematDiff
+                                ? 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-200/90 dark:border-amber-800/70'
+                                : 'bg-white dark:bg-zinc-900 border-slate-200/80 dark:border-zinc-800'
+                    }`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2.5">
+                            {/* Left: 3-stage progression Est. #1 → Est. #2 Matin → Final / Bremat */}
+                            <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0 tabular-nums text-[12px]">
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    <span className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
+                                        needsGrue
+                                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                            : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300'
+                                    }`}>
+                                        <Truck className="w-3.5 h-3.5" />
+                                    </span>
+                                    <div className="leading-tight">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 block">
+                                            {t('site_logistics.est1_label', 'Est. #1 Devis')}
+                                        </span>
+                                        <span className="font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
+                                            {est1Surf > 0 ? `${est1Surf} m² × ${est1Thick || 6} cm` : '—'}
+                                            {est1Sand > 0 ? ` (${est1Sand.toFixed(1)} T)` : ''}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <span className="text-slate-300 dark:text-zinc-600 font-bold select-none">→</span>
+
+                                <div className="leading-tight">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 block">
+                                        {t('site_logistics.est2_label', 'Est. #2 Matin')}
+                                    </span>
+                                    {morningM ? (
+                                        <span className="font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
+                                            {morningM.surface_m2} m² × {morningM.thickness_cm || est1Thick || 6} cm ({Number(morningM.sand_tons || 0).toFixed(1)} T)
+                                            {grueAlert && Number(grueAlert.delta_m2) !== 0 && (
+                                                <span className={`ml-1 text-[11px] font-black ${Number(grueAlert.delta_m2) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                                                    {Number(grueAlert.delta_m2) > 0 ? '+' : ''}{grueAlert.delta_m2} m²
+                                                </span>
+                                            )}
+                                        </span>
+                                    ) : (
+                                        <span className="font-semibold text-slate-400 dark:text-zinc-500 italic">
+                                            {t('site_logistics.awaiting_morning', 'En attente équipe')}
+                                        </span>
+                                    )}
+                                </div>
+
+                                {(finalM || brematData?.sand_m3 || brematData?.sand_kg) && (
+                                    <>
+                                        <span className="text-slate-300 dark:text-zinc-600 font-bold select-none">→</span>
+                                        <div className="leading-tight">
+                                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 block">
+                                                {t('site_logistics.final_bremat_label', 'Final / Bremat')}
+                                            </span>
+                                            <span className="font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
+                                                {finalM ? `${finalM.surface_m2} m² × ${finalM.thickness_cm || est1Thick || 6} cm` : ''}
+                                                {finalM && (brematData?.sand_m3 || brematData?.sand_kg) ? ' · ' : ''}
+                                                {brematData?.sand_m3 ? `Bremat ${brematData.sand_m3} m³` : (brematData?.sand_kg ? `Bremat ${(Number(brematData.sand_kg) / 1000).toFixed(1)} T` : '')}
+                                            </span>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+
+                            {/* Right: Live Grue status badge + Bremat discrepancy pill + Inline measure trigger */}
+                            <div className="flex flex-wrap items-center gap-2 ml-auto tabular-nums">
+                                {needsGrue && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-extrabold bg-rose-600 text-white shadow-xs whitespace-nowrap">
+                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                        <span>
+                                            {t('site_logistics.grue_needed_badge', 'Grue nécessaire')} +{Number(grueAlert.deficit_tons || 0).toFixed(1)} T
+                                            {' · '}{Number(grueAlert.daily_total_sand_tons || 0).toFixed(1)}/{Number(grueAlert.truck_capacity_tons || 18)} T
+                                            {grueAlert.recommended_grue?.team_name ? ` → ${grueAlert.recommended_grue.team_name}${grueAlert.recommended_grue.distance_km != null ? ` (~${grueAlert.recommended_grue.distance_km} km)` : ''}` : ''}
+                                        </span>
+                                    </span>
+                                )}
+                                {!needsGrue && grueAlert && morningM && (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
+                                        <Check className="w-3 h-3 stroke-[2.8] shrink-0" />
+                                        <span>
+                                            {t('site_logistics.truck_ok_badge', 'Camion OK')} ({Number(grueAlert.daily_total_sand_tons || 0).toFixed(1)}/{Number(grueAlert.truck_capacity_tons || 18)} T)
+                                        </span>
+                                    </span>
+                                )}
+                                {hasBrematDiff && (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/40 whitespace-nowrap">
+                                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                                        <span>
+                                            Bremat {brematCheck.bremat_m3} m³ vs {brematCheck.reported_m3} m³ ({brematCheck.diff_pct > 0 ? '+' : ''}{Number(brematCheck.diff_pct).toFixed(0)}%)
+                                        </span>
+                                    </span>
+                                )}
+                                {hasDosageAnomaly && (
+                                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${
+                                        cementDosage.status === 'low'
+                                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35'
+                                            : 'bg-amber-500/20 text-amber-900 dark:text-amber-300 border-amber-500/40'
+                                    }`}>
+                                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                                        <span>
+                                            {t('base_calcul.cement_unit', 'ciment')} {cementDosage.kg_per_m3} kg/m³
+                                            {cementDosage.status === 'high' && cementDosage.excess_eur > 0 ? ` (+${cementDosage.excess_eur} €)` : ` (${t('base_calcul.dosage_low', 'bas')})`}
+                                        </span>
+                                    </span>
+                                )}
+                                {hasUnbilledIncrease && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveDetailTab('pricing')}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/35 cursor-pointer whitespace-nowrap transition-colors"
+                                    >
+                                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                                        <span>
+                                            {t('site_logistics.real_exceeds_quote', 'Réel > Devis')} ({actualSurf > est1Surf ? `+${Number((actualSurf - est1Surf).toFixed(1))} m²` : ''}{actualSurf > est1Surf && actualThick > est1Thick ? ' · ' : ''}{actualThick > est1Thick ? `+${Number((actualThick - est1Thick).toFixed(1))} cm` : ''})
+                                        </span>
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (!fieldMeasureOpen) {
+                                            setFieldMeasureStage(morningM && !finalM ? 'final' : 'morning');
+                                            setFieldMeasureSurface(String(morningM?.surface_m2 || est1Surf || ''));
+                                            setFieldMeasureThickness(String(morningM?.thickness_cm || est1Thick || ''));
+                                        }
+                                        setFieldMeasureOpen(v => !v);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11.5px] font-bold bg-slate-100 hover:bg-slate-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 border border-slate-200/90 dark:border-zinc-700 transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{t('site_logistics.add_measurement_btn', 'Mesure terrain')}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Inline Quick Form for Admin to enter Morning (Est #2) or Final Measurement */}
+                        {fieldMeasureOpen && (
+                            <div className="mt-2.5 pt-2.5 border-t border-slate-200/80 dark:border-zinc-800 flex flex-wrap items-end gap-2.5">
+                                <div className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-zinc-800 p-0.5 border border-slate-200/80 dark:border-zinc-700">
+                                    <button
+                                        type="button"
+                                        onClick={() => setFieldMeasureStage('morning')}
+                                        className={`px-3 py-1.5 rounded-[10px] text-[12px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                                            fieldMeasureStage === 'morning'
+                                                ? 'bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] shadow-2xs'
+                                                : 'text-slate-600 dark:text-zinc-400'
+                                        }`}
+                                    >
+                                        {t('site_logistics.stage_morning', 'Matin (Est. #2)')}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setFieldMeasureStage('final')}
+                                        className={`px-3 py-1.5 rounded-[10px] text-[12px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                                            fieldMeasureStage === 'final'
+                                                ? 'bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] shadow-2xs'
+                                                : 'text-slate-600 dark:text-zinc-400'
+                                        }`}
+                                    >
+                                        {t('site_logistics.stage_final', 'Final (exécuté)')}
+                                    </button>
+                                </div>
+
+                                <div className="w-28">
+                                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                                        {t('site_logistics.surface_input', 'Surface (m²)')}
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.5"
+                                        min="1"
+                                        value={fieldMeasureSurface}
+                                        onChange={e => setFieldMeasureSurface(e.target.value)}
+                                        placeholder="150"
+                                        className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-sm font-bold text-slate-900 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]/30"
+                                    />
+                                </div>
+
+                                <div className="w-28">
+                                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                                        {t('site_logistics.thickness_input', 'Épaisseur (cm)')}
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.5"
+                                        min="1"
+                                        value={fieldMeasureThickness}
+                                        onChange={e => setFieldMeasureThickness(e.target.value)}
+                                        placeholder={String(est1Thick || 6)}
+                                        className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-sm font-bold text-slate-900 dark:text-white tabular-nums outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]/30"
+                                    />
+                                </div>
+
+                                <div className="flex items-center gap-1.5 ml-auto">
+                                    <button
+                                        type="button"
+                                        onClick={() => setFieldMeasureOpen(false)}
+                                        className="h-9 px-3.5 rounded-xl bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-600 dark:text-zinc-300 hover:bg-slate-50 cursor-pointer"
+                                    >
+                                        {t('common.cancel', 'Annuler')}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={fieldMeasureSaving}
+                                        onClick={handleSaveFieldMeasurement}
+                                        className="h-9 px-4 rounded-xl bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] text-xs font-extrabold hover:brightness-95 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                    >
+                                        {fieldMeasureSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                        <span>{t('site_logistics.save_check_grue', 'Enregistrer & vérifier Grue')}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 );
             })()}

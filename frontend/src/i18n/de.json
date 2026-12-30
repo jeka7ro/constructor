@@ -699,7 +699,11 @@
     "car": "Voiture",
     "view_all_docs": "fleet.view_all_docs",
     "until": "fleet.until",
-    "imei_placeholder": "fleet.imei_placeholder"
+    "imei_placeholder": "fleet.imei_placeholder",
+    "sand_capacity_tons": "Sandkapazität (Tonnen)",
+    "sand_capacity_placeholder": "z.B. 18",
+    "daily_fixed_cost_eur": "Fixkosten / Tag (€)",
+    "daily_fixed_cost_placeholder": "z.B. 1200"
   },
   "reports": {
     "error_load": "Erreur de chargement des rapports :",
@@ -1269,7 +1273,15 @@
     "choose_leader": "Choose team leader...",
     "search_placeholder": "Rechercher une équipe...",
     "subtitle": "Verwaltung von Baustellenteams und Teamleitern",
-    "leader": "Teamleiter"
+    "leader": "Teamleiter",
+    "default_vehicle": "Standard-LKW (Sand & GPS)",
+    "no_default_vehicle": "Automatisch über Fahrer",
+    "whatsapp_group_id": "Team-WhatsApp-Gruppen-ID (Messungen & Bremat)",
+    "whatsapp_group_placeholder": "z.B. 120363042198765432@g.us",
+    "whatsapp_group_hint": "Liest automatisch Morgenmessungen und Bremat-Fotos aus der Teamgruppe.",
+    "whatsapp_connected": "WhatsApp aktiv",
+    "whatsapp_select_group": "Verbundene WhatsApp-Gruppe wählen...",
+    "whatsapp_refresh_groups": "Aktualisieren"
   },
   "errors": {
     "change_site": "Error changing site",
@@ -3954,7 +3966,10 @@
     "reschedule_alert_title": "Terminänderungsanfrage",
     "reschedule_move_to": "Möchte verschieben auf",
     "reschedule_section": "Terminänderungen",
-    "cancel_alert_title": "Stornierungsanfrage"
+    "cancel_alert_title": "Stornierungsanfrage",
+    "grue_alert_title": "Kran-Nachlieferung nötig (Sand)",
+    "grue_badge": "Kran nötig",
+    "bremat_alert_title": "Abweichung Bremat / gemeldete Fläche"
   },
   "peppol": {
     "tab_label": "Peppol / E-Rechnung",
@@ -4133,7 +4148,28 @@
     "sand_short": "Sand",
     "cement_short": "Zement",
     "mesh_short": "Stahl",
-    "foil_short": "Folie"
+    "foil_short": "Folie",
+    "dosage_low": "niedrig",
+    "dosage_low_tip": "Zu geringe Zementdosierung (< 165 kg/m³) — Rissgefahr",
+    "dosage_high_tip": "Überdosierung Zement (> 215 kg/m³) — Mehrkosten",
+    "dosage_filter": "Dosierung ⚠",
+    "billing_gap_tip": "Ist-Fläche/-Stärke höher als Angebot — klicken zum Aktualisieren",
+    "billing_gap_filter": "Abweichung Angebot",
+    "vs_quote_short": "vs Angebot",
+    "pnl_title": "Echte Rentabilität pro LKW (P&L)",
+    "pnl_revenue": "Umsatz netto",
+    "pnl_costs": "Kosten",
+    "pnl_labor": "Arbeit",
+    "pnl_fixed": "Fix",
+    "pnl_details": "Details pro LKW",
+    "pnl_unit_costs": "Stückkosten",
+    "pnl_sand_rate": "Sand (€/T)",
+    "pnl_cement_rate": "Zement (€/T)",
+    "pnl_labor_rate": "Arbeit (€/m²)",
+    "pnl_fixed_rate": "Standard Fix (€/Tag)",
+    "pnl_days": "Tage",
+    "pnl_mat_labor": "Mat. + Arbeit",
+    "pnl_net_profit": "Nettogewinn"
   },
   "weather_apple": {
     "dialog_label": "Wettervorhersage",
@@ -4186,5 +4222,24 @@
     "no_translation": "Keine Übersetzung verfügbar",
     "select_language": "Sprache wählen",
     "translation": "Übersetzung"
+  },
+  "site_logistics": {
+    "est1_label": "Schätzung #1 Angebot",
+    "est2_label": "Schätzung #2 Morgen",
+    "final_bremat_label": "Final / Bremat",
+    "awaiting_morning": "Wartet auf Team",
+    "grue_needed_badge": "Kran nötig",
+    "truck_ok_badge": "LKW OK",
+    "add_measurement_btn": "Baustellenmessung",
+    "stage_morning": "Morgen (Schätzung #2)",
+    "stage_final": "Final (ausgeführt)",
+    "surface_input": "Fläche (m²)",
+    "thickness_input": "Stärke (cm)",
+    "save_check_grue": "Speichern & Kran prüfen",
+    "invalid_surface": "Bitte geben Sie eine gültige Fläche (m²) ein.",
+    "saved_toast": "Baustellenmessung gespeichert.",
+    "save_error": "Fehler beim Speichern der Messung.",
+    "grue_toast": "Kran-Alarm: Defizit +{{deficit}} T ({{total}} T / {{cap}} T)",
+    "real_exceeds_quote": "Ist > Angebot"
   }
 }

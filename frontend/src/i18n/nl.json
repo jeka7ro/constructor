@@ -700,7 +700,11 @@
     "car": "Auto",
     "view_all_docs": "Bekijk alle documenten",
     "until": "tot",
-    "imei_placeholder": "15 cijfers"
+    "imei_placeholder": "15 cijfers",
+    "sand_capacity_tons": "Zandcapaciteit (ton)",
+    "sand_capacity_placeholder": "Bv: 18",
+    "daily_fixed_cost_eur": "Vaste kost / dag (€)",
+    "daily_fixed_cost_placeholder": "Bv: 1200"
   },
   "reports": {
     "error_load": "Fout bij laden van rapporten:",
@@ -1270,7 +1274,15 @@
     "choose_leader": "Kies teamleider...",
     "search_placeholder": "Zoek een team...",
     "subtitle": "Beheer van werfteams en ploegbazen",
-    "leader": "Ploegbaas"
+    "leader": "Ploegbaas",
+    "default_vehicle": "Standaard vrachtwagen (zand & GPS)",
+    "no_default_vehicle": "Automatisch via chauffeur",
+    "whatsapp_group_id": "WhatsApp-groep ID team (metingen & Bremat)",
+    "whatsapp_group_placeholder": "Bv: 120363042198765432@g.us",
+    "whatsapp_group_hint": "Leest automatisch ochtendmetingen en Bremat-foto's uit de teamgroep.",
+    "whatsapp_connected": "WhatsApp actief",
+    "whatsapp_select_group": "Kies een verbonden WhatsApp-groep...",
+    "whatsapp_refresh_groups": "Vernieuwen"
   },
   "errors": {
     "change_site": "Fout bij wijzigen werf",
@@ -4018,7 +4030,10 @@
     "reschedule_alert_title": "Verzoek datumwijziging",
     "reschedule_move_to": "Vraagt verplaatsing naar",
     "reschedule_section": "Verplaatsingsverzoeken",
-    "cancel_alert_title": "Annuleringsverzoek werf"
+    "cancel_alert_title": "Annuleringsverzoek werf",
+    "grue_alert_title": "Kraanwagen nodig (zandtekort)",
+    "grue_badge": "Kraan nodig",
+    "bremat_alert_title": "Verschil Bremat / opgegeven m²"
   },
   "peppol": {
     "tab_label": "Peppol / e-Factuur",
@@ -4197,7 +4212,28 @@
     "sand_short": "zand",
     "cement_short": "cement",
     "mesh_short": "net",
-    "foil_short": "folie"
+    "foil_short": "folie",
+    "dosage_low": "laag",
+    "dosage_low_tip": "Te lage cementdosering (< 165 kg/m³) — risico op scheuren",
+    "dosage_high_tip": "Overdosering cement (> 215 kg/m³) — extra materiaalkost",
+    "dosage_filter": "Dosering ⚠",
+    "billing_gap_tip": "Werkelijke m²/dikte hoger dan offerte — klik om factuur bij te werken",
+    "billing_gap_filter": "Verschil offerte",
+    "vs_quote_short": "vs offerte",
+    "pnl_title": "Werkelijke winst per vrachtwagen (P&L)",
+    "pnl_revenue": "Omzet excl.",
+    "pnl_costs": "Kosten",
+    "pnl_labor": "Arbeid",
+    "pnl_fixed": "Vast",
+    "pnl_details": "Details per vrachtwagen",
+    "pnl_unit_costs": "Eenheidskosten",
+    "pnl_sand_rate": "Zand (€/T)",
+    "pnl_cement_rate": "Cement (€/T)",
+    "pnl_labor_rate": "Arbeid (€/m²)",
+    "pnl_fixed_rate": "Vast standaard (€/dag)",
+    "pnl_days": "Dagen",
+    "pnl_mat_labor": "Mat. + Arbeid",
+    "pnl_net_profit": "Nettowinst"
   },
   "weather_apple": {
     "dialog_label": "Weersverwachting",
@@ -4243,5 +4279,24 @@
     "alert_heat_title": "Hittewaarschuwing",
     "alert_heat_desc": "{{when}} ({{metric}}) — Risico op te snelle droging van chape en hittestress.",
     "alert_generic": "Ernstig weeralarm"
+  },
+  "site_logistics": {
+    "est1_label": "Schatting #1 Offerte",
+    "est2_label": "Schatting #2 Ochtend",
+    "final_bremat_label": "Definitief / Bremat",
+    "awaiting_morning": "Wacht op team",
+    "grue_needed_badge": "Kraan nodig",
+    "truck_ok_badge": "Vrachtwagen OK",
+    "add_measurement_btn": "Werfmeting",
+    "stage_morning": "Ochtend (Schatting #2)",
+    "stage_final": "Definitief (uitgevoerd)",
+    "surface_input": "Oppervlakte (m²)",
+    "thickness_input": "Dikte (cm)",
+    "save_check_grue": "Opslaan & controleer kraan",
+    "invalid_surface": "Geef een geldige oppervlakte (m²) in.",
+    "saved_toast": "Werfmeting opgeslagen.",
+    "save_error": "Fout bij het opslaan van de meting.",
+    "grue_toast": "Kraanalarm: tekort van +{{deficit}} T ({{total}} T / {{cap}} T)",
+    "real_exceeds_quote": "Werkelijk > Offerte"
   }
 }

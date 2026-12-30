@@ -55,7 +55,7 @@ export default function FleetManagement() {
 
     // Form state
     const [form, setForm] = useState({
-        name: '', plate_number: '', chassis_number: '', type: 'van', year: new Date().getFullYear(), status: 'active', notes: ''
+        name: '', plate_number: '', chassis_number: '', type: 'van', year: new Date().getFullYear(), status: 'active', sand_capacity_tons: '', daily_fixed_cost_eur: '', notes: ''
     })
     const [selectedSiteIds, setSelectedSiteIds] = useState([])
     const [selectedUserIds, setSelectedUserIds] = useState([])
@@ -171,7 +171,7 @@ export default function FleetManagement() {
 
     const openAdd = () => {
         setEditingVehicle(null)
-        setForm({ name: '', plate_number: '', chassis_number: '', imei: '', flespi_device_id: '', type: mainTab === 'cars' ? 'van' : 'excavator', year: new Date().getFullYear(), status: 'active', notes: '' })
+        setForm({ name: '', plate_number: '', chassis_number: '', imei: '', flespi_device_id: '', type: mainTab === 'cars' ? 'van' : 'excavator', year: new Date().getFullYear(), status: 'active', sand_capacity_tons: '', daily_fixed_cost_eur: '', notes: '' })
         setSelectedSiteIds([])
         setSelectedUserIds([])
         setActiveTab('info')
@@ -180,7 +180,7 @@ export default function FleetManagement() {
 
     const openEdit = (v, initialTab = 'info') => {
         setEditingVehicle(v)
-        setForm({ name: v.name, plate_number: v.plate_number || '', chassis_number: v.chassis_number || '', imei: v.imei || '', flespi_device_id: v.flespi_device_id || '', type: v.type || 'van', year: v.year || new Date().getFullYear(), status: v.status || 'active', notes: v.notes || '' })
+        setForm({ name: v.name, plate_number: v.plate_number || '', chassis_number: v.chassis_number || '', imei: v.imei || '', flespi_device_id: v.flespi_device_id || '', type: v.type || 'van', year: v.year || new Date().getFullYear(), status: v.status || 'active', sand_capacity_tons: v.sand_capacity_tons ?? '', daily_fixed_cost_eur: v.daily_fixed_cost_eur ?? '', notes: v.notes || '' })
         setSelectedSiteIds((v.site_ids || []))
         setSelectedUserIds((v.user_ids || []))
         setActiveTab(initialTab)
@@ -193,6 +193,12 @@ export default function FleetManagement() {
         try {
             const parsedFlespi = form.flespi_device_id ? parseInt(form.flespi_device_id, 10) : null;
             const parsedYear = form.year ? parseInt(form.year, 10) : null;
+            const parsedSandCap = form.sand_capacity_tons !== '' && form.sand_capacity_tons !== null && form.sand_capacity_tons !== undefined
+                ? parseFloat(String(form.sand_capacity_tons).replace(',', '.'))
+                : null;
+            const parsedDailyCost = form.daily_fixed_cost_eur !== '' && form.daily_fixed_cost_eur !== null && form.daily_fixed_cost_eur !== undefined
+                ? parseFloat(String(form.daily_fixed_cost_eur).replace(',', '.'))
+                : null;
             
             const payload = { 
                 ...form, 
@@ -200,6 +206,8 @@ export default function FleetManagement() {
                 user_ids: selectedUserIds,
                 flespi_device_id: isNaN(parsedFlespi) ? null : parsedFlespi,
                 year: isNaN(parsedYear) ? null : parsedYear,
+                sand_capacity_tons: (parsedSandCap !== null && !isNaN(parsedSandCap) && parsedSandCap > 0) ? parsedSandCap : null,
+                daily_fixed_cost_eur: (parsedDailyCost !== null && !isNaN(parsedDailyCost) && parsedDailyCost > 0) ? parsedDailyCost : null,
                 imei: form.imei?.trim() || null,
                 plate_number: form.plate_number?.trim() || null,
                 chassis_number: form.chassis_number?.trim() || null
@@ -367,7 +375,14 @@ export default function FleetManagement() {
             key: 'name', label: t('common.name'), sortable: true,
             render: (v) => (
                 <div>
-                    <p className="font-semibold text-slate-800 dark:text-slate-100">{v.name}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="font-semibold text-slate-800 dark:text-slate-100">{v.name}</p>
+                        {Number(v.sand_capacity_tons) > 0 && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-700/60 tabular-nums whitespace-nowrap">
+                                {Number(v.sand_capacity_tons)} T
+                            </span>
+                        )}
+                    </div>
                     <div className="flex items-center gap-1.5 mt-0.5 w-full max-w-[220px]">
                         {v.plate_number && <p className="text-[11px] font-semibold text-slate-500 shrink-0">{v.plate_number}</p>}
                         {v.chassis_number && <p className="text-[11px] font-semibold text-slate-400 truncate flex-1 min-w-0" title={v.chassis_number}>SN: {v.chassis_number}</p>}
@@ -884,7 +899,7 @@ export default function FleetManagement() {
                                             />
                                         </div>
                                     </div>
-                                    <div className="grid grid-cols-2 gap-4">
+                                    <div className="grid grid-cols-3 gap-3">
                                         <div>
                                             <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                                                 {t('fleet.year')}
@@ -895,6 +910,36 @@ export default function FleetManagement() {
                                                 onChange={e => setForm(f => ({ ...f, year: e.target.value }))}
                                                 min="1990" max={new Date().getFullYear() + 1}
                                                 className="w-full px-3 py-2.5 border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                                                {t('fleet.sand_capacity_tons', 'Capacité sable (tonnes)')}
+                                            </label>
+                                            <input
+                                                type="number"
+                                                step="0.5"
+                                                min="0"
+                                                max="100"
+                                                value={form.sand_capacity_tons}
+                                                onChange={e => setForm(f => ({ ...f, sand_capacity_tons: e.target.value }))}
+                                                placeholder={t('fleet.sand_capacity_placeholder', 'Ex: 18')}
+                                                className="w-full px-3 py-2.5 border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                                                {t('fleet.daily_fixed_cost_eur', 'Coût fixe / jour (€)')}
+                                            </label>
+                                            <input
+                                                type="number"
+                                                step="50"
+                                                min="0"
+                                                max="10000"
+                                                value={form.daily_fixed_cost_eur}
+                                                onChange={e => setForm(f => ({ ...f, daily_fixed_cost_eur: e.target.value }))}
+                                                placeholder={t('fleet.daily_fixed_cost_placeholder', 'Ex: 1200')}
+                                                className="w-full px-3 py-2.5 border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400"
                                             />
                                         </div>
                                     </div>

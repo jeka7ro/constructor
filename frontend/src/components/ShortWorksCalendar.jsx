@@ -1193,24 +1193,64 @@ export default function ShortWorksCalendar({
     }, [clearEdgeWeekNav]);
 
     const totalsPerDay = useMemo(() => {
+        const teamMap = {};
+        (teams || []).forEach(tm => {
+            teamMap[String(tm.id)] = {
+                name: String(tm.name || '').replace(/^echip[aă]\s*/i, '').trim() || tm.name || '',
+                fullName: tm.name || '',
+                isGrue: /grue/i.test(String(tm.name || '')),
+                capacity: Number(tm.sand_capacity_tons) > 0 ? Number(tm.sand_capacity_tons) : 18.0,
+                color: tm.color || '#dc2626',
+            };
+        });
         const map = {};
         weeklyOrders.forEach(wo => {
             const dateStr = wo.start_date || wo.deadline_date;
             if (!dateStr) return;
+            if (wo.status === 'cancelled' || wo.status === 'deleted') return;
             try {
                 const datePart = dateStr.split('T')[0];
-                if (!map[datePart]) map[datePart] = { sand: 0, surface: 0 };
+                if (!map[datePart]) map[datePart] = { sand: 0, surface: 0, byTeam: {}, grueOverloads: [] };
                 
-                map[datePart].sand += calculateOrderSand(wo);
+                const orderSandT = calculateOrderSand(wo);
+                map[datePart].sand += orderSandT;
                 
                 const finalVols = Array.isArray(wo.volumes) ? wo.volumes : [];
                 const sumVol = finalVols.reduce((sum, v) => sum + (parseFloat(v.quantity) || 0), 0);
                 const fallbackSurf = parseFloat(wo.surface_area) || parseFloat(wo.surface) || parseFloat(wo.surface_m2) || 0;
                 map[datePart].surface += sumVol > 0 ? sumVol : fallbackSurf;
+
+                if (orderSandT > 0 && wo.assigned_team_id) {
+                    const tid = String(wo.assigned_team_id);
+                    const tMeta = teamMap[tid];
+                    if (tMeta && !tMeta.isGrue) {
+                        if (!map[datePart].byTeam[tid]) {
+                            map[datePart].byTeam[tid] = {
+                                id: tid,
+                                name: tMeta.name,
+                                fullName: tMeta.fullName,
+                                capacity: tMeta.capacity,
+                                color: tMeta.color,
+                                sand: 0,
+                            };
+                        }
+                        map[datePart].byTeam[tid].sand += orderSandT;
+                    }
+                }
             } catch (e) {}
         });
+        Object.values(map).forEach(entry => {
+            entry.grueOverloads = Object.values(entry.byTeam)
+                .filter(tb => tb.sand > tb.capacity + 0.1)
+                .map(tb => ({
+                    ...tb,
+                    sand: Number(tb.sand.toFixed(1)),
+                    deficit: Number((tb.sand - tb.capacity).toFixed(1)),
+                }))
+                .sort((a, b) => b.deficit - a.deficit);
+        });
         return map;
-    }, [weeklyOrders]);
+    }, [weeklyOrders, teams]);
 
     const { dynamicStartHour, dynamicEndHour, minOrderHour } = useMemo(() => {
         if (!weeklyOrders || weeklyOrders.length === 0) {
@@ -1755,9 +1795,10 @@ export default function ShortWorksCalendar({
                         {weekDays.map((day, i) => {
                             const isToday = isSameDay(day, new Date());
                             const dayStr = format(day, 'yyyy-MM-dd');
-                            const dailyTotals = totalsPerDay[dayStr] || { sand: 0, surface: 0 };
+                            const dailyTotals = totalsPerDay[dayStr] || { sand: 0, surface: 0, grueOverloads: [] };
                             const sandDisplay = dailyTotals.sand > 0 ? `${dailyTotals.sand.toFixed(1)}T` : '';
                             const surfDisplay = dailyTotals.surface > 0 ? `${dailyTotals.surface.toFixed(0)}m²` : '';
+                            const grueOverloads = dailyTotals.grueOverloads || [];
                             const holidayInfo = PUBLIC_HOLIDAYS_BE.find(h => h.date === dayStr);
 
                             return (
@@ -1769,12 +1810,22 @@ export default function ShortWorksCalendar({
                                     onDoubleClick={(e) => handleUnCompleteDay(day, e)}
                                     title={holidayInfo ? holidayInfo.name : ''}
                                 >
-                                    <span className={`text-[12px] uppercase font-extrabold ${isToday ? 'text-blue-600 dark:text-blue-400' : (holidayInfo ? 'text-red-500' : 'text-slate-600 dark:text-slate-300')}`}>
-                                        {format(day, 'EEE', { locale: dateLocale })}
-                                    </span>
-                                    <span className={`text-[16px] font-black leading-none mt-0.5 tabular-nums ${isToday ? 'text-blue-600 dark:text-blue-400' : (holidayInfo ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-slate-100')}`}>
-                                        {format(day, 'd')}
-                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                        <span className={`text-[11px] uppercase font-extrabold ${isToday ? 'text-blue-600 dark:text-blue-400' : (holidayInfo ? 'text-red-500' : 'text-slate-600 dark:text-slate-300')}`}>
+                                            {format(day, 'EEE', { locale: dateLocale })}
+                                        </span>
+                                        <span className={`text-[15px] font-black leading-none tabular-nums ${isToday ? 'text-blue-600 dark:text-blue-400' : (holidayInfo ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-slate-100')}`}>
+                                            {format(day, 'd')}
+                                        </span>
+                                        {grueOverloads.length > 0 && !holidayInfo && (
+                                            <span
+                                                title={grueOverloads.map(g => `${g.fullName}: ${g.sand} T / ${g.capacity} T (+${g.deficit} T)`).join(' · ')}
+                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-rose-500/12 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-[9.5px] font-black tabular-nums whitespace-nowrap leading-none"
+                                            >
+                                                Grue +{grueOverloads[0].deficit}T{grueOverloads.length > 1 ? ` ·${grueOverloads.length}` : ''}
+                                            </span>
+                                        )}
+                                    </div>
                                     {(dailyTotals.sand > 0 || dailyTotals.surface > 0) && !holidayInfo && (
                                         <div className="flex items-center gap-1.5 mt-0.5 tabular-nums">
                                             {dailyTotals.sand > 0 && (

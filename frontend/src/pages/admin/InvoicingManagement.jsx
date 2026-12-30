@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
     FileText, Search, ExternalLink, FileOutput, CheckCircle2, CircleDot, AlertTriangle,
     Loader2, X, User, Copy, Clock, Pencil, MoreVertical, XCircle, CalendarDays, Send,
-    RefreshCw, FileSpreadsheet, ShieldCheck, Building2, Download, FileCode, Euro, Users, Camera, Calculator, ChevronLeft, ChevronRight
+    RefreshCw, FileSpreadsheet, ShieldCheck, Building2, Download, FileCode, Euro, Users, Camera, Calculator, ChevronLeft, ChevronRight, TrendingUp, ChevronDown
 } from 'lucide-react'
 import api from '../../lib/api'
 import DataTable from '../../components/DataTable'
@@ -346,6 +346,28 @@ export default function InvoicingManagement() {
 
     const [workOrders, setWorkOrders] = useState(() => (typeof window !== 'undefined' && window.__adminInvoiceOrdersCache) || _invoicingMemoryCache.workOrders || [])
     const [clients, setClients] = useState(() => (typeof window !== 'undefined' && window.__adminClientsCache) || _invoicingMemoryCache.clients || [])
+    const [teamsMeta, setTeamsMeta] = useState([])
+    const [pnlOpen, setPnlOpen] = useState(false)
+    const [pnlCosts, setPnlCosts] = useState(() => {
+        try {
+            const raw = window.localStorage.getItem('davide_pnl_costs_v1')
+            if (raw) {
+                const parsed = JSON.parse(raw)
+                return {
+                    sandPerTon: Number(parsed.sandPerTon ?? 25),
+                    cementPerTon: Number(parsed.cementPerTon ?? 170),
+                    laborPerSqm: Number(parsed.laborPerSqm ?? 4),
+                    defaultDailyFixed: Number(parsed.defaultDailyFixed ?? 1200),
+                }
+            }
+        } catch {}
+        return { sandPerTon: 25, cementPerTon: 170, laborPerSqm: 4, defaultDailyFixed: 1200 }
+    })
+    useEffect(() => {
+        try {
+            window.localStorage.setItem('davide_pnl_costs_v1', JSON.stringify(pnlCosts))
+        } catch {}
+    }, [pnlCosts])
     const [loading, setLoading] = useState(() => !((typeof window !== 'undefined' && window.__adminInvoiceOrdersCache) || _invoicingMemoryCache.workOrders))
     const [previewWo, setPreviewWo] = useState(null)
     const [generatingId, setGeneratingId] = useState(null)
@@ -568,14 +590,16 @@ export default function InvoicingManagement() {
         const hasCache = Boolean((typeof window !== 'undefined' && window.__adminInvoiceOrdersCache) || _invoicingMemoryCache.workOrders)
         if (!isBackground && !hasCache) setLoading(true)
         try {
-            const [woRes, clRes, psRes] = await Promise.all([
+            const [woRes, clRes, psRes, teamsRes] = await Promise.all([
                 api.get('/admin/work-orders?limit=1000&invoice_mode=true'),
                 api.get('/admin/clients'),
-                api.get('/admin/pricing-settings').catch(() => ({ data: null }))
+                api.get('/admin/pricing-settings').catch(() => ({ data: null })),
+                api.get('/admin/teams/').catch(() => ({ data: { teams: [] } })),
             ])
             const wos = Array.isArray(woRes.data) ? woRes.data : (woRes.data?.items || woRes.data || [])
             const cls = Array.isArray(clRes.data) ? clRes.data : (clRes.data?.items || [])
             const ps = psRes.data || (typeof window !== 'undefined' && window.__adminPricingSettingsCache) || _invoicingMemoryCache.pricingSettings || null
+            const tms = Array.isArray(teamsRes.data?.teams) ? teamsRes.data.teams : []
             const nowStr = new Date().toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
             _invoicingMemoryCache = { workOrders: wos, clients: cls, pricingSettings: ps, lastUpdated: nowStr }
@@ -586,6 +610,7 @@ export default function InvoicingManagement() {
             }
             setWorkOrders(wos)
             setClients(cls)
+            setTeamsMeta(tms)
             if (ps) setPricingSettings(ps)
             setLastUpdated(nowStr)
         } catch (error) {
@@ -1116,6 +1141,33 @@ export default function InvoicingManagement() {
                 .replace(/,\s*(Belgi[eë]|Belgique|Belgium)\s*$/i, '')
                 .trim()
 
+            // Cement dosage check (normal calibrated range 165–215 kg/m³, target 190 kg/m³)
+            const volM3ForDosage = (realSurface > 0 && realThickness > 0)
+                ? (realSurface * realThickness) / 100
+                : (sandKg > 0 ? sandKg / 1600 : 0)
+            const cementDosage = (volM3ForDosage >= 0.8 && cementKg > 0)
+                ? Math.round(cementKg / volM3ForDosage)
+                : 0
+            const dosageStatus = cementDosage > 0
+                ? (cementDosage < 165 ? 'low' : (cementDosage > 215 ? 'high' : 'ok'))
+                : null
+            const dosageExcessEur = dosageStatus === 'high'
+                ? Math.round((Math.max(0, cementKg - volM3ForDosage * 190) / 1000) * (pnlCosts.cementPerTon || 170))
+                : 0
+
+            // Billing gap vs signed quote (unbilled extra m² / cm executed on site)
+            const quotedNet = Number(wo._fin?.net || 0)
+            const deltaSurf = (realSurface > 0 && estSurface > 0) ? Number((realSurface - estSurface).toFixed(1)) : 0
+            const deltaThick = (realThickness > 0 && estThickness > 0) ? Number((realThickness - estThickness).toFixed(1)) : 0
+            const billingGapEur = Number((realNet - quotedNet).toFixed(2))
+            const hasBillingGap = Boolean(
+                !wo.is_invoiced
+                && realSurface > 0
+                && estSurface > 0
+                && quotedNet > 0
+                && (billingGapEur >= 50 || (deltaSurf / estSurface >= 0.05 && billingGapEur >= 25))
+            )
+
             return {
                 ...wo,
                 _bc: {
@@ -1126,6 +1178,13 @@ export default function InvoicingManagement() {
                     realThickness,
                     sandKg,
                     cementKg,
+                    cementDosage,
+                    dosageStatus,
+                    dosageExcessEur,
+                    deltaSurf,
+                    deltaThick,
+                    billingGapEur,
+                    hasBillingGap,
                     hasMesh,
                     hasFoil,
                     metalicM2,
@@ -1142,16 +1201,98 @@ export default function InvoicingManagement() {
                 }
             }
         })
-    }, [enrichedOrders, dateFrom, dateTo, selectedTeams, pricingSettings])
+    }, [enrichedOrders, dateFrom, dateTo, selectedTeams, pricingSettings, pnlCosts.cementPerTon])
 
     const filteredBaseCalculRows = useMemo(() => {
         return baseCalculRows.filter(r => {
             if (baseCalculFilter === 'closed' && !r._bc.isClosed) return false
             if (baseCalculFilter === 'open' && (r._bc.isClosed || r._bc.isFuture)) return false
             if (baseCalculFilter === 'missing_photo' && (r._bc.hasMachinePhoto || r._bc.isFuture)) return false
+            if (baseCalculFilter === 'dosage_alert' && (!r._bc.dosageStatus || r._bc.dosageStatus === 'ok')) return false
+            if (baseCalculFilter === 'billing_gap' && !r._bc.hasBillingGap) return false
             return true
         })
     }, [baseCalculRows, baseCalculFilter])
+
+    // Real P&L Profitability breakdown per truck/team (matching Davide Chape's Nov 2026 Excel structure)
+    const baseCalculPnl = useMemo(() => {
+        const teamCostMap = {}
+        teamsMeta.forEach(tm => {
+            if (tm.name && Number(tm.daily_fixed_cost_eur) > 0) {
+                teamCostMap[tm.name] = Number(tm.daily_fixed_cost_eur)
+            }
+        })
+        const byTeam = {}
+        filteredBaseCalculRows.forEach(r => {
+            const bc = r._bc
+            if (bc.isFuture && !bc.isClosed) return
+            const tName = r.assigned_team_name || t('common.unassigned', 'Non assigné')
+            if (!byTeam[tName]) {
+                byTeam[tName] = {
+                    teamName: tName,
+                    teamColor: r.assigned_team_color || '#64748b',
+                    daysSet: new Set(),
+                    jobs: 0,
+                    m2: 0,
+                    sandKg: 0,
+                    cementKg: 0,
+                    revenueHT: 0,
+                    dailyFixedRate: teamCostMap[tName] ?? pnlCosts.defaultDailyFixed,
+                }
+            }
+            const g = byTeam[tName]
+            if (r._workDate) g.daysSet.add(r._workDate)
+            g.jobs += 1
+            g.m2 += bc.realSurface
+            g.sandKg += bc.sandKg
+            g.cementKg += bc.cementKg
+            if (bc.realSurface > 0 || bc.isClosed) g.revenueHT += bc.realNet
+        })
+
+        const rows = Object.values(byTeam).map(g => {
+            const days = g.daysSet.size
+            const sandCost = (g.sandKg / 1000) * pnlCosts.sandPerTon
+            const cementCost = (g.cementKg / 1000) * pnlCosts.cementPerTon
+            const laborCost = g.m2 * pnlCosts.laborPerSqm
+            const fixedCost = days * g.dailyFixedRate
+            const totalCost = sandCost + cementCost + laborCost + fixedCost
+            const netProfit = g.revenueHT - totalCost
+            const marginPct = g.revenueHT > 0 ? Math.round((netProfit / g.revenueHT) * 100) : 0
+            return {
+                teamName: g.teamName,
+                teamColor: g.teamColor,
+                days,
+                jobs: g.jobs,
+                m2: Math.round(g.m2),
+                sandTons: Number((g.sandKg / 1000).toFixed(1)),
+                cementTons: Number((g.cementKg / 1000).toFixed(1)),
+                revenueHT: Math.round(g.revenueHT),
+                sandCost: Math.round(sandCost),
+                cementCost: Math.round(cementCost),
+                laborCost: Math.round(laborCost),
+                fixedCost: Math.round(fixedCost),
+                dailyFixedRate: g.dailyFixedRate,
+                totalCost: Math.round(totalCost),
+                netProfit: Math.round(netProfit),
+                marginPct,
+            }
+        }).sort((a, b) => b.revenueHT - a.revenueHT)
+
+        const totals = rows.reduce((acc, r) => {
+            acc.days += r.days
+            acc.revenueHT += r.revenueHT
+            acc.sandCost += r.sandCost
+            acc.cementCost += r.cementCost
+            acc.laborCost += r.laborCost
+            acc.fixedCost += r.fixedCost
+            acc.totalCost += r.totalCost
+            acc.netProfit += r.netProfit
+            return acc
+        }, { days: 0, revenueHT: 0, sandCost: 0, cementCost: 0, laborCost: 0, fixedCost: 0, totalCost: 0, netProfit: 0 })
+        totals.marginPct = totals.revenueHT > 0 ? Math.round((totals.netProfit / totals.revenueHT) * 100) : 0
+
+        return { rows, totals }
+    }, [filteredBaseCalculRows, teamsMeta, pnlCosts, t])
 
     const baseCalculTotals = useMemo(() => {
         const raw = filteredBaseCalculRows.reduce((acc, r) => {
@@ -1347,6 +1488,24 @@ export default function InvoicingManagement() {
                                 <span className="text-[10.5px] font-semibold text-slate-400 ml-1">{t('base_calcul.cement_unit', 'ciment')}</span>
                             </span>
                         )}
+                        {r._bc.dosageStatus === 'low' && (
+                            <span
+                                title={t('base_calcul.dosage_low_tip', 'Sous-dosage ciment (< 165 kg/m³) — risque de fissuration')}
+                                className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 w-fit"
+                            >
+                                <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                {r._bc.cementDosage} kg/m³ ({t('base_calcul.dosage_low', 'bas')})
+                            </span>
+                        )}
+                        {r._bc.dosageStatus === 'high' && (
+                            <span
+                                title={t('base_calcul.dosage_high_tip', 'Surdosage ciment (> 215 kg/m³) — surcoût matière')}
+                                className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 w-fit"
+                            >
+                                <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                {r._bc.cementDosage} kg/m³ (+{r._bc.dosageExcessEur} €)
+                            </span>
+                        )}
                     </div>
                 )
             }
@@ -1388,6 +1547,17 @@ export default function InvoicingManagement() {
                     <span className="text-[11.5px] font-bold text-slate-500 dark:text-slate-400">
                         TTC ({r._bc.realVatRate}%): {r._bc.realGross.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                     </span>
+                    {r._bc.hasBillingGap && (
+                        <button
+                            type="button"
+                            onClick={() => handleOpenPreview(r)}
+                            title={t('base_calcul.billing_gap_tip', 'Surface/épaisseur réelle supérieure au devis — cliquez pour mettre à jour la facture')}
+                            className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-extrabold bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/30 w-fit cursor-pointer transition-colors"
+                        >
+                            <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                            <span>+{Math.round(r._bc.billingGapEur).toLocaleString('de-DE')} € {t('base_calcul.vs_quote_short', 'vs devis')}</span>
+                        </button>
+                    )}
                 </div>
             )
         },
@@ -1576,6 +1746,8 @@ export default function InvoicingManagement() {
             sortValue: (wo) => wo._fin?.net || 0,
             render: (wo) => {
                 const { net, vatRate, gross } = wo._fin
+                const bcMatch = baseCalculRows.find(r => r.id === wo.id)
+                const gap = bcMatch?._bc
                 return (
                     <div className="tabular-nums whitespace-nowrap">
                         <div className="text-[15.5px] font-black text-slate-900 dark:text-white leading-tight">
@@ -1585,6 +1757,20 @@ export default function InvoicingManagement() {
                             <div className="text-[12px] font-semibold text-slate-500 mt-0.5">
                                 TTC ({vatRate}%): <strong className="text-slate-700 dark:text-slate-300">{gross.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</strong>
                             </div>
+                        )}
+                        {gap?.hasBillingGap && (
+                            <button
+                                type="button"
+                                onClick={() => handleOpenPreview(wo)}
+                                title={t('base_calcul.billing_gap_tip', 'Surface/épaisseur réelle supérieure au devis — cliquez pour mettre à jour la facture')}
+                                className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-extrabold bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/30 cursor-pointer transition-colors"
+                            >
+                                <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                <span>
+                                    +{Math.round(gap.billingGapEur).toLocaleString('de-DE')} € {t('base_calcul.vs_quote_short', 'vs devis')}
+                                    {gap.deltaSurf > 0 ? ` (+${gap.deltaSurf} m²)` : ''}
+                                </span>
+                            </button>
                         )}
                     </div>
                 )
@@ -2109,6 +2295,131 @@ export default function InvoicingManagement() {
                         </div>
                     </div>
 
+                    {/* ── REAL PROFITABILITY P&L STRIP PER TRUCK (Collapsible Apple HIG Card) ── */}
+                    {baseCalculPnl.rows.length > 0 && (
+                        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] overflow-hidden">
+                            <button
+                                type="button"
+                                onClick={() => setPnlOpen(v => !v)}
+                                className="w-full px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer text-left"
+                            >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                    <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                                        baseCalculPnl.totals.netProfit >= 0
+                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                                    }`}>
+                                        <TrendingUp className="w-4 h-4" />
+                                    </span>
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="text-[13.5px] font-black text-slate-900 dark:text-white tracking-tight">
+                                                {t('base_calcul.pnl_title', 'Rentabilité réelle par camion (P&L)')}
+                                            </span>
+                                            <span className={`px-2 py-0.5 rounded-full text-[11.5px] font-black tabular-nums whitespace-nowrap ${
+                                                baseCalculPnl.totals.netProfit >= 0
+                                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
+                                                    : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/25'
+                                            }`}>
+                                                {baseCalculPnl.totals.netProfit >= 0 ? '+' : ''}{baseCalculPnl.totals.netProfit.toLocaleString('de-DE')} € ({baseCalculPnl.totals.marginPct}%)
+                                            </span>
+                                        </div>
+                                        <p className="text-[11.5px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                                            {t('base_calcul.pnl_revenue', 'Revenu HT')}: {baseCalculPnl.totals.revenueHT.toLocaleString('de-DE')} € − {t('base_calcul.pnl_costs', 'Coûts')}: {baseCalculPnl.totals.totalCost.toLocaleString('de-DE')} €
+                                            {' '}({t('base_calcul.sand_short', 'sable')} {baseCalculPnl.totals.sandCost.toLocaleString('de-DE')} € · {t('base_calcul.cement_short', 'ciment')} {baseCalculPnl.totals.cementCost.toLocaleString('de-DE')} € · {t('base_calcul.pnl_labor', 'MO')} {baseCalculPnl.totals.laborCost.toLocaleString('de-DE')} € · {t('base_calcul.pnl_fixed', 'fixe')} {baseCalculPnl.totals.fixedCost.toLocaleString('de-DE')} €)
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[12px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
+                                    <span>{pnlOpen ? t('common.hide', 'Masquer') : t('base_calcul.pnl_details', 'Détails par camion')}</span>
+                                    <ChevronDown className={`w-4 h-4 transition-transform ${pnlOpen ? 'rotate-180' : ''}`} />
+                                </div>
+                            </button>
+
+                            {pnlOpen && (
+                                <div className="px-5 pb-4 pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
+                                    {/* Editable Unit Costs Bar */}
+                                    <div className="flex flex-wrap items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 text-[12px]">
+                                        <span className="font-extrabold text-slate-600 dark:text-slate-300 uppercase tracking-wider text-[10.5px]">
+                                            {t('base_calcul.pnl_unit_costs', 'Coûts unitaires')}:
+                                        </span>
+                                        {[
+                                            { key: 'sandPerTon', label: t('base_calcul.pnl_sand_rate', 'Sable (€/T)') },
+                                            { key: 'cementPerTon', label: t('base_calcul.pnl_cement_rate', 'Ciment (€/T)') },
+                                            { key: 'laborPerSqm', label: t('base_calcul.pnl_labor_rate', 'Main-d’œuvre (€/m²)') },
+                                            { key: 'defaultDailyFixed', label: t('base_calcul.pnl_fixed_rate', 'Fixe défaut (€/jour)') },
+                                        ].map(field => (
+                                            <label key={field.key} className="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                                                <span className="whitespace-nowrap">{field.label}</span>
+                                                <input
+                                                    type="number"
+                                                    step="any"
+                                                    min="0"
+                                                    value={pnlCosts[field.key]}
+                                                    onChange={e => setPnlCosts(prev => ({ ...prev, [field.key]: parseFloat(e.target.value) || 0 }))}
+                                                    className="w-20 h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-extrabold text-[12px] tabular-nums text-right outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]/30"
+                                                />
+                                            </label>
+                                        ))}
+                                    </div>
+
+                                    {/* Per-Truck P&L Grid (Apple Inset Grouped — zero raw HTML tables) */}
+                                    <div className="space-y-1.5 tabular-nums">
+                                        <div className="hidden md:grid md:grid-cols-12 gap-2 px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400">
+                                            <div className="col-span-3">{t('logistics.col_team', 'Équipe / Camion')}</div>
+                                            <div className="col-span-1 text-right">{t('base_calcul.pnl_days', 'Jours')}</div>
+                                            <div className="col-span-1 text-right">m²</div>
+                                            <div className="col-span-2 text-right">{t('base_calcul.pnl_revenue', 'Revenu HT')}</div>
+                                            <div className="col-span-2 text-right">{t('base_calcul.pnl_mat_labor', 'Mat. + MO')}</div>
+                                            <div className="col-span-1 text-right">{t('base_calcul.pnl_fixed', 'Fixe')}</div>
+                                            <div className="col-span-2 text-right">{t('base_calcul.pnl_net_profit', 'Profit Net')}</div>
+                                        </div>
+                                        {baseCalculPnl.rows.map(tr => (
+                                            <div
+                                                key={tr.teamName}
+                                                className="grid grid-cols-2 md:grid-cols-12 gap-2 items-center px-3 py-2.5 rounded-xl bg-slate-50/75 dark:bg-slate-800/45 border border-slate-200/70 dark:border-slate-700/60 text-[12.5px]"
+                                            >
+                                                <div className="col-span-2 md:col-span-3 flex items-center gap-2 min-w-0">
+                                                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: tr.teamColor }} />
+                                                    <div className="min-w-0">
+                                                        <span className="font-extrabold text-slate-900 dark:text-white truncate block">{tr.teamName}</span>
+                                                        <span className="text-[10.5px] font-semibold text-slate-400 whitespace-nowrap">
+                                                            {tr.jobs} {t('invoicing.jobs_short', 'chantiers')} · {tr.sandTons} T / {tr.cementTons} T
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <div className="md:col-span-1 md:text-right font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                                    {tr.days} j
+                                                </div>
+                                                <div className="md:col-span-1 md:text-right font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                                    {tr.m2.toLocaleString('de-DE')}
+                                                </div>
+                                                <div className="md:col-span-2 md:text-right font-black text-slate-900 dark:text-white whitespace-nowrap">
+                                                    {tr.revenueHT.toLocaleString('de-DE')} €
+                                                </div>
+                                                <div className="md:col-span-2 md:text-right font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap" title={`${t('base_calcul.sand_short', 'sable')} ${tr.sandCost}€ + ${t('base_calcul.cement_short', 'ciment')} ${tr.cementCost}€ + ${t('base_calcul.pnl_labor', 'MO')} ${tr.laborCost}€`}>
+                                                    −{(tr.sandCost + tr.cementCost + tr.laborCost).toLocaleString('de-DE')} €
+                                                </div>
+                                                <div className="md:col-span-1 md:text-right font-semibold text-slate-500 whitespace-nowrap" title={`${tr.days} × ${tr.dailyFixedRate} €/j`}>
+                                                    −{tr.fixedCost.toLocaleString('de-DE')} €
+                                                </div>
+                                                <div className="col-span-2 md:col-span-2 md:text-right whitespace-nowrap">
+                                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[12px] font-black ${
+                                                        tr.netProfit >= 0
+                                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                                    }`}>
+                                                        {tr.netProfit >= 0 ? '+' : ''}{tr.netProfit.toLocaleString('de-DE')} € ({tr.marginPct}%)
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {/* ── BASE DE CALCUL DATATABLE (Filters + Search merged on ONE single row) ── */}
                     <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col">
                         <DataTable
@@ -2128,6 +2439,8 @@ export default function InvoicingManagement() {
                                         { key: 'closed', label: `${t('base_calcul.closed_plural', 'Clôturés')} (${baseCalculRows.filter(r => r._bc.isClosed).length})` },
                                         { key: 'open', label: `${t('base_calcul.not_closed_plural', 'Non clôturés')} (${baseCalculRows.filter(r => !r._bc.isClosed && !r._bc.isFuture).length})` },
                                         { key: 'missing_photo', label: `${t('base_calcul.missing_truck_photo_plural', 'Sans photo camion')} (${baseCalculRows.filter(r => !r._bc.hasMachinePhoto && !r._bc.isFuture).length})` },
+                                        ...(baseCalculRows.some(r => r._bc.dosageStatus && r._bc.dosageStatus !== 'ok') ? [{ key: 'dosage_alert', label: `${t('base_calcul.dosage_filter', 'Dosage ⚠')} (${baseCalculRows.filter(r => r._bc.dosageStatus && r._bc.dosageStatus !== 'ok').length})` }] : []),
+                                        ...(baseCalculRows.some(r => r._bc.hasBillingGap) ? [{ key: 'billing_gap', label: `${t('base_calcul.billing_gap_filter', 'Écart devis')} (${baseCalculRows.filter(r => r._bc.hasBillingGap).length})` }] : []),
                                     ].map(f => (
                                         <button
                                             key={f.key}

@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File,
 from sqlalchemy.orm import Session
 import os
 from sqlalchemy import and_, desc
-from typing import List, Optional
-from pydantic import BaseModel, Field
+from typing import List, Optional, Union
+from pydantic import BaseModel, Field, field_validator
 from datetime import datetime, date, timedelta
 
 import json
@@ -32,8 +32,21 @@ class VehicleCreate(BaseModel):
     status: str = "active"
     notes: Optional[str] = None
     documents: Optional[list] = None
+    sand_capacity_tons: Optional[float] = None
+    daily_fixed_cost_eur: Optional[float] = None
     site_ids: List[str] = []
     user_ids: List[str] = []
+
+    @field_validator("sand_capacity_tons", "daily_fixed_cost_eur", mode="before")
+    @classmethod
+    def _parse_sand_cap_create(cls, v):
+        if v is None or v == "":
+            return None
+        if isinstance(v, str):
+            v = v.strip().replace(",", ".")
+            if not v:
+                return None
+        return float(v)
 
 
 class VehicleUpdate(BaseModel):
@@ -47,8 +60,21 @@ class VehicleUpdate(BaseModel):
     status: Optional[str] = None
     notes: Optional[str] = None
     documents: Optional[list] = None
+    sand_capacity_tons: Optional[float] = None
+    daily_fixed_cost_eur: Optional[float] = None
     site_ids: Optional[List[str]] = None
     user_ids: Optional[List[str]] = None
+
+    @field_validator("sand_capacity_tons", "daily_fixed_cost_eur", mode="before")
+    @classmethod
+    def _parse_sand_cap_update(cls, v):
+        if v is None or v == "":
+            return None
+        if isinstance(v, str):
+            v = v.strip().replace(",", ".")
+            if not v:
+                return None
+        return float(v)
 
 
 class VehicleResponse(BaseModel):
@@ -105,6 +131,8 @@ def get_vehicle_with_ids(vehicle: Vehicle, db: Session) -> dict:
             "status": vehicle.status,
             "notes": vehicle.notes,
             "documents": vehicle.documents,
+            "sand_capacity_tons": getattr(vehicle, "sand_capacity_tons", None),
+            "daily_fixed_cost_eur": getattr(vehicle, "daily_fixed_cost_eur", None),
             "site_ids": site_ids,
             "user_ids": user_ids,
             "created_at": vehicle.created_at,
@@ -318,6 +346,8 @@ def create_vehicle(
         status=payload.status,
         notes=payload.notes,
         documents=payload.documents,
+        sand_capacity_tons=payload.sand_capacity_tons,
+        daily_fixed_cost_eur=payload.daily_fixed_cost_eur,
     )
     db.add(v)
     db.flush()  # get ID before sync
@@ -362,6 +392,10 @@ def update_vehicle(
         v.notes = payload.notes
     if hasattr(payload, 'documents') and payload.documents is not None:
         v.documents = payload.documents
+    if "sand_capacity_tons" in payload.model_fields_set:
+        v.sand_capacity_tons = payload.sand_capacity_tons
+    if "daily_fixed_cost_eur" in payload.model_fields_set:
+        v.daily_fixed_cost_eur = payload.daily_fixed_cost_eur
 
     if payload.site_ids is not None or payload.user_ids is not None:
         sync_assignments(

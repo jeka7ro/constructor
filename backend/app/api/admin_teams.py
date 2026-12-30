@@ -7,7 +7,7 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 from app.database import get_db
-from app.models import Team, TeamMember, User, ConstructionSite, Role, Admin
+from app.models import Team, TeamMember, User, ConstructionSite, Role, Admin, Vehicle
 from app.api.admin_auth import get_current_admin
 from app.timezone import get_local_today
 
@@ -21,6 +21,8 @@ class AdminTeamCreate(BaseModel):
     color: Optional[str] = None
     robaws_email: Optional[str] = None
     robaws_password: Optional[str] = None
+    whatsapp_group_id: Optional[str] = None
+    default_vehicle_id: Optional[str] = None
     member_ids: List[str] = Field(default_factory=list)
 
 
@@ -31,6 +33,8 @@ class AdminTeamUpdate(BaseModel):
     color: Optional[str] = None
     robaws_email: Optional[str] = None
     robaws_password: Optional[str] = None
+    whatsapp_group_id: Optional[str] = None
+    default_vehicle_id: Optional[str] = None
     is_active: Optional[bool] = None
 
 
@@ -52,6 +56,7 @@ def team_to_dict(team, db):
                 "role_name": role.name if role else "N/A",
             })
 
+    veh = db.query(Vehicle).filter(Vehicle.id == team.default_vehicle_id).first() if getattr(team, "default_vehicle_id", None) else None
     return {
         "id": team.id,
         "name": team.name,
@@ -63,6 +68,13 @@ def team_to_dict(team, db):
         "color": team.color,
         "robaws_email": team.robaws_email,
         "robaws_password": team.robaws_password,
+        "whatsapp_group_id": getattr(team, "whatsapp_group_id", None),
+        "default_vehicle_id": getattr(team, "default_vehicle_id", None),
+        "vehicle_id": veh.id if veh else None,
+        "vehicle_name": veh.name if veh else None,
+        "plate_number": (veh.plate_number if veh and veh.plate_number != "NN" else None),
+        "sand_capacity_tons": getattr(veh, "sand_capacity_tons", None) if veh else None,
+        "daily_fixed_cost_eur": getattr(veh, "daily_fixed_cost_eur", None) if veh else None,
         "member_count": len(members) + (1 if leader else 0),
         "members": members,
         "created_at": team.created_at.isoformat() if team.created_at else None,
@@ -110,12 +122,12 @@ def list_teams(
     try:
         from sqlalchemy import text as sqlt
         veh_rows = db.execute(sqlt("""
-            SELECT t.id AS team_id, v.id AS vehicle_id, v.name AS vehicle_name, v.plate_number
+            SELECT t.id AS team_id, v.id AS vehicle_id, v.name AS vehicle_name, v.plate_number, v.sand_capacity_tons, v.daily_fixed_cost_eur
             FROM saas_app.teams t
             LEFT JOIN saas_app.team_members tm ON tm.team_id = t.id AND tm.is_active = true
             LEFT JOIN saas_app.vehicle_user_assignments vua
                    ON (vua.user_id = tm.user_id OR vua.user_id = t.team_leader_id) AND vua.is_active = true
-            LEFT JOIN saas_app.vehicles v ON v.id = vua.vehicle_id
+            LEFT JOIN saas_app.vehicles v ON v.id = COALESCE(t.default_vehicle_id, vua.vehicle_id)
             WHERE v.id IS NOT NULL
         """)).fetchall()
         for vr in veh_rows:
@@ -125,6 +137,8 @@ def list_teams(
                     "vehicle_id": str(vr.vehicle_id),
                     "vehicle_name": vr.vehicle_name,
                     "plate_number": plate,
+                    "sand_capacity_tons": vr.sand_capacity_tons,
+                    "daily_fixed_cost_eur": vr.daily_fixed_cost_eur,
                 }
     except Exception as _ve:
         db.rollback()
@@ -148,15 +162,54 @@ def list_teams(
             "color": team.color,
             "robaws_email": team.robaws_email,
             "robaws_password": team.robaws_password,
+            "whatsapp_group_id": getattr(team, "whatsapp_group_id", None),
+            "default_vehicle_id": getattr(team, "default_vehicle_id", None),
             "member_count": len(members) + (1 if leader else 0),
             "members": members,
             "vehicle_id": veh_info.get("vehicle_id"),
             "vehicle_name": veh_info.get("vehicle_name"),
             "plate_number": veh_info.get("plate_number"),
+            "sand_capacity_tons": veh_info.get("sand_capacity_tons"),
+            "daily_fixed_cost_eur": veh_info.get("daily_fixed_cost_eur"),
             "created_at": team.created_at.isoformat() if team.created_at else None,
         })
         
     return {"teams": result}
+
+
+@router.get("/whatsapp-groups")
+def list_ultramsg_whatsapp_groups(
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """Fetch WhatsApp groups where the connected UltraMsg number is a member."""
+    import os
+    import httpx
+
+    inst = os.getenv("ULTRAMSG_INSTANCE_ID")
+    tok = os.getenv("ULTRAMSG_API_TOKEN")
+    if not inst or not tok:
+        return {"groups": [], "connected": False}
+    try:
+        r = httpx.get(
+            f"https://api.ultramsg.com/{inst}/groups",
+            params={"token": tok},
+            timeout=8.0,
+        )
+        if r.status_code != 200:
+            return {"groups": [], "connected": False}
+        raw = r.json()
+        if not isinstance(raw, list):
+            return {"groups": [], "connected": True}
+        groups = []
+        for g in raw:
+            gid = str(g.get("id") or "").strip()
+            gname = str(g.get("name") or gid).strip()
+            if gid.endswith("@g.us"):
+                groups.append({"id": gid, "name": gname})
+        groups.sort(key=lambda x: x["name"].lower())
+        return {"groups": groups, "connected": True}
+    except Exception:
+        return {"groups": [], "connected": False}
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
@@ -178,6 +231,8 @@ def create_team(
         color=data.color,
         robaws_email=data.robaws_email,
         robaws_password=data.robaws_password,
+        whatsapp_group_id=(data.whatsapp_group_id.strip() if data.whatsapp_group_id else None),
+        default_vehicle_id=(data.default_vehicle_id or None),
         is_active=True,
     )
     db.add(team)
@@ -216,6 +271,10 @@ def update_team(
         team.robaws_email = data.robaws_email
     if data.robaws_password is not None:
         team.robaws_password = data.robaws_password
+    if "whatsapp_group_id" in data.model_fields_set:
+        team.whatsapp_group_id = data.whatsapp_group_id.strip() if data.whatsapp_group_id else None
+    if "default_vehicle_id" in data.model_fields_set:
+        team.default_vehicle_id = data.default_vehicle_id or None
     if data.is_active is not None:
         team.is_active = data.is_active
 

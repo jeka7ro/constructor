@@ -7,7 +7,7 @@ import apiClient from '../../lib/api'
 import DataTable from '../../components/DataTable'
 import {
     Users, Plus, Search, Trash2, Edit3, Building2,
-    Loader2, UserPlus, X, Check, ChevronDown, Shield
+    Loader2, UserPlus, X, Check, ChevronDown, Shield, Truck, MessageSquare, RefreshCw
 } from 'lucide-react'
 
 export default function TeamsManagement() {
@@ -18,6 +18,9 @@ export default function TeamsManagement() {
     const [loading, setLoading] = useState(true)
     const [users, setUsers] = useState([])
     const [sites, setSites] = useState([])
+    const [vehicles, setVehicles] = useState([])
+    const [waGroups, setWaGroups] = useState([])
+    const [waGroupsLoading, setWaGroupsLoading] = useState(false)
     
     // Create / Edit form
     const [showModal, setShowModal] = useState(false)
@@ -29,6 +32,8 @@ export default function TeamsManagement() {
     const [newColor, setNewColor] = useState('#94a3b8')
     const [newRobawsEmail, setNewRobawsEmail] = useState('')
     const [newRobawsPassword, setNewRobawsPassword] = useState('')
+    const [newWhatsappGroupId, setNewWhatsappGroupId] = useState('')
+    const [newDefaultVehicleId, setNewDefaultVehicleId] = useState('')
     const [newMembers, setNewMembers] = useState([])
     const [searchQ, setSearchQ] = useState('')
     const [globalSearch, setGlobalSearch] = useState('')
@@ -78,11 +83,37 @@ export default function TeamsManagement() {
         } catch (e) { console.error(e) }
     }, [api])
 
+    const fetchVehicles = useCallback(async () => {
+        try {
+            const data = await api('/admin/vehicles?page_size=1000')
+            setVehicles(Array.isArray(data?.vehicles) ? data.vehicles : (Array.isArray(data) ? data : []))
+        } catch (e) { console.error(e) }
+    }, [api])
+
+    const fetchWaGroups = useCallback(async () => {
+        setWaGroupsLoading(true)
+        try {
+            const data = await api('/admin/teams/whatsapp-groups')
+            setWaGroups(Array.isArray(data?.groups) ? data.groups : [])
+        } catch (e) {
+            console.error(e)
+        } finally {
+            setWaGroupsLoading(false)
+        }
+    }, [api])
+
+    useEffect(() => {
+        if (showModal && waGroups.length === 0) {
+            fetchWaGroups()
+        }
+    }, [showModal, waGroups.length, fetchWaGroups])
+
     useEffect(() => {
         fetchTeams()
         fetchUsers()
         fetchSites()
-    }, [fetchTeams, fetchUsers, fetchSites])
+        fetchVehicles()
+    }, [fetchTeams, fetchUsers, fetchSites, fetchVehicles])
 
     const handleSave = async () => {
         if (!newName.trim() || !newLeader) return
@@ -95,6 +126,8 @@ export default function TeamsManagement() {
                 color: newColor, 
                 robaws_email: newRobawsEmail || null,
                 robaws_password: newRobawsPassword || null,
+                whatsapp_group_id: newWhatsappGroupId.trim() || null,
+                default_vehicle_id: newDefaultVehicleId || null,
                 member_ids: newMembers 
             }
             if (editingTeamId) {
@@ -110,6 +143,8 @@ export default function TeamsManagement() {
             setNewColor('#94a3b8')
             setNewRobawsEmail('')
             setNewRobawsPassword('')
+            setNewWhatsappGroupId('')
+            setNewDefaultVehicleId('')
             setNewMembers([])
             setShowWorkersList(false)
             fetchTeams()
@@ -133,6 +168,8 @@ export default function TeamsManagement() {
         setNewColor(team.color || '#94a3b8')
         setNewRobawsEmail(team.robaws_email || '')
         setNewRobawsPassword(team.robaws_password || '')
+        setNewWhatsappGroupId(team.whatsapp_group_id || '')
+        setNewDefaultVehicleId(team.default_vehicle_id || team.vehicle_id || '')
         setNewMembers(team.members?.map(m => m.user_id) || [])
         setShowWorkersList(false)
         setShowModal(true)
@@ -176,14 +213,33 @@ export default function TeamsManagement() {
         {
             key: 'name', label: t('teams.team_name'), sortable: true,
             render: (team) => (
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                     <div 
-                        className="w-8 h-8 rounded-full flex items-center justify-center border shadow-sm"
+                        className="w-8 h-8 rounded-full flex items-center justify-center border shadow-sm shrink-0"
                         style={{ backgroundColor: team.color || '#94a3b8', borderColor: team.color || '#94a3b8' }}
                     >
                         <Users className="w-4 h-4 text-white drop-shadow-md" />
                     </div>
-                    <span className="font-bold text-slate-900 dark:text-white">{team.name}</span>
+                    <div className="min-w-0">
+                        <span className="font-bold text-slate-900 dark:text-white block truncate">{team.name}</span>
+                        {(team.vehicle_name || team.whatsapp_group_id) && (
+                            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                                {team.vehicle_name && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 tabular-nums whitespace-nowrap">
+                                        <Truck className="w-2.5 h-2.5 shrink-0" />
+                                        {team.vehicle_name}
+                                        {Number(team.sand_capacity_tons) > 0 ? ` · ${Number(team.sand_capacity_tons)} T` : ''}
+                                    </span>
+                                )}
+                                {team.whatsapp_group_id && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-700/60 whitespace-nowrap" title={team.whatsapp_group_id}>
+                                        <MessageSquare className="w-2.5 h-2.5 shrink-0" />
+                                        {t('teams.whatsapp_connected', 'WhatsApp actif')}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 </div>
             )
         },
@@ -254,6 +310,8 @@ export default function TeamsManagement() {
                         setNewColor('#94a3b8'); 
                         setNewRobawsEmail('');
                         setNewRobawsPassword('');
+                        setNewWhatsappGroupId('');
+                        setNewDefaultVehicleId('');
                         setNewMembers([]); 
                         setShowModal(true) 
                     }}
@@ -357,6 +415,61 @@ export default function TeamsManagement() {
                             </div>
 
                             <div>
+                                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">{t('teams.default_vehicle', 'Camion par défaut (calcul sable & GPS)')}</label>
+                                <select
+                                    value={newDefaultVehicleId} onChange={e => setNewDefaultVehicleId(e.target.value)}
+                                    className="w-full px-5 py-3 border border-slate-200 dark:border-slate-700 rounded-full focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10 outline-none appearance-none bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm"
+                                >
+                                    <option value="">{t('teams.no_default_vehicle', 'Détection automatique via chauffeur')}</option>
+                                    {vehicles.map(v => (
+                                        <option key={v.id} value={v.id}>
+                                            {v.name}{v.plate_number && v.plate_number !== 'NN' ? ` (${v.plate_number})` : ''}{Number(v.sand_capacity_tons) > 0 ? ` — ${Number(v.sand_capacity_tons)} T` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div>
+                                <div className="flex items-center justify-between mb-1">
+                                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
+                                        {t('teams.whatsapp_group_id', 'ID Groupe WhatsApp équipe (mesures & Bremat)')}
+                                    </label>
+                                    <button
+                                        type="button"
+                                        onClick={fetchWaGroups}
+                                        disabled={waGroupsLoading}
+                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[color:var(--tenant-bg)] hover:underline cursor-pointer disabled:opacity-50"
+                                        title={t('teams.whatsapp_refresh_groups', 'Actualiser les groupes WhatsApp')}
+                                    >
+                                        <RefreshCw className={`w-3 h-3 ${waGroupsLoading ? 'animate-spin' : ''}`} />
+                                        <span>{t('teams.whatsapp_refresh_groups', 'Actualiser')}</span>
+                                    </button>
+                                </div>
+                                {waGroups.length > 0 && (
+                                    <select
+                                        value={waGroups.some(g => g.id === newWhatsappGroupId) ? newWhatsappGroupId : ''}
+                                        onChange={e => {
+                                            if (e.target.value) setNewWhatsappGroupId(e.target.value)
+                                        }}
+                                        className="w-full mb-2 px-5 py-2.5 border border-slate-200 dark:border-slate-700 rounded-full focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10 outline-none appearance-none bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-semibold"
+                                    >
+                                        <option value="">{t('teams.whatsapp_select_group', 'Choisir un groupe WhatsApp connecté...')}</option>
+                                        {waGroups.map(g => (
+                                            <option key={g.id} value={g.id}>{g.name} ({g.id})</option>
+                                        ))}
+                                    </select>
+                                )}
+                                <input
+                                    type="text" value={newWhatsappGroupId} onChange={e => setNewWhatsappGroupId(e.target.value)}
+                                    placeholder={t('teams.whatsapp_group_placeholder', 'Ex: 120363042198765432@g.us')}
+                                    className="w-full px-5 py-3 border border-slate-200 dark:border-slate-700 rounded-full bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10 outline-none font-mono"
+                                />
+                                <p className="text-[11px] text-slate-400 mt-1 px-2">
+                                    {t('teams.whatsapp_group_hint', 'Permet de lire automatiquement les mesures du matin et les photos Bremat envoyées sur le groupe.')}
+                                </p>
+                            </div>
+
+                            <div>
                                 <label className="block text-sm font-semibold text-slate-700 mb-1">{t('teams.calendar_color', 'Culoare Alocată pe Calendar')}</label>
                                 <div className="flex items-center gap-3">
                                     <input
@@ -444,7 +557,7 @@ export default function TeamsManagement() {
                             <button onClick={() => setShowModal(false)} className="h-[42px] px-5 bg-white border border-slate-300/90 text-slate-700 font-bold text-[14px] hover:bg-slate-50 rounded-[13px] shadow-2xs transition-all active:scale-[0.98]">
                                 {t('common.cancel', 'Annuler')}
                             </button>
-                            <button onClick={handleSave} disabled={saving} className="h-[42px] px-7 bg-blue-600 text-white font-bold text-[14px] rounded-[13px] shadow-[0_8px_18px_-4px_rgba(37,99,235,0.45)] hover:bg-blue-700 transition-all active:scale-[0.98] disabled:opacity-50 flex items-center justify-center min-w-[140px]">
+                            <button onClick={handleSave} disabled={saving} className="h-[42px] px-7 bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] font-bold text-[14px] rounded-[13px] shadow-sm hover:brightness-95 transition-all active:scale-[0.98] disabled:opacity-50 flex items-center justify-center min-w-[140px] cursor-pointer">
                                 {saving ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : (editingTeamId ? t('common.save', 'Enregistrer') : t('teams.create', 'Créer'))}
                             </button>
                         </div>

@@ -498,6 +498,8 @@ class Team(Base):
     color = Column(String(7), nullable=True, default="#94a3b8") # HEX color
     robaws_email = Column(String(255), nullable=True)
     robaws_password = Column(String(255), nullable=True)
+    whatsapp_group_id = Column(String(120), nullable=True)
+    default_vehicle_id = Column(String(36), ForeignKey("vehicles.id", ondelete="SET NULL"), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
@@ -605,6 +607,8 @@ class Vehicle(Base):
     status = Column(String(20), default="active", nullable=False)  # active, service, inactive
     notes = Column(Text, nullable=True)
     documents = Column(JSON, nullable=True) # JSON list of document
+    sand_capacity_tons = Column(Float, nullable=True) # Capacitate maximă nisip camion (tone, ex. 18.0)
+    daily_fixed_cost_eur = Column(Float, nullable=True) # Cost fix zilnic camion (EUR/zi, ex. 1200.0 sau 600.0) pentru P&L Bază de Calcul
     
     # Flespi GPS Integration
     flespi_device_id = Column(Integer, nullable=True, unique=True)

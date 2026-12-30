@@ -96,7 +96,7 @@ export default function HeaderDynamicIsland({
     onOpenWeatherForecast,
     onDismissWeatherAlert,
 }) {
-    const { t } = useTranslation()
+    const { t, i18n } = useTranslation()
     const navigate = useNavigate()
     const location = useLocation()
     const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -197,6 +197,8 @@ export default function HeaderDynamicIsland({
         unreadMessagesCount: 0,
         unreadMessages: [],
         rescheduleRequests: [],
+        grueAlerts: [],
+        brematAlerts: [],
     })
 
     const triggerPeek = useCallback((durationMs = 5000) => {
@@ -450,13 +452,69 @@ export default function HeaderDynamicIsland({
                 todayLivePct = Math.min(100 - todayDonePct, Math.round((todayLiveCount / todayJobsCount) * 50))
             }
 
+            // Extract live Site Logistics alerts (Grue needed + Bremat discrepancy) from today's already-fetched orders
+            const grueAlerts = []
+            const brematAlerts = []
+            todayActiveJobs.forEach((w) => {
+                const sl = w.site_logistics
+                if (!sl || typeof sl !== 'object') return
+                const cName = (w.client_name && w.client_name !== 'None') ? w.client_name : (w.title || 'Client')
+                const ga = sl.grue_alert
+                if (ga && ga.needs_grue) {
+                    grueAlerts.push({
+                        id: w.id,
+                        clientName: cName,
+                        quoteNumber: w.quote_number || '',
+                        teamName: ga.truck_name || w.assigned_team_name || '',
+                        dailySandTons: Number(ga.daily_total_sand_tons || 0),
+                        truckCapacityTons: Number(ga.truck_capacity_tons || 18),
+                        deficitTons: Number(ga.deficit_tons || 0),
+                        recommendedGrueName: ga.recommended_grue?.team_name || null,
+                        recommendedGrueDistKm: ga.recommended_grue?.distance_km ?? null,
+                        updatedAt: ga.updated_at || w.updated_at || '',
+                    })
+                }
+                const bc = sl.bremat_crosscheck
+                if (bc && bc.has_discrepancy) {
+                    brematAlerts.push({
+                        id: w.id,
+                        clientName: cName,
+                        quoteNumber: w.quote_number || '',
+                        reportedM3: Number(bc.reported_m3 || 0),
+                        brematM3: Number(bc.bremat_m3 || 0),
+                        diffPct: Number(bc.diff_pct || 0),
+                        checkedAt: bc.checked_at || w.updated_at || '',
+                    })
+                }
+            })
+
             // Seed initial IDs so we only pop genuinely NEW live alerts after load
             if (isInitialFetchRef.current) {
                 unreadMessages.forEach((m) => markSeenLiveKey(`msg:${m.id || m.created_at}`))
                 rescheduleRequests.forEach((r) => markSeenLiveKey(`resched:${r.id}:${r.requested_date || r.updated_at}`))
+                grueAlerts.forEach((g) => markSeenLiveKey(`grue:${g.id}:${g.updatedAt}`))
+                brematAlerts.forEach((b) => markSeenLiveKey(`bremat:${b.id}:${b.checkedAt}`))
             } else {
+                const freshGrue = grueAlerts.find((g) => !seenLiveKeysRef.current.has(`grue:${g.id}:${g.updatedAt}`))
+                const freshBremat = brematAlerts.find((b) => !seenLiveKeysRef.current.has(`bremat:${b.id}:${b.checkedAt}`))
                 const freshResched = rescheduleRequests.find((r) => !seenLiveKeysRef.current.has(`resched:${r.id}:${r.requested_date || r.updated_at}`))
-                if (freshResched) {
+                if (freshGrue) {
+                    markSeenLiveKey(`grue:${freshGrue.id}:${freshGrue.updatedAt}`)
+                    triggerLiveAlert({
+                        type: 'grue',
+                        title: `${freshGrue.clientName} · +${freshGrue.deficitTons.toFixed(1)} T`,
+                        subtitle: `${freshGrue.dailySandTons.toFixed(1)} T / ${freshGrue.truckCapacityTons} T${freshGrue.recommendedGrueName ? ` · ${freshGrue.recommendedGrueName}` : ''}`,
+                        link: `/admin/work-orders/${freshGrue.id}`,
+                    }, 7000)
+                } else if (freshBremat) {
+                    markSeenLiveKey(`bremat:${freshBremat.id}:${freshBremat.checkedAt}`)
+                    triggerLiveAlert({
+                        type: 'bremat',
+                        title: `${freshBremat.clientName} · ${freshBremat.diffPct > 0 ? '+' : ''}${freshBremat.diffPct.toFixed(0)}%`,
+                        subtitle: `Bremat ${freshBremat.brematM3} m³ vs ${freshBremat.reportedM3} m³`,
+                        link: `/admin/work-orders/${freshBremat.id}`,
+                    }, 6500)
+                } else if (freshResched) {
                     markSeenLiveKey(`resched:${freshResched.id}:${freshResched.requested_date || freshResched.updated_at}`)
                     triggerLiveAlert({
                         type: 'reschedule',
@@ -518,6 +576,8 @@ export default function HeaderDynamicIsland({
                 unreadMessagesCount,
                 unreadMessages,
                 rescheduleRequests,
+                grueAlerts,
+                brematAlerts,
             })
         } catch (_) { }
     }, [t, triggerLiveAlert, triggerPeek, markSeenLiveKey])
@@ -698,7 +758,7 @@ export default function HeaderDynamicIsland({
 
     // Static ticker (no 5s automatic rotation — stays completely calm after initial refresh)
     const currentTicker = tickerItems[0]
-    const totalBadgeCount = summary.unreadMessagesCount + summary.pendingQuotesTotal + (summary.rescheduleRequests?.length || 0) + (severeWeatherAlerts.length > 0 ? 1 : 0)
+    const totalBadgeCount = summary.unreadMessagesCount + summary.pendingQuotesTotal + (summary.rescheduleRequests?.length || 0) + (summary.grueAlerts?.length || 0) + (summary.brematAlerts?.length || 0) + (severeWeatherAlerts.length > 0 ? 1 : 0)
 
     return (
         <div ref={islandRef} className="relative flex items-center justify-center z-50 select-none">
@@ -802,6 +862,8 @@ export default function HeaderDynamicIsland({
                     {(() => {
                         const isWeather = displayedAlert?.type === 'weather'
                         const isReschedule = displayedAlert?.type === 'reschedule'
+                        const isGrue = displayedAlert?.type === 'grue'
+                        const isBremat = displayedAlert?.type === 'bremat'
                         const isDanger = displayedAlert?.severity === 'danger'
                         const WIcon = displayedAlert?.Icon || AlertTriangle
                         return (
@@ -812,13 +874,17 @@ export default function HeaderDynamicIsland({
                                             ? (isDanger
                                                 ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400'
                                                 : 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-600 dark:text-amber-400')
-                                            : isReschedule
+                                            : (isReschedule || isGrue)
                                                 ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400'
-                                                : 'bg-sky-50 dark:bg-sky-400/15 border-sky-200 dark:border-sky-500/25'
+                                                : isBremat
+                                                    ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-600 dark:text-amber-400'
+                                                    : 'bg-sky-50 dark:bg-sky-400/15 border-sky-200 dark:border-sky-500/25'
                                     }`}
                                 >
-                                    {isWeather ? (
+                                    {isWeather || isBremat ? (
                                         <WIcon className="w-4 h-4" />
+                                    ) : isGrue ? (
+                                        <Truck className="w-4 h-4" />
                                     ) : isReschedule ? (
                                         <CalendarDays className="w-4 h-4" />
                                     ) : displayedAlert?.type === 'quote' ? (
@@ -833,19 +899,25 @@ export default function HeaderDynamicIsland({
                                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                                 isWeather
                                                     ? (isDanger ? 'bg-rose-500 animate-pulse' : 'bg-amber-500')
-                                                    : isReschedule
+                                                    : (isReschedule || isGrue)
                                                         ? 'bg-rose-500 animate-pulse'
-                                                        : 'bg-emerald-500'
+                                                        : isBremat
+                                                            ? 'bg-amber-500'
+                                                            : 'bg-emerald-500'
                                             }`}
                                         />
                                         <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate">
                                             {isWeather
                                                 ? displayedAlert?.badge
-                                                : isReschedule
-                                                    ? t('dynamic_island.reschedule_alert_title', 'Demande de changement de date')
-                                                    : displayedAlert?.type === 'quote'
-                                                        ? t('dynamic_island.new_quote_title', 'Nouveau devis')
-                                                        : t('dynamic_island.new_message_alert', 'Nouveau message client')}
+                                                : isGrue
+                                                    ? t('dynamic_island.grue_alert_title', 'Renfort Grue nécessaire (sable)')
+                                                    : isBremat
+                                                        ? t('dynamic_island.bremat_alert_title', 'Écart Bremat / surface déclarée')
+                                                        : isReschedule
+                                                            ? t('dynamic_island.reschedule_alert_title', 'Demande de changement de date')
+                                                            : displayedAlert?.type === 'quote'
+                                                                ? t('dynamic_island.new_quote_title', 'Nouveau devis')
+                                                                : t('dynamic_island.new_message_alert', 'Nouveau message client')}
                                         </span>
                                     </div>
                                     <div className="text-[13px] font-bold text-slate-950 dark:text-white truncate">
@@ -973,6 +1045,60 @@ export default function HeaderDynamicIsland({
                                             : (r.requested_date
                                                 ? `${t('dynamic_island.reschedule_move_to', 'Souhaite déplacer au')} ${r.requested_date}`
                                                 : (r.reason || t('dynamic_island.reschedule_alert_title', 'Demande de changement de date')))}
+                                    </p>
+                                </div>
+                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                            </button>
+                        ))}
+                    </div>
+                )}
+
+                {/* 0c. Live Site Logistics Alerts: Grue Supplement Needed & Bremat Discrepancies */}
+                {(summary.grueAlerts?.length > 0 || summary.brematAlerts?.length > 0) && (
+                    <div className="mb-3 space-y-1.5">
+                        {summary.grueAlerts?.slice(0, 3).map((g) => (
+                            <button
+                                key={`grue-${g.id}`}
+                                type="button"
+                                onClick={() => {
+                                    closePopover()
+                                    navigate(`/admin/work-orders/${g.id}`)
+                                }}
+                                className="w-full flex items-center gap-2.5 rounded-[14px] px-3 py-2 text-left bg-rose-50/90 hover:bg-rose-100/80 dark:bg-rose-950/40 dark:hover:bg-rose-950/60 border border-rose-200/90 dark:border-rose-500/30 transition-colors cursor-pointer"
+                            >
+                                <span className="w-8 h-8 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                                    <Truck className="w-4 h-4" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-[12px] font-bold text-rose-800 dark:text-rose-300 leading-snug truncate tabular-nums">
+                                        {t('dynamic_island.grue_badge', 'Grue nécessaire')} · {g.clientName} (+{g.deficitTons.toFixed(1)} T)
+                                    </p>
+                                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate tabular-nums">
+                                        {g.dailySandTons.toFixed(1)} T / {g.truckCapacityTons} T{g.teamName ? ` (${g.teamName})` : ''}{g.recommendedGrueName ? ` → ${g.recommendedGrueName}${g.recommendedGrueDistKm !== null ? ` (~${g.recommendedGrueDistKm} km)` : ''}` : ''}
+                                    </p>
+                                </div>
+                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                            </button>
+                        ))}
+                        {summary.brematAlerts?.slice(0, 2).map((b) => (
+                            <button
+                                key={`bremat-${b.id}`}
+                                type="button"
+                                onClick={() => {
+                                    closePopover()
+                                    navigate(`/admin/work-orders/${b.id}`)
+                                }}
+                                className="w-full flex items-center gap-2.5 rounded-[14px] px-3 py-2 text-left bg-amber-50/90 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-950/60 border border-amber-200/90 dark:border-amber-500/30 transition-colors cursor-pointer"
+                            >
+                                <span className="w-8 h-8 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                                    <AlertTriangle className="w-4 h-4" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-[12px] font-bold text-amber-900 dark:text-amber-300 leading-snug truncate tabular-nums">
+                                        {t('dynamic_island.bremat_alert_title', 'Écart Bremat / surface déclarée')} · {b.clientName}
+                                    </p>
+                                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate tabular-nums">
+                                        Bremat {b.brematM3} m³ vs {b.reportedM3} m³ ({b.diffPct > 0 ? '+' : ''}{b.diffPct.toFixed(0)}%)
                                     </p>
                                 </div>
                                 <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
@@ -1359,38 +1485,46 @@ export default function HeaderDynamicIsland({
                     )}
                 </div>
 
-                {/* 4. Upcoming Belgian Public Holidays — Moved from Calendar Bar into Dynamic Island */}
+                {/* 4. Upcoming Belgian Public Holidays — Clean 2-row Inset card, localized full date, never truncated */}
                 {(() => {
                     const upcomingHolidays = getUpcomingHolidays(2)
                     if (upcomingHolidays.length === 0) return null
-                    const nextH = upcomingHolidays[0]
-                    const secondH = upcomingHolidays[1]
+                    const langCode = String(i18n?.language || 'fr').slice(0, 2).toLowerCase()
+                    const localeMap = { ro: 'ro-RO', fr: 'fr-BE', nl: 'nl-BE', de: 'de-DE', en: 'en-GB' }
+                    const dateLocale = localeMap[langCode] || 'fr-BE'
                     const fmtDate = (dStr) =>
-                        new Date(dStr + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
+                        new Date(dStr + 'T12:00:00').toLocaleDateString(dateLocale, { day: 'numeric', month: 'short', year: 'numeric' })
                     return (
-                        <div className="mt-3 rounded-[12px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] flex items-center justify-between px-3 py-2 text-[11.5px]">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    closePopover()
-                                    navigate('/admin/planning')
-                                    setTimeout(() => {
-                                        window.dispatchEvent(new CustomEvent('jump-to-calendar-date', { detail: { date: nextH.date } }))
-                                    }, 60)
-                                }}
-                                className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white cursor-pointer transition-colors"
-                            >
-                                <CalendarDays className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                                <span className="font-semibold">{t('planning.next_holiday_full', 'Prochain férié')} :</span>
-                                <span className="font-bold text-slate-950 dark:text-white">
-                                    {t(`holidays.${nextH.name.replace(/[^a-zA-Z]/g, '').toLowerCase()}`, nextH.name)} ({fmtDate(nextH.date)})
-                                </span>
-                            </button>
-                            {secondH && (
-                                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 truncate max-w-[140px]">
-                                    · {t(`holidays.${secondH.name.replace(/[^a-zA-Z]/g, '').toLowerCase()}`, secondH.name)} ({fmtDate(secondH.date)})
-                                </span>
-                            )}
+                        <div className="mt-3 rounded-[12px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] divide-y divide-slate-200/80 dark:divide-slate-700/80 overflow-hidden">
+                            {upcomingHolidays.map((h, idx) => (
+                                <button
+                                    key={h.date}
+                                    type="button"
+                                    onClick={() => {
+                                        closePopover()
+                                        navigate('/admin/planning')
+                                        setTimeout(() => {
+                                            window.dispatchEvent(new CustomEvent('jump-to-calendar-date', { detail: { date: h.date } }))
+                                        }, 60)
+                                    }}
+                                    className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[11.5px] hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer transition-colors text-left"
+                                >
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        <CalendarDays className={`w-3.5 h-3.5 shrink-0 ${idx === 0 ? 'text-amber-500' : 'text-slate-400'}`} />
+                                        {idx === 0 && (
+                                            <span className="font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                                                {t('planning.next_holiday_full', 'Prochain férié')} :
+                                            </span>
+                                        )}
+                                        <span className={`truncate ${idx === 0 ? 'font-bold text-slate-950 dark:text-white' : 'font-semibold text-slate-700 dark:text-slate-300'}`}>
+                                            {t(`holidays.${h.name.replace(/[^a-zA-Z]/g, '').toLowerCase()}`, h.name)}
+                                        </span>
+                                    </div>
+                                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap shrink-0">
+                                        {fmtDate(h.date)}
+                                    </span>
+                                </button>
+                            ))}
                         </div>
                     )
                 })()}

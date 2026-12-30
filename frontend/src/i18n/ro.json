@@ -740,7 +740,11 @@
     "group": "fleet.group",
     "view_all_docs": "fleet.view_all_docs",
     "until": "fleet.until",
-    "imei_placeholder": "fleet.imei_placeholder"
+    "imei_placeholder": "fleet.imei_placeholder",
+    "sand_capacity_tons": "Capacitate nisip (tone)",
+    "sand_capacity_placeholder": "Ex: 18",
+    "daily_fixed_cost_eur": "Cost fix / zi (€)",
+    "daily_fixed_cost_placeholder": "Ex: 1200"
   },
   "reports": {
     "error_load": "Erreur de chargement des rapports :",
@@ -1314,7 +1318,15 @@
     "choose_leader": "Choose team leader...",
     "search_placeholder": "Cauta o echipa...",
     "subtitle": "Gestionarea echipelor de șantier și a șefilor de echipă",
-    "leader": "Șef echipă"
+    "leader": "Șef echipă",
+    "default_vehicle": "Camion implicit (calcul nisip & GPS)",
+    "no_default_vehicle": "Detecție automată după șofer",
+    "whatsapp_group_id": "ID Grup WhatsApp echipă (măsurători & Bremat)",
+    "whatsapp_group_placeholder": "Ex: 120363042198765432@g.us",
+    "whatsapp_group_hint": "Permite citirea automată a măsurătorilor de dimineață și a pozelor Bremat trimise pe grup.",
+    "whatsapp_connected": "WhatsApp activ",
+    "whatsapp_select_group": "Alege un grup WhatsApp conectat...",
+    "whatsapp_refresh_groups": "Reîncarcă"
   },
   "errors": {
     "change_site": "Eroare la schimbarea șantierului",
@@ -4121,7 +4133,10 @@
     "reschedule_alert_title": "Cerere schimbare dată",
     "reschedule_move_to": "Cere mutare pe",
     "reschedule_section": "Cereri schimbare dată",
-    "cancel_alert_title": "Cerere de anulare lucrare"
+    "cancel_alert_title": "Cerere de anulare lucrare",
+    "grue_alert_title": "Necesar suplimentare Grue (nisip)",
+    "grue_badge": "Grue necesar",
+    "bremat_alert_title": "Diferență Bremat / suprafață raportată"
   },
   "peppol": {
     "tab_label": "Peppol / e-Factură",
@@ -4300,7 +4315,28 @@
     "sand_short": "nisip",
     "cement_short": "ciment",
     "mesh_short": "metalic",
-    "foil_short": "plastic"
+    "foil_short": "plastic",
+    "dosage_low": "mic",
+    "dosage_low_tip": "Subdozaj ciment (< 165 kg/m³) — risc de fisuri",
+    "dosage_high_tip": "Surdozaj ciment (> 215 kg/m³) — cost suplimentar material",
+    "dosage_filter": "Dozaj ⚠",
+    "billing_gap_tip": "Suprafață/grosime reală mai mare decât devizul — click pentru actualizare factură",
+    "billing_gap_filter": "Diferență deviz",
+    "vs_quote_short": "vs deviz",
+    "pnl_title": "Profitabilitate reală per camion (P&L)",
+    "pnl_revenue": "Încasat HT",
+    "pnl_costs": "Costuri",
+    "pnl_labor": "Manop.",
+    "pnl_fixed": "Fix",
+    "pnl_details": "Detalii per camion",
+    "pnl_unit_costs": "Costuri unitare",
+    "pnl_sand_rate": "Nisip (€/T)",
+    "pnl_cement_rate": "Ciment (€/T)",
+    "pnl_labor_rate": "Manoperă (€/m²)",
+    "pnl_fixed_rate": "Fix implicit (€/zi)",
+    "pnl_days": "Zile",
+    "pnl_mat_labor": "Mat. + Manop.",
+    "pnl_net_profit": "Profit Net"
   },
   "weather_apple": {
     "dialog_label": "Prognoză meteo",
@@ -4346,5 +4382,24 @@
     "alert_heat_title": "Alertă caniculă",
     "alert_heat_desc": "{{when}} ({{metric}}) — Risc uscare prea rapidă a șapei și stres termic.",
     "alert_generic": "Alertă meteo severă"
+  },
+  "site_logistics": {
+    "est1_label": "Est. #1 Deviz",
+    "est2_label": "Est. #2 Dimineață",
+    "final_bremat_label": "Final / Bremat",
+    "awaiting_morning": "Așteaptă echipa",
+    "grue_needed_badge": "Grue necesar",
+    "truck_ok_badge": "Camion OK",
+    "add_measurement_btn": "Măsurătoare teren",
+    "stage_morning": "Dimineață (Est. #2)",
+    "stage_final": "Final (executat)",
+    "surface_input": "Suprafață (m²)",
+    "thickness_input": "Grosime (cm)",
+    "save_check_grue": "Salvează & verifică Grue",
+    "invalid_surface": "Introdu o suprafață validă (m²).",
+    "saved_toast": "Măsurătoare teren salvată.",
+    "save_error": "Eroare la salvarea măsurătorii.",
+    "grue_toast": "Alertă Grue: lipsesc +{{deficit}} T ({{total}} T / {{cap}} T)",
+    "real_exceeds_quote": "Real > Deviz"
   }
 }
