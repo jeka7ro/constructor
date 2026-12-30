@@ -19,6 +19,9 @@ class SurfaceItem(BaseModel):
     has_foil: bool = False
     has_mesh: bool = False
     has_duramint: bool = True
+    foil_surface: Optional[float] = None
+    mesh_surface: Optional[float] = None
+    fiber_surface: Optional[float] = None
 
 class IsolationItem(BaseModel):
     id: Optional[str] = None
@@ -34,6 +37,10 @@ class IsolationItem(BaseModel):
     pur_niveller: Optional[bool] = None
     pur_poncage: Optional[bool] = None
     pur_protection: Optional[bool] = None
+    pur_aspiration_surface: Optional[float] = None
+    pur_niveller_surface: Optional[float] = None
+    pur_poncage_surface: Optional[float] = None
+    pur_protection_surface: Optional[float] = None
 
 class CalculatorSubmitRequest(BaseModel):
     domain: Optional[str] = None
@@ -215,9 +222,24 @@ def get_driving_distance_km(origin: str, destination: str) -> float:
         print(f"Error calculating distance: {e}")
     return 0.0
 
-def _build_volumes(payload: CalculatorSubmitRequest) -> list:
-    """Build volumes array: Chape OR Isolation PUR/EPS (never dummy 0 m² rows)."""
+def _build_volumes(payload: CalculatorSubmitRequest, pricing=None) -> list:
+    """Build volumes array: Chape, Isolation PUR/EPS, or both combined (never dummy 0 m² rows)."""
     volumes = []
+    mand_asp = bool(getattr(pricing, 'is_pur_aspiration_mandatory', False)) if pricing else False
+    mand_niv = bool(getattr(pricing, 'is_pur_niveller_mandatory', False)) if pricing else False
+    mand_pon = bool(getattr(pricing, 'is_pur_poncage_mandatory', False)) if pricing else False
+    mand_pro = bool(getattr(pricing, 'is_pur_protection_mandatory', False)) if pricing else False
+
+    def _clamp_opt(val, max_surf):
+        if val is None or val == "":
+            return None
+        try:
+            n = float(val)
+            if n <= 0:
+                return None
+            return min(float(max_surf), n) if float(max_surf or 0) > 0 else n
+        except (TypeError, ValueError):
+            return None
 
     valid_surfaces = [s for s in (payload.surfaces or []) if float(s.surface or 0) > 0]
     if valid_surfaces:
@@ -233,7 +255,10 @@ def _build_volumes(payload: CalculatorSubmitRequest) -> list:
                 "thickness": surf.thickness,
                 "has_foil": surf.has_foil,
                 "has_mesh": surf.has_mesh,
-                "has_duramint": surf.has_duramint
+                "has_duramint": surf.has_duramint,
+                "foil_surface": _clamp_opt(surf.foil_surface, surf.surface) if surf.has_foil else None,
+                "mesh_surface": _clamp_opt(surf.mesh_surface, surf.surface) if surf.has_mesh else None,
+                "fiber_surface": _clamp_opt(surf.fiber_surface, surf.surface) if surf.has_duramint else None,
             })
     elif payload.surface and float(payload.surface or 0) > 0:
         volumes.append({
@@ -263,10 +288,18 @@ def _build_volumes(payload: CalculatorSubmitRequest) -> list:
                 lbl = f"Isolation PUR {pur_idx}" if pur_count > 1 else ("Isolation PUR 1" if total_iso > 1 else "Isolation PUR")
                 iso_vol["label"] = lbl
                 iso_vol["unit"] = "m²"
-                iso_vol["pur_aspiration"] = bool(iso.isolation_pur_aspiration or iso.pur_aspiration)
-                iso_vol["pur_niveller"] = bool(iso.isolation_pur_niveller or iso.pur_niveller)
-                iso_vol["pur_poncage"] = bool(iso.isolation_pur_poncage or iso.pur_poncage)
-                iso_vol["pur_protection"] = bool(iso.isolation_pur_protection or iso.pur_protection)
+                asp_on = bool(iso.isolation_pur_aspiration or iso.pur_aspiration) or mand_asp
+                niv_on = bool(iso.isolation_pur_niveller or iso.pur_niveller) or mand_niv
+                pon_on = bool(iso.isolation_pur_poncage or iso.pur_poncage) or mand_pon
+                pro_on = bool(iso.isolation_pur_protection or iso.pur_protection) or mand_pro
+                iso_vol["pur_aspiration"] = asp_on
+                iso_vol["pur_niveller"] = niv_on
+                iso_vol["pur_poncage"] = pon_on
+                iso_vol["pur_protection"] = pro_on
+                iso_vol["pur_aspiration_surface"] = _clamp_opt(iso.pur_aspiration_surface, iso.surface) if asp_on else None
+                iso_vol["pur_niveller_surface"] = _clamp_opt(iso.pur_niveller_surface, iso.surface) if niv_on else None
+                iso_vol["pur_poncage_surface"] = _clamp_opt(iso.pur_poncage_surface, iso.surface) if pon_on else None
+                iso_vol["pur_protection_surface"] = _clamp_opt(iso.pur_protection_surface, iso.surface) if pro_on else None
             elif iso.type == "eps":
                 eps_idx += 1
                 lbl = f"Isolation EPS {eps_idx}" if eps_count > 1 else ("Isolation EPS 1" if total_iso > 1 else "Isolation EPS")
@@ -465,7 +498,12 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
     }
 
     is_isolation_only = (total_chape_surface <= 0 and has_any_isolation)
-    quote_title_prefix = "Demande de devis Isolation" if is_isolation_only else "Demande de devis"
+    is_both_services = (total_chape_surface > 0 and has_any_isolation)
+    quote_title_prefix = (
+        "Demande de devis Chape + Isolation"
+        if is_both_services
+        else ("Demande de devis Isolation" if is_isolation_only else "Demande de devis")
+    )
 
     # 4. Create WorkOrder
     wo = WorkOrder(
@@ -482,7 +520,7 @@ def submit_calculator(request: Request, payload: CalculatorSubmitRequest, backgr
         client_email=client.email,
         client_phone=client.phone,
         client_language=effective_lang,
-        volumes=_build_volumes(payload),
+        volumes=_build_volumes(payload, pricing),
         estimated_price=str(estimated_price) if estimated_price > 0 else None,
         prices=prices_dict,
         proforma_issued_at=datetime.utcnow(),

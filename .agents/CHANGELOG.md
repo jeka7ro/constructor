@@ -1,5 +1,14 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-30 21:44 — Configuratorul nou v2 portat pe linkul lui Jordi (`/calculator`) cu integrarea We-R / iframe / n8n 100% intactă
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/PublicCalculator.jsx`: portat designul și fluxul v2 din `/devisonline` (carduri cu poze Chape / Isolation PUR / EPS liquide, selecție Chape + Isolation simultan, flux 1A → 1B curat pe mobil & desktop, opțiuni pe 1 rând + reglaj parțial `m²`), păstrând 100% dedicate endpoint-ul `/api/public/calculator`, parametrul `?source=`, modul `iframe` (fără header + fundal transparent + redirect `window.top` spre `www.davidechape.be/.../confirmation-contact`).
+  - `backend/app/api/public_calculator.py`: adăugate câmpurile opționale parțiale `foil_surface`, `mesh_surface`, `fiber_surface`, `pur_*_surface` pe `SurfaceItem`/`IsolationItem` + suport combinat Chape + Isolation în `_build_volumes`, păstrând intact webhook-ul `n8n` al lui Jordi și compatibilitatea retroactivă.
+- **Fișiere:** `frontend/src/pages/PublicCalculator.jsx`, `backend/app/api/public_calculator.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Backend schema & volume tests PASS + Playwright QA (`/calculator` standalone + combinat + `?iframe=true`) PASS + `npm run build` & `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-30 19:33 — Dynamic Island: afișare clară pe 2 rânduri + dată completă localizată pentru sărbători
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
