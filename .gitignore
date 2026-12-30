@@ -57,3 +57,4 @@ coverage/
 uploads/
 *.pdf
 *.jpg
+!frontend/public/devis/*.jpg

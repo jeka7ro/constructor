@@ -86,7 +86,7 @@ def _log_email(org_id, wo_id, to_email, client_name, subject, html_content, stat
     finally:
         db.close()
 
-def send_quote_email(to_email: str, client_name: str, client_language: str, signing_url: str, pdf_path: str = None, org_id: str = None, wo_id: str = None, custom_html: str = None):
+def send_quote_email(to_email: str, client_name: str, client_language: str, signing_url: str, pdf_path: str = None, org_id: str = None, wo_id: str = None, custom_html: str = None, is_updated: bool = False):
     client_language = str(client_language).lower().split('-')[0].strip() if client_language else 'fr'
     if client_language in ['eng', 'english']: client_language = 'en'
     if client_language in ['nl', 'dutch']: client_language = 'nl'
@@ -99,7 +99,35 @@ def send_quote_email(to_email: str, client_name: str, client_language: str, sign
     from_email = os.getenv("EMAIL_FROM", "info@davidechape.pontaj.app")
 
     # Email content per language
-    if client_language == "nl":
+    if is_updated:
+        if client_language == "nl":
+            subject = "Uw offerte werd bijgewerkt – Davide Chape"
+            greeting = f"Beste {client_name}"
+            intro = "Naar aanleiding van de aangebrachte wijzigingen werd uw offerte bijgewerkt."
+            body_main = "U kunt de bijgewerkte versie van uw offerte bekijken, downloaden en online aanvaarden via dezelfde link hieronder."
+            contact_msg = "Ons team blijft uiteraard tot uw beschikking voor eventuele vragen."
+            btn_text = "Mijn bijgewerkte offerte bekijken"
+            fallback = "Als de knop niet werkt, kopieer en plak deze link in uw browser:"
+            footer = "Het team van Davide Chape<br>Dit is een automatisch bericht, gelieve hier niet rechtstreeks op te antwoorden."
+        elif client_language == "en":
+            subject = "Your quote has been updated – Davide Chape"
+            greeting = f"Dear {client_name}"
+            intro = "Following the adjustments made to your request, your quote has been updated."
+            body_main = "You can view, download and accept the updated version of your quote online using the same link below."
+            contact_msg = "Our team remains at your disposal should you have any questions."
+            btn_text = "View my updated quote"
+            fallback = "If the button does not work, please copy and paste this link into your browser:"
+            footer = "The Davide Chape Team<br>This is an automated message, please do not reply directly."
+        else:
+            subject = "Votre devis a été mis à jour – Davide Chape"
+            greeting = f"Bonjour {client_name}"
+            intro = "Suite aux modifications apportées à votre demande, votre devis a été mis à jour."
+            body_main = "Vous pouvez consulter la version actualisée, la télécharger et l'accepter directement en ligne via le même lien ci-dessous."
+            contact_msg = "Notre équipe reste à votre disposition pour toute question ou précision."
+            btn_text = "Voir mon devis mis à jour"
+            fallback = "Si le bouton ne fonctionne pas, veuillez copier et coller ce lien dans votre navigateur :"
+            footer = "L'équipe Davide Chape<br>Ceci est un message automatique, merci de ne pas y répondre directement."
+    elif client_language == "nl":
         subject = "Bevestiging van uw aanvraag – Davide Chape"
         greeting = f"Beste {client_name}"
         intro = "Hartelijk dank voor uw aanvraag via onze website."

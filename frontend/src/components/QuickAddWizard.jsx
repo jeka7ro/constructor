@@ -243,10 +243,11 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
             };
             const volumes = [];
             if (sapa.enabled) {
-                sapa.surfaces.forEach((s, idx) => {
+                const validSapaSurfaces = sapa.surfaces.filter(s => parseFloat(s.surface) > 0);
+                validSapaSurfaces.forEach((s, idx) => {
                     const q = parseFloat(s.surface) || 0;
                     volumes.push({
-                        label: sapa.surfaces.length > 1 ? `Chape ${idx + 1}` : 'Chape',
+                        label: validSapaSurfaces.length > 1 ? `Chape ${idx + 1}` : 'Chape',
                         quantity: q,
                         thickness: parseFloat(s.thickness) || 0,
                         unit: 'm²',
@@ -261,12 +262,13 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                 });
             }
             if (isolation.enabled) {
-                isolation.items.forEach((iso, idx) => {
+                const validIsoItems = isolation.items.filter(iso => parseFloat(iso.surface) > 0);
+                validIsoItems.forEach((iso, idx) => {
                     const iSurf = parseFloat(iso.surface) || 0;
                     const iThick = iso.type === 'PUR' ? Math.min(20, parseFloat(iso.thickness) || 3) : (parseFloat(iso.thickness) || 5);
                     if (iso.type === 'EPS') {
                         volumes.push({
-                            label: isolation.items.length > 1 ? `Isolation EPS ${idx + 1}` : 'Isolation EPS',
+                            label: validIsoItems.length > 1 ? `Isolation EPS ${idx + 1}` : 'Isolation EPS',
                             quantity: iSurf,
                             eps_surface: iSurf,
                             thickness: iThick,
@@ -275,7 +277,7 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                         });
                     } else {
                         volumes.push({
-                            label: isolation.items.length > 1 ? `Isolation PUR ${idx + 1}` : 'Isolation PUR',
+                            label: validIsoItems.length > 1 ? `Isolation PUR ${idx + 1}` : 'Isolation PUR',
                             quantity: iSurf,
                             thickness: iThick,
                             unit: 'm²',

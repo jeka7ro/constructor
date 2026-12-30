@@ -1,5 +1,241 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-30 18:43 — Eliminare texte hardcodate & completare chei i18n pe WorkOrderDetail + MapView (5 limbi)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: înlocuite toate textele hardcodate rămase (`Modificat Manual`, `HT/TVA/TTC`, `DEVIS/FACTURE`, `Cliquez pour naviguer dans le PDF`, `Quitter le mode PDF`, `Ouvrir en plein écran`) cu chei `t(...)` care respectă limba aleasă de utilizator.
+  - `frontend/src/i18n/{ro,fr,nl,en,de}.json`: completate toate cele 54+ chei lipsă din `WorkOrderDetail.jsx` și `mapview.sand` (`Nisip` → `Sable` / `Zand` / `Sand`) în toate cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `0` chei lipsă în `WorkOrderDetail.jsx` & `DevisOnline.jsx` pe toate 5 limbile + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:40 — Guard strict pentru „Deviz modificat / actualizat” exclusiv pe devize deja trimise clientului
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_work_orders.py`: `PUT /admin/work-orders/{wo_id}` marchează `quote_unsent_changes = True` **exclusiv** dacă devizul a fost deja trimis clientului cel puțin o dată (`quote_last_sent_at`, `status` în `sent/confirmed/scheduled/in_progress`, sursă online `/devisonline`/We-R, sau deja semnat/confirmat); devizele manuale netrimise încă (`draft`/`pending`) pot fi editate oricât fără să declanșeze mesaj de „deviz actualizat”, iar la prima trimitere trec în `sent` + salvează `quote_last_sent_at`.
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: badge-ul `Deviz modificat — neretrimis` și pre-bifarea `Devis mis à jour` apar doar când `quote_unsent_changes` este `true` ȘI devizul a fost deja trimis clientului anterior.
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:40 — Guard strict pentru „Deviz modificat / actualizat” exclusiv pe devize deja trimise clientului
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_work_orders.py`: `PUT /admin/work-orders/{wo_id}` marchează `quote_unsent_changes = True` **exclusiv** dacă devizul a fost deja trimis clientului cel puțin o dată (`quote_last_sent_at`, `status` în `sent/confirmed/scheduled/in_progress`, sursă online `/devisonline`/We-R, sau deja semnat/confirmat); devizele manuale netrimise încă (`draft`/`pending`) pot fi editate oricât fără să declanșeze mesaj de „deviz actualizat”, iar la prima trimitere trec în `sent` + salvează `quote_last_sent_at`.
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: badge-ul `Deviz modificat — neretrimis` și pre-bifarea `Devis mis à jour` apar doar când `quote_unsent_changes` este `true` ȘI devizul a fost deja trimis clientului anterior.
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:38 — Card KPI Total în WorkOrderDetail: afișare TTC + HT & TVA separat în același card
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: cardul KPI de Total (și badge-ul de pe tabul `Prix & Facture`) afișează acum direct suma cu TVA (`Total TTC`, cu punct delimitator de mii) + dedesubt `HT: X € · TVA Y%` separat în același card atunci când lucrarea are TVA (`6%` / `21%`), respectiv `Total HT` + `TVA 0%` pentru B2B.
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:35 — Eliminare buton duplicat + bară 1 rând curată în Facturare (WorkOrderDetail)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: scos butonul duplicat `Retrimite modificarea` din panoul `Facturare & Recepție` (trimiterea/retrimiterea rămâne într-un singur loc curat în antetul de sus); mutat badge-ul `FACTURAT / NEFACTURAT` în antetul cardului (`headerRight`), astfel încât bara `DEVIS · DEVxxxx | Descarcă PDF | Distribuie` stă curat pe 1 singur rând.
+  - `frontend/src/i18n/{fr,ro,nl,en,de}.json`: traduse corect `download_pdf`, `download_pdf_title` și `common.share` în toate cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright 1-row toolbar check PASS (`0` duplicate) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:32 — Iconițele Chape & Isolation + opțiuni restaurate în Devis Online
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/DevisOnline.jsx`: readuse iconițele Lucide existente ale platformei pe cardurile și badge-urile **Chape** (`Layers`), **Isolation** (`Thermometer`), opțiunile Chape (`Layers`, `Grid3x3`, `ShieldCheck`) și opțiunile PUR (`Wind`, `Ruler`, `Paintbrush`, `Shield`).
+- **Fișiere:** `frontend/src/pages/DevisOnline.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:30 — Devis Online: opțiunile Chape pe 1 rând + compactare spații pierdute
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/DevisOnline.jsx`: puse toate cele 3 opțiuni Chape (*Film plastique*, *Treillis métallique*, *Fibres – toujours inclus*) pe **1 singur rând** (`sm:grid-cols-3`) cu input parțial `m²` compact; compactat padding-urile secțiunilor și pus *Surface / Épaisseur* + *PUR / EPS liquide* pe 2 coloane inclusiv pe mobil pentru a elimina spațiul vertical pierdut.
+- **Fișiere:** `frontend/src/pages/DevisOnline.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright 1-row Desktop & 0px overflow Mobile PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:30 — Devis Online: opțiunile Chape pe 1 rând + compactare spații pierdute
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/DevisOnline.jsx`: puse toate cele 3 opțiuni Chape (*Film plastique*, *Treillis métallique*, *Fibres – toujours inclus*) pe **1 singur rând** (`sm:grid-cols-3`) cu input parțial `m²` compact; compactat padding-urile secțiunilor și pus *Surface / Épaisseur* + *PUR / EPS liquide* pe 2 coloane inclusiv pe mobil pentru a elimina spațiul vertical pierdut.
+- **Fișiere:** `frontend/src/pages/DevisOnline.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright 1-row Desktop & 0px overflow Mobile PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:28 — Rescriere completă `pdf_generator.py` 1:1 cu designul oficial `DevisView.jsx`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/pdf_generator.py`: înlocuit complet vechiul template cu tabel albastru-negru cu designul oficial Davide Chape identic 1:1 cu `DevisView.jsx` (logo SVG oficial din `Organization`, adresă corectată *Rue de Clair Fontaine 162, 7160 Chapelle-lez-Herlaimont · BE0755686913*, carduri `CLIENT` + `CHANTIER / ADRESSE` cu iconițe negru/galben, 5 coloane `DESCRIPTION | QTÉ | UNITÉ | P.U. (€) | TOTAL (€)` în carduri rotunjite, bare negre cu text galben `CHAPE` / `ISOLATION`, subtotale, caseta finală neagră cu `TOTAL` galben, condiții + 2 casete de semnătură cu watermark).
+  - Respectă acum și suprafețele parțiale pe opțiuni (`foil_surface`, `mesh_surface`, `fiber_surface`, `pur_*_surface`), cantități fără `.0`, formatare corectă de date (`30/12/2026`) și calcul automat de TVA & transport identic cu `DevisView.jsx`.
+- **Fișiere:** `backend/app/services/pdf_generator.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Generare PDF real pe `DEV2027-0006` + inspecție vizuală PNG (`6999.00 € Net` / `8468.79 € TTC`) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:28 — Rescriere completă `pdf_generator.py` 1:1 cu designul oficial `DevisView.jsx`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/pdf_generator.py`: înlocuit complet vechiul template cu tabel albastru-negru cu designul oficial Davide Chape identic 1:1 cu `DevisView.jsx` (logo SVG oficial din `Organization`, adresă corectată *Rue de Clair Fontaine 162, 7160 Chapelle-lez-Herlaimont · BE0755686913*, carduri `CLIENT` + `CHANTIER / ADRESSE` cu iconițe negru/galben, 5 coloane `DESCRIPTION | QTÉ | UNITÉ | P.U. (€) | TOTAL (€)` în carduri rotunjite, bare negre cu text galben `CHAPE` / `ISOLATION`, subtotale, caseta finală neagră cu `TOTAL` galben, condiții + 2 casete de semnătură cu watermark).
+  - Respectă acum și suprafețele parțiale pe opțiuni (`foil_surface`, `mesh_surface`, `fiber_surface`, `pur_*_surface`), cantități fără `.0`, formatare corectă de date (`30/12/2026`) și calcul automat de TVA & transport identic cu `DevisView.jsx`.
+- **Fișiere:** `backend/app/services/pdf_generator.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Generare PDF real pe `DEV2027-0006` + inspecție vizuală PNG (`6999.00 € Net` / `8468.79 € TTC`) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:24 — Modal retrimitere deviz: toate 3 controalele pe un singur rând
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx` & `frontend/src/i18n/{fr,ro,nl,en,de}.json`: compactat pastilele `Email`, `WhatsApp PDF` și `Devis mis à jour` pe un singur rând (`sm:flex-nowrap`, `y: 168` identic pe toate 3).
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright single-row check PASS (`y=168` pe toate 3) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:24 — Modal retrimitere deviz: toate 3 controalele pe un singur rând
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx` & `frontend/src/i18n/{fr,ro,nl,en,de}.json`: compactat pastilele `Email`, `WhatsApp PDF` și `Devis mis à jour` pe un singur rând (`sm:flex-nowrap`, `y: 168` identic pe toate 3).
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright single-row check PASS (`y=168` pe toate 3) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:22 — Bară de taburi full-width (4 coloane egale) pe WorkOrderDetail
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: extins bara de taburi pe toată lățimea paginii (`w-full grid grid-cols-2 sm:grid-cols-4`) într-un card curat stil macOS Tahoe, aliniat cu antetul și banda KPI, cu badge-uri contextuale (`m²`, `€`, nr. fișiere, nr. mesaje).
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright vizual PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:20 — Eliminare mesaj secundar follow-up la trimitere/retrimitere deviz din Admin
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/whatsapp_service.py`: adăugat parametrul `send_followup: bool = True` la `send_quote_whatsapp()`.
+  - `backend/app/api/admin_work_orders.py`: rutele `/resend-quote` și `/send-whatsapp-pdf` trimit acum `send_followup=False`, astfel încât la trimiterea/retrimiterea unui deviz din Admin clientul primește doar PDF-ul + mesajul devizului, fără al doilea mesaj (*„💬 Avez-vous une question...”*).
+- **Fișiere:** `backend/app/services/whatsapp_service.py`, `backend/app/api/admin_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:18 — Mutare bară de taburi sus pe pagina WorkOrderDetail (pagini complete pe fiecare tab)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: mutată bara de 4 taburi (`Exécution & Détails`, `Prix & Facture`, `Photos & Documents`, `Chat Client`) imediat sub antetul lucrării; banda KPI și blocul Hartă + Vreme (păstrând identic structura cu cardul de vreme în stânga hărții prin `leftPanelContent`) sunt acum incluse în tabul 1 (`Exécution & Détails`), astfel încât taburile `Prix & Facture`, `Photos & Documents` și `Chat Client` ocupă toată pagina fără să mai fie împinse în jos de hartă.
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright vizual pe toate taburile PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:16 — Devis Online Pasul 1 împărțit curat: Selecție Prestații → Continuer → Suprafețe & Opțiuni
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/DevisOnline.jsx`: separat Pasul 1 în 2 ecrane clare (`step1Phase: 'select' | 'config'`):
+    - **1a (`select`):** eliminat textul redundant (cutia galbenă lungă, subtitlul pe 2 rânduri, nota din footer); cele 2 carduri foto (`Chape` / `Isolation`) stau curat pe 2 coloane inclusiv pe mobil + butonul **`Continuer >`** încape complet fără scroll (`btnBottom: 520px` pe 390×844).
+    - **1b (`config`):** după click pe **`Continuer >`**, face scroll lin la top direct pe suprafețele și opțiunile serviciilor selectate, cu buton `← Retour` către selecția prestațiilor (fără pierdere de date) și fără dublare de titlu când e ales un singur serviciu; `Nouvelle Construction / Rénovation` încape complet fără `...` pe mobil.
+  - `frontend/src/i18n/{fr,nl,en,ro,de}.json`: actualizate textele scurte pentru Pasul 1a/1b în toate cele 5 limbi.
+- **Fișiere:** `frontend/src/pages/DevisOnline.jsx`, `frontend/src/i18n/{fr,nl,en,ro,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright Mobile (390×844, `overflowX: 0`, `btnBottom: 520`) & Desktop PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:10 — Retrimitere deviz modificat (Email + WhatsApp PDF) + indicator în antet
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_work_orders.py`:
+    - `PUT /admin/work-orders/{wo_id}` detectează modificările comerciale ale devizului (volume, prețuri, proforma, adresă, tip lucrare, TVA) și setează automat în `wo.prices` flag-ul `quote_unsent_changes = True` (cu `quote_modified_at` și `quote_modified_by`), păstrând istoricul trimiterilor anterioare.
+    - Adăugat endpoint-ul `POST /admin/work-orders/{id}/resend-quote` (`send_email`, `send_whatsapp`, `is_updated`): regenerează obligatoriu PDF-ul proaspăt (`generate_quote_pdf`), îl trimite pe WhatsApp și/sau Email cu **același link public**, șterge `quote_unsent_changes` și salvează `quote_last_sent_at`, `quote_last_sent_by`, `quote_last_sent_channels` și `quote_last_sent_was_update`.
+    - Actualizat `GET /admin/work-orders/{id}/email-preview?is_updated=...`, `/send-email` și `/send-whatsapp-pdf` ca să suporte mesajul de deviz actualizat și sincronizarea stării.
+  - `backend/app/services/email_service.py` & `backend/app/services/whatsapp_service.py`: adăugat parametrul `is_updated: bool = False` cu texte dedicate în FR / NL / EN (*„Votre devis a été mis à jour”*) și fără a repeta întrebarea inițială de follow-up pe WhatsApp la retrimitere.
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx` & `frontend/src/i18n/{fr,ro,nl,en,de}.json`:
+    - În antetul de sus apare pastila clicabilă **`Deviz modificat — neretrimis`** (+ punct discret pe iconița `✉`) când devizul a fost modificat fără a fi retrimis, iar după trimitere trece imediat la **`✓ Modificare trimisă (Email + WhatsApp) · DD/MM HH:MM`**.
+    - Modalul unificat de trimitere permite bifarea simultană **Email** + **WhatsApp PDF** și opțiunea **„Menționează « Deviz actualizat »”** cu previzualizare live.
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `backend/app/services/email_service.py`, `backend/app/services/whatsapp_service.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + backend signatures PASS + Playwright E2E + visual QA PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 18:10 — Retrimitere deviz modificat (Email + WhatsApp PDF) + indicator în antet
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_work_orders.py`:
+    - `PUT /admin/work-orders/{wo_id}` detectează modificările comerciale ale devizului (volume, prețuri, proforma, adresă, tip lucrare, TVA) și setează automat în `wo.prices` flag-ul `quote_unsent_changes = True` (cu `quote_modified_at` și `quote_modified_by`), păstrând istoricul trimiterilor anterioare.
+    - Adăugat endpoint-ul `POST /admin/work-orders/{id}/resend-quote` (`send_email`, `send_whatsapp`, `is_updated`): regenerează obligatoriu PDF-ul proaspăt (`generate_quote_pdf`), îl trimite pe WhatsApp și/sau Email cu **același link public**, șterge `quote_unsent_changes` și salvează `quote_last_sent_at`, `quote_last_sent_by`, `quote_last_sent_channels` și `quote_last_sent_was_update`.
+    - Actualizat `GET /admin/work-orders/{id}/email-preview?is_updated=...`, `/send-email` și `/send-whatsapp-pdf` ca să suporte mesajul de deviz actualizat și sincronizarea stării.
+  - `backend/app/services/email_service.py` & `backend/app/services/whatsapp_service.py`: adăugat parametrul `is_updated: bool = False` cu texte dedicate în FR / NL / EN (*„Votre devis a été mis à jour”*) și fără a repeta întrebarea inițială de follow-up pe WhatsApp la retrimitere.
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx` & `frontend/src/i18n/{fr,ro,nl,en,de}.json`:
+    - În antetul de sus apare pastila clicabilă **`Deviz modificat — neretrimis`** (+ punct discret pe iconița `✉`) când devizul a fost modificat fără a fi retrimis, iar după trimitere trece imediat la **`✓ Modificare trimisă (Email + WhatsApp) · DD/MM HH:MM`**.
+    - Modalul unificat de trimitere permite bifarea simultană **Email** + **WhatsApp PDF** și opțiunea **„Menționează « Deviz actualizat »”** cu previzualizare live.
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `backend/app/services/email_service.py`, `backend/app/services/whatsapp_service.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + backend signatures PASS + Playwright E2E + visual QA PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 17:10 — Suprafață parțială reglabilă (m²) pe opțiunile Chape & Isolation PUR în Devis Online
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/DevisOnline.jsx`: la bifarea opțiunilor de la **Chape** (*Film plastique*, *Treillis métallique*) și **Isolation PUR** (*Aspiration*, *Nivellement au laser*, *Ponçage de la mousse*, *Protection au-dessus 1M*), apare inline câmpul `[ m² ]` pre-completat cu suprafața totală a serviciului și plafonat strict `≤ suprafața totală` (cu re-sincronizare automată dacă clientul modifică suprafețele); afișare în **Récapitulatif** (Pasul 5) și alocare exactă în cascadă pe zone multiple la trimitere (`allocateOptionAcrossZones`).
+  - `backend/app/api/devis_online.py`: adăugate câmpurile opționale `foil_surface`, `mesh_surface`, `fiber_surface` (`SurfaceItem`) și `pur_aspiration_surface`, `pur_niveller_surface`, `pur_poncage_surface`, `pur_protection_surface` (`IsolationItem`), plafonate și salvate în `_build_volumes()` și facturate exact prin `calculate_quote_price()`.
+- **Fișiere:** `frontend/src/pages/DevisOnline.jsx`, `backend/app/api/devis_online.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + backend math test PASS (`foil: 60€`, `mesh: 75€`, `poncage: 95 m²`) + Playwright E2E PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 16:35 — Configurator Devis Online v2: selecție simultană Chape + Isolation (PUR / EPS liquide) cu fotografii și 5 etape
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Extrase fotografiile oficiale din macheta `configurateur-chape-isolation-pur-eps-liquide.html` în `frontend/public/devis/chape.jpg`, `isolation-pur.jpg` și `isolation-eps-liquide.jpg` (încărcare rapidă cu cache browser, zero base64 inline în bundle).
+  - `frontend/src/pages/DevisOnline.jsx`: implementat noul design Davide Chape (galben `#eeb900`, carduri albe, fundal `#f2f2f4`, text `#171b28`, 5 etape: *Prestations · Adresse · Date · Contact · Photos*): selecție simultană Chape + Isolation în același deviz cu carduri mari cu poze, configurare Chape (*Nouvelle construction / Rénovation*, suprafețe multiple, *Film plastique*, *Treillis métallique*, *Fibres – toujours inclus*, fără *Type de chape* și fără *Chauffage au sol*), configurare Isolation cu carduri foto `Isolation PUR` vs `Isolation EPS liquide`, suprafețe multiple și cele 4 opțiuni PUR (ascunse la EPS liquide), păstrând 100% backend-ul `/api/public/devis_online/*`, `AddressAutocomplete`, calendarul live de disponibilitate, căutarea BCE/VIES, upload-ul de poze + sumarul live la Pasul 5 și tarifele/validările comerciale existente. Fișierele lui Jordi (`PublicCalculator.jsx`, `public_calculator.py`) complet neatinse.
+  - `frontend/src/i18n/{fr,nl,en,ro,de}.json`: adăugate 41 de chei noi traduse complet pentru noul configurator.
+- **Fișiere:** `.gitignore`, `frontend/public/devis/chape.jpg`, `frontend/public/devis/isolation-pur.jpg`, `frontend/public/devis/isolation-eps-liquide.jpg`, `frontend/src/pages/DevisOnline.jsx`, `frontend/src/i18n/fr.json`, `frontend/src/i18n/nl.json`, `frontend/src/i18n/en.json`, `frontend/src/i18n/ro.json`, `frontend/src/i18n/de.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright Desktop (1440px) & Mobile (390px, 0px overflow) E2E 5-step + NL/EN PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 16:15 — Eliminare afișare falsă „Chape” pe devizele doar cu Izolare (PUR / EPS) + curățare volume goale
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/QuotesManagement.jsx`: coloana *Suprafață / Grosime* (și cardul mobil + `getRowSqm`) nu mai afișează hardcodat linia `Chape` citind `row.volumes[0]` pe devizele doar cu izolare; separă strict volumele valide (`quantity > 0`) în `Chape` vs `PUR` / `EPS` și afișează `Chape` exclusiv când devizul are efectiv șapă.
+  - `frontend/src/pages/admin/WorkOrderForm.jsx` & `QuickAddWizard.jsx`: filtrate volumele cu `quantity > 0` la salvare; apăsarea `+ Isolation PUR` / `+ Isolation EPS` pe un formular gol înlocuiește rândul implicit gol de șapă în loc să-l lase ca rând fantomă.
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx`: filtrate rândurile fantomă cu `quantity === 0` din Band 3, tabul Materiale și modalul *Éditer le Calcul*; titlul blocului de calcul afișează dinamic *Calcul Isolation* / *Calcul Chape & Isolation* / *Calcul Chape*.
+  - `backend/app/api/admin_work_orders.py`: `create_work_order` elimină rândurile goale cu cantitate `0` din `volumes` și verifică `total_surface > 0` înainte să aplice taxa de transport camion (250 €) pe devizele fără șapă.
+- **Fișiere:** `frontend/src/pages/admin/QuotesManagement.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `frontend/src/components/QuickAddWizard.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `backend/app/api/admin_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright `/admin/quotes` QA PASS (4 scenarii: PUR-only, EPS-only, phantom Chape+PUR, Chape+PUR, 0 erori) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 16:00 — Eliminare tremurat/jitter ecran Planning (Echipe & Devize în așteptare) + invalidare cache la ștergere
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/index.css`: eliminat `transform: translateY(-1px)` de pe `.apple-craft-card:hover` care cauza oscilație verticală continuă (60 FPS) la marginea cardurilor din panourile *Camioane (Echipe)* și *Devis en attente* (înlocuit cu elevație curată pe `box-shadow`, 0 shift geometric); mutat `@keyframes pageFade` și regula `.tps-main-inner` din JSX inline în CSS global.
+  - `frontend/src/pages/admin/AdminDashboard.jsx`: izolat ceasul live (`1s`) în componenta memoizată `HeaderClock` pentru ca shell-ul Admin (header, sidebar, Dynamic Island, `<main>` și `<Outlet />`) să nu se mai re-randeze la fiecare secundă; eliminat `<style>` inline din `<main>`.
+  - `frontend/src/utils/planningCache.js` + `AdminOverview.jsx` + `ShortWorksCalendar.jsx` + `WorkOrderDetail.jsx` + `WorkOrders.jsx` + `QuotesManagement.jsx`: curățare imediată din cache (`window.__adminPlanningOrdersCache`, `pontaj_planning_fast_cache_v1`, `pontaj_planning_pending_quotes_cache_v1`) la ștergerea oricărei lucrări; corectat bug-ul din `handleOrderRescheduled()` unde `lastMutationTime = Date.now()` bloca imediat `fetchWorkOrdersStats()` timp de 5s după ștergere (`force: true`); corectat `ReferenceError: currentMonthKey is not defined` în `fetchWorkOrdersStats`; hidratare instantanee din cache + încărcare paralelă pentru *Devis en attente* + `[scrollbar-gutter:stable]` și eliminarea `transform: translateX(0px)` pe cardurile în repaus.
+- **Fișiere:** `frontend/src/utils/planningCache.js`, `frontend/src/index.css`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/pages/admin/WorkOrders.jsx`, `frontend/src/pages/admin/QuotesManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright stability QA PASS (`uniqueYs: 1`, `nav_stability uniqueSamples: 1`) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 16:00 — Eliminare tremurat/jitter ecran Planning (Echipe & Devize în așteptare) + invalidare cache la ștergere
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/index.css`: eliminat `transform: translateY(-1px)` de pe `.apple-craft-card:hover` care cauza oscilație verticală continuă (60 FPS) la marginea cardurilor din panourile *Camioane (Echipe)* și *Devis en attente* (înlocuit cu elevație curată pe `box-shadow`, 0 shift geometric); mutat `@keyframes pageFade` și regula `.tps-main-inner` din JSX inline în CSS global.
+  - `frontend/src/pages/admin/AdminDashboard.jsx`: izolat ceasul live (`1s`) în componenta memoizată `HeaderClock` pentru ca shell-ul Admin (header, sidebar, Dynamic Island, `<main>` și `<Outlet />`) să nu se mai re-randeze la fiecare secundă; eliminat `<style>` inline din `<main>`.
+  - `frontend/src/utils/planningCache.js` + `AdminOverview.jsx` + `ShortWorksCalendar.jsx` + `WorkOrderDetail.jsx` + `WorkOrders.jsx` + `QuotesManagement.jsx`: curățare imediată din cache (`window.__adminPlanningOrdersCache`, `pontaj_planning_fast_cache_v1`, `pontaj_planning_pending_quotes_cache_v1`) la ștergerea oricărei lucrări; corectat bug-ul din `handleOrderRescheduled()` unde `lastMutationTime = Date.now()` bloca imediat `fetchWorkOrdersStats()` timp de 5s după ștergere (`force: true`); corectat `ReferenceError: currentMonthKey is not defined` în `fetchWorkOrdersStats`; hidratare instantanee din cache + încărcare paralelă pentru *Devis en attente* + `[scrollbar-gutter:stable]` și eliminarea `transform: translateX(0px)` pe cardurile în repaus.
+- **Fișiere:** `frontend/src/utils/planningCache.js`, `frontend/src/index.css`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/pages/admin/WorkOrders.jsx`, `frontend/src/pages/admin/QuotesManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + Playwright stability QA PASS (`uniqueYs: 1`, `nav_stability uniqueSamples: 1`) + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 15:40 — Sincronizare completă Hartă, Google Street View, Distanță & Transport la modificarea adresei unui deviz
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_work_orders.py`: corectată prioritatea coordonatelor în `_serialize` și `_serialize_slim` (`wo.site_latitude` / `wo.site_longitude` au prioritate înaintea vechiului `wo.site.latitude`, exact ca `wo.site_address`); în `PUT /work-orders/{wo_id}`, la schimbarea adresei/coordonatelor se detașează vechiul `site_id` dacă are altă adresă, se re-geocodează automat noua adresă, se recalculează `route_distance_km`, `route_segments`, `prices.distance_km` și `prices.truck_cost` (din `PricingSetting`), și se curăță linia veche de transport din `proforma_data`.
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx` & `WorkOrderForm.jsx`: editarea textului adresei curăță `lat/lon` vechi (nu mai trimite coordonatele primei adrese), iar `handleSaveAddress` actualizează imediat starea `wo` din `res.data` pentru ca Harta, Google Street View, Vremea și Calculul de transport să treacă instant pe noua adresă.
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-30 15:40 — Sincronizare completă Hartă, Google Street View, Distanță & Transport la modificarea adresei unui deviz
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/api/admin_work_orders.py`: corectată prioritatea coordonatelor în `_serialize` și `_serialize_slim` (`wo.site_latitude` / `wo.site_longitude` au prioritate înaintea vechiului `wo.site.latitude`, exact ca `wo.site_address`); în `PUT /work-orders/{wo_id}`, la schimbarea adresei/coordonatelor se detașează vechiul `site_id` dacă are altă adresă, se re-geocodează automat noua adresă, se recalculează `route_distance_km`, `route_segments`, `prices.distance_km` și `prices.truck_cost` (din `PricingSetting`), și se curăță linia veche de transport din `proforma_data`.
+  - `frontend/src/pages/admin/WorkOrderDetail.jsx` & `WorkOrderForm.jsx`: editarea textului adresei curăță `lat/lon` vechi (nu mai trimite coordonatele primei adrese), iar `handleSaveAddress` actualizează imediat starea `wo` din `res.data` pentru ca Harta, Google Street View, Vremea și Calculul de transport să treacă instant pe noua adresă.
+- **Fișiere:** `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-30 15:05 — Plafonare strictă `m²` opțiuni (≤ suprafața totală, default = toată suprafața) & 100% Tenant Color Engine pe modalele de deviz
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

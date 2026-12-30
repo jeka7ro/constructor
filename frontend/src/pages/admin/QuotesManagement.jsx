@@ -14,6 +14,7 @@ import DocumentPreviewModal from '../../components/DocumentPreviewModal'
 import QuickAddWizard from '../../components/QuickAddWizard'
 import api from '../../lib/api'
 import { buildQuoteItems } from '../../utils/priceCalculator'
+import { prunePlanningCaches } from '../../utils/planningCache'
 
 function haversine(lat1, lon1, lat2, lon2) {
     if (!lat1 || !lon1 || !lat2 || !lon2) return 0;
@@ -338,6 +339,7 @@ export default function QuotesManagement() {
         try {
             for (const id of selectedIds) {
                 await api.delete(`/admin/work-orders/${id}`);
+                prunePlanningCaches(id);
             }
             showToast(t('quotes.bulk_delete_success', 'Devizele au fost șterse cu succes.'), 'success');
             setSelectedIds([]);
@@ -827,47 +829,68 @@ export default function QuotesManagement() {
             className: 'w-[17%] min-w-[195px]',
             render: (row) => {
                 const isRead = row.read_by_admins?.map(String).includes(String(admin?.id));
-                const isolationVol = row.volumes?.find(v => v.label?.toLowerCase().includes('isolation') || v.label?.toLowerCase().includes('pur') || v.type === 'isolation');
-                
+                const validVols = (row.volumes || []).filter(v => parseFloat(v?.quantity || 0) > 0);
+                const isIsoVol = (v) => {
+                    const norm = (v?.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                    return /isolation|pur|eps/.test(norm) || v?.type === 'isolation';
+                };
+                const chapeVols = validVols.filter(v => !isIsoVol(v));
+                const isolationVols = validVols.filter(v => isIsoVol(v));
+
+                if (chapeVols.length === 0 && isolationVols.length === 0) {
+                    return <span className="text-xs text-slate-400">—</span>;
+                }
+
+                const totalChapeSqm = chapeVols.reduce((acc, v) => acc + (parseFloat(v.quantity) || 0), 0);
+                const chapeThicks = [...new Set(chapeVols.map(v => parseFloat(v.thickness) || 0).filter(n => n > 0))];
+                const chapeThickLabel = chapeThicks.length > 0 ? `${chapeThicks.join('/')} cm` : '-';
+
                 return (
                     <div className="flex flex-col gap-1 tabular-nums whitespace-nowrap">
-                        {/* Chape */}
-                        <div className="flex items-center gap-1.5 text-[14px] whitespace-nowrap">
-                            <span className="text-[12.5px] text-slate-500 font-bold w-[46px] shrink-0 whitespace-nowrap">Chape</span>
-                            <span className={`whitespace-nowrap ${!isRead ? 'font-black text-slate-950 dark:text-white' : 'font-extrabold text-slate-900 dark:text-slate-100'}`}>
-                                {row.volumes?.[0]?.quantity ? `${row.volumes[0].quantity} m²` : '-'}
-                            </span>
-                            <span className="text-slate-300 dark:text-slate-600">•</span>
-                            <span className="text-[13px] font-extrabold text-slate-600 dark:text-slate-400 uppercase whitespace-nowrap">
-                                {row.volumes?.[0]?.thickness ? `${row.volumes[0].thickness} cm` : '-'}
-                            </span>
-                        </div>
-                        
-                        {/* Isolation */}
-                        {isolationVol && (
-                            <div className="flex items-center gap-1.5 text-[13.5px] whitespace-nowrap">
-                                <div className="w-[46px] flex items-center gap-1 shrink-0 text-[12px] font-bold text-slate-500 whitespace-nowrap">
-                                    {isolationVol.label.toLowerCase().includes('pur') ? (
-                                        <>
-                                            <Wind className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                            <span>PUR</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Thermometer className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                            <span>Iso</span>
-                                        </>
-                                    )}
-                                </div>
-                                <span className="font-extrabold text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                                    {isolationVol.quantity ? `${isolationVol.quantity} m²` : '-'}
+                        {/* Chape — afișat DOAR dacă devizul are efectiv suprafețe de Chape */}
+                        {chapeVols.length > 0 && (
+                            <div className="flex items-center gap-1.5 text-[14px] whitespace-nowrap">
+                                <span className="text-[12.5px] text-slate-500 font-bold w-[46px] shrink-0 whitespace-nowrap">Chape</span>
+                                <span className={`whitespace-nowrap ${!isRead ? 'font-black text-slate-950 dark:text-white' : 'font-extrabold text-slate-900 dark:text-slate-100'}`}>
+                                    {`${totalChapeSqm} m²`}
                                 </span>
                                 <span className="text-slate-300 dark:text-slate-600">•</span>
-                                <span className="text-[12.5px] font-bold text-slate-500 uppercase whitespace-nowrap">
-                                    {isolationVol.thickness ? `${isolationVol.thickness} cm` : '-'}
+                                <span className="text-[13px] font-extrabold text-slate-600 dark:text-slate-400 uppercase whitespace-nowrap">
+                                    {chapeThickLabel}
                                 </span>
                             </div>
                         )}
+                        
+                        {/* Isolation (PUR / EPS) — toate zonele de izolare */}
+                        {isolationVols.map((isoVol, idx) => {
+                            const lblLow = (isoVol.label || '').toLowerCase();
+                            const isPur = lblLow.includes('pur');
+                            const isEps = lblLow.includes('eps');
+                            return (
+                                <div key={idx} className="flex items-center gap-1.5 text-[13.5px] whitespace-nowrap">
+                                    <div className="w-[46px] flex items-center gap-1 shrink-0 text-[12px] font-bold text-slate-500 whitespace-nowrap">
+                                        {isPur ? (
+                                            <>
+                                                <Wind className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                <span>PUR</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Thermometer className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                <span>{isEps ? 'EPS' : 'Iso'}</span>
+                                            </>
+                                        )}
+                                    </div>
+                                    <span className={`whitespace-nowrap ${chapeVols.length === 0 && !isRead ? 'font-black text-slate-950 dark:text-white' : 'font-extrabold text-slate-800 dark:text-slate-200'}`}>
+                                        {isoVol.quantity ? `${isoVol.quantity} m²` : '-'}
+                                    </span>
+                                    <span className="text-slate-300 dark:text-slate-600">•</span>
+                                    <span className="text-[12.5px] font-bold text-slate-500 uppercase whitespace-nowrap">
+                                        {isoVol.thickness ? `${isoVol.thickness} cm` : '-'}
+                                    </span>
+                                </div>
+                            );
+                        })}
                     </div>
                 );
             }
@@ -1025,6 +1048,7 @@ export default function QuotesManagement() {
                                         action: async () => {
                                             try {
                                                 await api.delete(`/admin/work-orders/${row.id}`)
+                                                prunePlanningCaches(row.id)
                                                 fetchQuotes()
                                                 showToast('Devis supprimé avec succès', 'success')
                                             } catch (e) {
@@ -1142,7 +1166,7 @@ export default function QuotesManagement() {
     const getRowPrice = (r) => computeQuoteTotalFromRow(r) ?? (r.computed_total ?? (r.estimated_price ? parseFloat(r.estimated_price) : 0)) ?? 0;
     const getRowSqm = (r) => {
         if (Array.isArray(r.volumes) && r.volumes.length > 0) {
-            return parseFloat(r.volumes[0]?.quantity || 0) || 0;
+            return r.volumes.reduce((sum, v) => sum + (parseFloat(v?.quantity || 0) || 0), 0);
         }
         return parseFloat(r.surface_m2 || 0) || 0;
     };
@@ -1718,13 +1742,17 @@ export default function QuotesManagement() {
                                             <span className="truncate">{row.site_address || row.address}</span>
                                         </span>
                                     )}
-                                    {row.volumes && row.volumes.length > 0 && (
+                                    {row.volumes && row.volumes.filter(v => parseFloat(v?.quantity || 0) > 0).length > 0 && (
                                         <div className="flex items-center gap-1 shrink-0 tabular-nums">
-                                            {row.volumes.slice(0, 2).map((v, i) => (
-                                                <span key={i} className="bg-slate-100 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded text-[10.5px] font-extrabold">
-                                                    {v.quantity}m²{v.thickness ? `×${v.thickness}cm` : ''}
-                                                </span>
-                                            ))}
+                                            {row.volumes.filter(v => parseFloat(v?.quantity || 0) > 0).slice(0, 2).map((v, i) => {
+                                                const lbl = (v.label || '').toLowerCase();
+                                                const tag = lbl.includes('pur') ? 'PUR ' : lbl.includes('eps') ? 'EPS ' : '';
+                                                return (
+                                                    <span key={i} className="bg-slate-100 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded text-[10.5px] font-extrabold">
+                                                        {tag}{v.quantity}m²{v.thickness ? `×${v.thickness}cm` : ''}
+                                                    </span>
+                                                );
+                                            })}
                                         </div>
                                     )}
                                 </div>

@@ -19,6 +19,9 @@ class SurfaceItem(BaseModel):
     has_foil: bool = False
     has_mesh: bool = False
     has_duramint: bool = True
+    foil_surface: Optional[float] = None
+    mesh_surface: Optional[float] = None
+    fiber_surface: Optional[float] = None
 
 class IsolationItem(BaseModel):
     id: Optional[str] = None
@@ -30,6 +33,10 @@ class IsolationItem(BaseModel):
     isolation_pur_niveller: bool = False
     isolation_pur_poncage: bool = False
     isolation_pur_protection: bool = False
+    pur_aspiration_surface: Optional[float] = None
+    pur_niveller_surface: Optional[float] = None
+    pur_poncage_surface: Optional[float] = None
+    pur_protection_surface: Optional[float] = None
 
 class CalculatorSubmitRequest(BaseModel):
     domain: Optional[str] = None
@@ -228,6 +235,17 @@ def _build_volumes(payload: CalculatorSubmitRequest, pricing=None) -> list:
     mand_pon = bool(getattr(pricing, 'is_pur_poncage_mandatory', False)) if pricing else False
     mand_pro = bool(getattr(pricing, 'is_pur_protection_mandatory', False)) if pricing else False
     
+    def _clamp_opt(val, max_surf):
+        if val is None or val == "":
+            return None
+        try:
+            n = float(val)
+            if n <= 0:
+                return None
+            return min(float(max_surf), n) if float(max_surf or 0) > 0 else n
+        except (TypeError, ValueError):
+            return None
+
     # 1. Use multiple surfaces if provided (only when surface > 0)
     valid_surfaces = [s for s in (payload.surfaces or []) if float(s.surface or 0) > 0]
     if valid_surfaces:
@@ -243,7 +261,10 @@ def _build_volumes(payload: CalculatorSubmitRequest, pricing=None) -> list:
                 "thickness": surf.thickness,
                 "has_foil": surf.has_foil,
                 "has_mesh": surf.has_mesh,
-                "has_duramint": surf.has_duramint
+                "has_duramint": surf.has_duramint,
+                "foil_surface": _clamp_opt(surf.foil_surface, surf.surface) if surf.has_foil else None,
+                "mesh_surface": _clamp_opt(surf.mesh_surface, surf.surface) if surf.has_mesh else None,
+                "fiber_surface": _clamp_opt(surf.fiber_surface, surf.surface) if surf.has_duramint else None,
             })
     elif payload.surface and float(payload.surface or 0) > 0:
         # Fallback to single surface ONLY when > 0
@@ -276,10 +297,18 @@ def _build_volumes(payload: CalculatorSubmitRequest, pricing=None) -> list:
                 lbl = f"Isolation PUR {pur_idx}" if pur_count > 1 else ("Isolation PUR 1" if total_iso > 1 else "Isolation PUR")
                 iso_vol["label"] = lbl
                 iso_vol["unit"] = "m²"
-                iso_vol["pur_aspiration"] = bool(iso.isolation_pur_aspiration) or mand_asp
-                iso_vol["pur_niveller"] = bool(iso.isolation_pur_niveller) or mand_niv
-                iso_vol["pur_poncage"] = bool(iso.isolation_pur_poncage) or mand_pon
-                iso_vol["pur_protection"] = bool(iso.isolation_pur_protection) or mand_pro
+                asp_on = bool(iso.isolation_pur_aspiration) or mand_asp
+                niv_on = bool(iso.isolation_pur_niveller) or mand_niv
+                pon_on = bool(iso.isolation_pur_poncage) or mand_pon
+                pro_on = bool(iso.isolation_pur_protection) or mand_pro
+                iso_vol["pur_aspiration"] = asp_on
+                iso_vol["pur_niveller"] = niv_on
+                iso_vol["pur_poncage"] = pon_on
+                iso_vol["pur_protection"] = pro_on
+                iso_vol["pur_aspiration_surface"] = _clamp_opt(iso.pur_aspiration_surface, iso.surface) if asp_on else None
+                iso_vol["pur_niveller_surface"] = _clamp_opt(iso.pur_niveller_surface, iso.surface) if niv_on else None
+                iso_vol["pur_poncage_surface"] = _clamp_opt(iso.pur_poncage_surface, iso.surface) if pon_on else None
+                iso_vol["pur_protection_surface"] = _clamp_opt(iso.pur_protection_surface, iso.surface) if pro_on else None
             elif iso.type == "eps":
                 eps_idx += 1
                 lbl = f"Isolation EPS {eps_idx}" if eps_count > 1 else ("Isolation EPS 1" if total_iso > 1 else "Isolation EPS")

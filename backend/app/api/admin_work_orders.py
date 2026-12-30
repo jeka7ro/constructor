@@ -503,8 +503,8 @@ def _serialize_slim(wo: WorkOrder, partner_colors: dict = None) -> dict:
         "site_id": wo.site_id,
         "site_name": site_name,
         "site_address": wo.site_address or (wo.site.address if wo.site else None),
-        "site_latitude": float(wo.site.latitude) if wo.site and wo.site.latitude else wo.site_latitude,
-        "site_longitude": float(wo.site.longitude) if wo.site and wo.site.longitude else wo.site_longitude,
+        "site_latitude": float(wo.site_latitude) if wo.site_latitude is not None else (float(wo.site.latitude) if wo.site and wo.site.latitude else None),
+        "site_longitude": float(wo.site_longitude) if wo.site_longitude is not None else (float(wo.site.longitude) if wo.site and wo.site.longitude else None),
         "client_id": wo.client_id,
         "client_name": client_display,
         "client_email": wo.client_email or (wo.client.email if wo.client else None),
@@ -886,9 +886,9 @@ def _serialize(wo: WorkOrder, db: Session = None, force_recalc: bool = False, pa
         "site_id": wo.site_id,
         "site_name": site_name,
         "site_address": wo.site_address or (wo.site.address if wo.site else None),
-        # GPS coordonate santier
-        "site_latitude": float(wo.site.latitude) if wo.site and wo.site.latitude else wo.site_latitude,
-        "site_longitude": float(wo.site.longitude) if wo.site and wo.site.longitude else wo.site_longitude,
+        # GPS coordonate santier (prioritate pe coordonatele explicite ale comenzii)
+        "site_latitude": float(wo.site_latitude) if wo.site_latitude is not None else (float(wo.site.latitude) if wo.site and wo.site.latitude else None),
+        "site_longitude": float(wo.site_longitude) if wo.site_longitude is not None else (float(wo.site.longitude) if wo.site and wo.site.longitude else None),
         "geo_radius": float(wo.site.geo_radius) if wo.site and wo.site.geo_radius else None,
         "client_id": wo.client_id,
         "client_name": client_display,
@@ -1381,7 +1381,14 @@ def create_work_order(
         ),
         requirements=payload.requirements or [],
         materials=payload.materials or [],
-        volumes=payload.volumes or [],
+        volumes=[
+            v for v in (payload.volumes or [])
+            if isinstance(v, dict) and (
+                (lambda raw: float(str(raw).replace(',', '.')) if raw not in (None, '') else 0.0)(
+                    v.get('quantity') if v.get('quantity') not in (None, '') else v.get('eps_surface')
+                ) > 0
+            )
+        ],
         prices=getattr(payload, 'prices', {}),
         assigned_team_id=payload.assigned_team_id,
         assigned_vehicle_id=payload.assigned_vehicle_id,
@@ -1453,8 +1460,8 @@ def create_work_order(
                 a = math.sin(dLat/2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dLon/2)**2
                 return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
             
-            site_lat = wo.site_latitude
-            site_lng = wo.site_longitude
+            site_lat = float(wo.site_latitude) if wo.site_latitude is not None else None
+            site_lng = float(wo.site_longitude) if wo.site_longitude is not None else None
             one_way_km = 0.0
             
             if site_lat and site_lng:
@@ -1519,7 +1526,7 @@ def create_work_order(
             # one-way distance is route_distance_km / 2
             one_way_km = wo.route_distance_km / 2.0
             
-            if total_surface <= surface_threshold and one_way_km > distance_threshold and truck_flat > 0:
+            if total_surface > 0 and total_surface <= surface_threshold and one_way_km > distance_threshold and truck_flat > 0:
                 truck_cost = truck_flat
                 # Store in prices JSON
                 prices_json = wo.prices or {}
@@ -1754,9 +1761,15 @@ def update_work_order(
     old_start_time = str(wo.start_time) if wo.start_time else ""
     old_status = str(wo.status) if wo.status else ""
     old_estimated_price = str(wo.estimated_price) if wo.estimated_price else ""
+    old_prices_dict = dict(wo.prices) if isinstance(wo.prices, dict) else {}
     old_prices_str = str(wo.prices) if wo.prices else ""
     old_volumes_str = str(wo.volumes) if wo.volumes else ""
+    old_proforma_str = str(wo.proforma_data) if wo.proforma_data else ""
+    old_work_type = str(wo.work_type) if wo.work_type else ""
     old_discount = _safe_float((wo.prices or {}).get("discount_pct", 0))
+    old_site_address = (wo.site_address or (wo.site.address if wo.site else "") or "").strip()
+    old_site_lat = wo.site_latitude
+    old_site_lng = wo.site_longitude
 
     for f in fields:
         if f in update_data:
@@ -1898,13 +1911,35 @@ def update_work_order(
             base_lat = base.latitude
             base_lng = base.longitude
 
-        # Geocode if coordinates are missing but we have an address
+        # Detectare schimbare adresă sau coordonate → forțăm re-geocodare, recalcul rută și transport
+        new_site_address = (wo.site_address or "").strip()
+        address_changed = ("site_address" in update_data) and (new_site_address.lower() != old_site_address.lower())
+        raw_upd_lat = update_data.get("site_latitude") if "site_latitude" in update_data else None
+        raw_upd_lng = update_data.get("site_longitude") if "site_longitude" in update_data else None
+        coords_changed = (
+            (raw_upd_lat not in (None, "") and str(raw_upd_lat) != str(old_site_lat))
+            or (raw_upd_lng not in (None, "") and str(raw_upd_lng) != str(old_site_lng))
+        )
+
+        if address_changed:
+            # Dacă lucrarea era legată de un vechi Site cu altă adresă, îl detașăm ca să nu mai suprascrie coordonatele
+            if "site_id" not in update_data and wo.site and (wo.site.address or "").strip().lower() != new_site_address.lower():
+                wo.site_id = None
+            if not coords_changed:
+                wo.site_latitude = None
+                wo.site_longitude = None
+            # Invalidăm ruta veche pentru a forța recalculul pe noua adresă
+            if "route_segments" not in update_data:
+                wo.route_segments = None
+                wo.route_distance_km = None
+
+        # Geocode if coordinates are missing (or were cleared because address changed)
         if (not wo.site_latitude or not wo.site_longitude) and wo.site_address:
             geo = _geocode_address_cached(wo.site_address)
             if geo:
                 wo.site_latitude, wo.site_longitude = geo
 
-        if base_lat and base_lng and not wo.route_segments:
+        if base_lat and base_lng and (address_changed or coords_changed or not wo.route_segments):
             import math
             def _local_haversine(lat1, lon1, lat2, lon2):
                 R = 6371
@@ -1913,8 +1948,8 @@ def update_work_order(
                 a = math.sin(dLat/2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dLon/2)**2
                 return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
             
-            site_lat = wo.site_latitude
-            site_lng = wo.site_longitude
+            site_lat = float(wo.site_latitude) if wo.site_latitude is not None else None
+            site_lng = float(wo.site_longitude) if wo.site_longitude is not None else None
             one_way_km = 0.0
             
             if site_lat and site_lng:
@@ -1932,6 +1967,44 @@ def update_work_order(
                     "from_lng": base_lng
                 }
             ]
+            flag_modified(wo, "route_segments")
+
+            # Actualizează distanța și costul de transport în wo.prices (Sursa Unică de Adevăr: PricingSetting)
+            if (address_changed or coords_changed) and one_way_km > 0:
+                p_dict = dict(wo.prices or {})
+                p_dict["distance_km"] = one_way_km
+                ps = db.query(PricingSetting).filter(
+                    PricingSetting.organization_id == current_admin.organization_id,
+                    PricingSetting.client_id == (wo.client_id if wo.client_id else None)
+                ).first()
+                if not ps and wo.client_id:
+                    ps = db.query(PricingSetting).filter(
+                        PricingSetting.organization_id == current_admin.organization_id,
+                        PricingSetting.client_id == None
+                    ).first()
+                if ps:
+                    total_chape_surf = sum(
+                        _safe_float(v.get("quantity", 0))
+                        for v in (wo.volumes or [])
+                        if "pur" not in str(v.get("label", "")).lower() and "eps" not in str(v.get("label", "")).lower()
+                    )
+                    truck_flat = _safe_float(getattr(ps, "truck_extra_price_flat", 0))
+                    dist_thresh = _safe_float(getattr(ps, "truck_distance_threshold_km", 50), 50.0)
+                    surf_free = _safe_float(getattr(ps, "truck_surface_threshold_free_sqm", 500), 500.0)
+                    new_truck_cost = truck_flat if (truck_flat > 0 and one_way_km > dist_thresh and total_chape_surf > 0 and total_chape_surf <= surf_free) else 0.0
+                    p_dict["truck_cost"] = new_truck_cost
+                wo.prices = p_dict
+                flag_modified(wo, "prices")
+
+                # Curăță linia de transport veche din proforma_data înghețat (dacă există), ca PDF-ul & Calculul să reflecte noua distanță
+                if isinstance(wo.proforma_data, dict) and isinstance(wo.proforma_data.get("items"), list):
+                    pf = dict(wo.proforma_data)
+                    pf["items"] = [
+                        it for it in pf["items"]
+                        if not ("transport" in str(it.get("desc", "")).lower() or "déplacement" in str(it.get("desc", "")).lower() or "deplacement" in str(it.get("desc", "")).lower())
+                    ]
+                    wo.proforma_data = pf
+                    flag_modified(wo, "proforma_data")
 
     except Exception as _route_err:
         print(f"Route calc warning (non-fatal): {_route_err}")
@@ -2113,6 +2186,54 @@ def update_work_order(
                     print(f"Cache logistic invalidat pentru {wo.start_date} (echipă/adresă schimbată pe WO {wo_id})")
         except Exception as e:
             print(f"Logistics cache invalidation warning: {e}")
+
+    # Păstrează metadata de retrimitere deviz și marchează modificarea neretrimisă când s-au schimbat date comerciale
+    _quote_meta_keys = (
+        "quote_unsent_changes", "quote_modified_at", "quote_modified_by",
+        "quote_last_sent_at", "quote_last_sent_by", "quote_last_sent_channels",
+        "quote_last_sent_was_update"
+    )
+    def _strip_non_quote_price_keys(d):
+        if not isinstance(d, dict):
+            return {}
+        return {
+            k: v for k, v in d.items()
+            if not str(k).startswith(("reminder_", "quote_", "_modified_", "actual_"))
+            and k not in ("invoice",)
+        }
+
+    if isinstance(wo.prices, dict):
+        p_merged = dict(wo.prices)
+        for mk in _quote_meta_keys:
+            if mk not in p_merged and mk in old_prices_dict:
+                p_merged[mk] = old_prices_dict[mk]
+        wo.prices = p_merged
+
+    new_site_address_check = (wo.site_address or "").strip()
+    quote_content_changed = (
+        ("volumes" in update_data and str(wo.volumes) != old_volumes_str)
+        or ("proforma_data" in update_data and str(wo.proforma_data) != old_proforma_str)
+        or ("estimated_price" in update_data and str(wo.estimated_price) != old_estimated_price)
+        or ("site_address" in update_data and new_site_address_check and new_site_address_check != old_site_address)
+        or ("work_type" in update_data and str(wo.work_type or "") != old_work_type)
+        or ("use_vat" in update_data)
+        or ("prices" in update_data and _strip_non_quote_price_keys(wo.prices) != _strip_non_quote_price_keys(old_prices_dict))
+    )
+    was_already_sent_to_client = bool(
+        old_prices_dict.get("quote_last_sent_at")
+        or old_status in ("sent", "confirmed", "scheduled", "in_progress")
+        or old_prices_dict.get("disable_preferential_pricing")
+        or getattr(wo, "client_signature", None)
+        or getattr(wo, "confirmed_at", None)
+        or str(getattr(wo, "source", "") or "").lower() in ("devis_online", "public_calculator", "we-r", "website", "online")
+    )
+    if quote_content_changed and was_already_sent_to_client and not getattr(wo, "is_invoiced", False) and wo.status not in ("completed", "cancelled"):
+        p_q = dict(wo.prices) if isinstance(wo.prices, dict) else {}
+        p_q["quote_unsent_changes"] = True
+        p_q["quote_modified_at"] = datetime.utcnow().isoformat() + "Z"
+        p_q["quote_modified_by"] = current_admin.full_name
+        wo.prices = p_q
+        flag_modified(wo, "prices")
 
     # Commit any remaining changes (e.g., auto_msg from discount update)
     db.commit()
@@ -4407,11 +4528,19 @@ from pydantic import BaseModel
 
 class SendEmailPayload(BaseModel):
     proforma_url: str
+    is_updated: Optional[bool] = None
 
 class SendWhatsappPdfPayload(BaseModel):
     pdf_base64: Optional[str] = None
     filename: Optional[str] = None
     signing_url: Optional[str] = None
+    is_updated: Optional[bool] = None
+
+class ResendQuotePayload(BaseModel):
+    send_email: bool = True
+    send_whatsapp: bool = True
+    is_updated: Optional[bool] = None
+    proforma_url: Optional[str] = None
 
 @router.post("/work-orders/{id}/cache-raw-pdf")
 async def cache_work_order_raw_pdf_route(
@@ -4538,19 +4667,148 @@ async def send_work_order_whatsapp_pdf_route(
             pdf_path = await generate_quote_pdf(wo, client)
         pdf_public_url = pdf_path
 
-    signing_url = payload.signing_url or f"https://davidechape.pontaj.app/confirm/{wo.token}"
+    signing_url = payload.signing_url or f"https://davidechape.pontaj.app/public/proforma/{wo.token}?lang={effective_lang}"
+    prices_meta = dict(wo.prices) if isinstance(wo.prices, dict) else {}
+    effective_is_updated = payload.is_updated if payload.is_updated is not None else bool(prices_meta.get("quote_unsent_changes"))
     ok = send_quote_whatsapp(
         phone_number=phone,
         client_name=client_name,
         client_language=effective_lang,
         signing_url=signing_url,
         pdf_path_or_url=pdf_public_url,
-        quote_number=quote_no
+        quote_number=quote_no,
+        is_updated=effective_is_updated,
+        send_followup=False
     )
     if not ok:
         raise HTTPException(status_code=500, detail="Erreur lors de l'envoi du PDF sur WhatsApp.")
 
-    return {"status": "ok", "pdf_url": pdf_public_url}
+    from sqlalchemy.orm.attributes import flag_modified
+    prices_meta["quote_unsent_changes"] = False
+    prices_meta["quote_last_sent_at"] = datetime.utcnow().isoformat() + "Z"
+    prices_meta["quote_last_sent_by"] = current_admin.full_name
+    prices_meta["quote_last_sent_channels"] = {"email": False, "whatsapp": True}
+    prices_meta["quote_last_sent_was_update"] = bool(effective_is_updated)
+    wo.prices = prices_meta
+    flag_modified(wo, "prices")
+    db.commit()
+
+    return {"status": "ok", "pdf_url": pdf_public_url, "work_order": _serialize(wo, db)}
+
+@router.post("/work-orders/{id}/resend-quote")
+async def resend_work_order_quote_route(
+    id: str,
+    payload: ResendQuotePayload,
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """
+    Retrimite devizul actualizat clientului pe Email și/sau WhatsApp (cu PDF-ul regenerat proaspăt
+    și același link public). Marchează în wo.prices că modificarea a fost trimisă.
+    """
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.services.pdf_generator import generate_quote_pdf
+    from app.services.email_service import send_quote_email
+    from app.services.whatsapp_service import send_quote_whatsapp
+
+    q = db.query(WorkOrder).filter(WorkOrder.id == id)
+    if current_admin.organization_id:
+        q = q.filter(WorkOrder.organization_id == current_admin.organization_id)
+    wo = q.first()
+    if not wo:
+        raise HTTPException(status_code=404, detail="Work order not found")
+
+    if not payload.send_email and not payload.send_whatsapp:
+        raise HTTPException(status_code=400, detail="Sélectionnez au moins un canal (Email ou WhatsApp).")
+
+    client = db.query(Client).filter(Client.id == wo.client_id).first() if wo.client_id else None
+    email_addr = (wo.client_email or (client.email if client else None) or "").strip()
+    phone_num = (wo.client_phone or (client.phone if client else None) or "").strip()
+    client_name = (wo.client_name or (client.name if client else None) or "Client").strip()
+    effective_lang = wo.client_language or (client.preferred_language if client else None) or "fr"
+    quote_no = wo.quote_number or wo.invoice_number or "Devis"
+
+    prices_meta = dict(wo.prices) if isinstance(wo.prices, dict) else {}
+    effective_is_updated = (
+        bool(payload.is_updated)
+        if payload.is_updated is not None
+        else bool(prices_meta.get("quote_unsent_changes"))
+    )
+
+    proforma_url = payload.proforma_url or f"https://davidechape.pontaj.app/public/proforma/{wo.token}?lang={effective_lang}"
+
+    # Regenerăm OBLIGATORIU PDF-ul proaspăt din DB ca să conțină ultimele modificări
+    fresh_pdf_path = None
+    try:
+        fresh_pdf_path = await generate_quote_pdf(wo, client)
+        if fresh_pdf_path:
+            wo.pdf_path = fresh_pdf_path
+    except Exception as e:
+        logger.error(f"Failed regenerating fresh quote PDF before resend for {wo.id}: {e}")
+        fresh_pdf_path = getattr(wo, "pdf_path", None)
+
+    email_ok = False
+    whatsapp_ok = False
+    errors = []
+
+    if payload.send_email:
+        if not email_addr:
+            errors.append("Adresse e-mail client manquante.")
+        else:
+            email_ok = bool(send_quote_email(
+                to_email=email_addr,
+                client_name=client_name,
+                client_language=effective_lang,
+                signing_url=proforma_url,
+                pdf_path=fresh_pdf_path,
+                org_id=wo.organization_id,
+                wo_id=wo.id,
+                is_updated=effective_is_updated,
+            ))
+            if not email_ok:
+                errors.append("Erreur lors de l'envoi de l'email.")
+
+    if payload.send_whatsapp:
+        if not phone_num:
+            errors.append("Numéro WhatsApp client manquant.")
+        else:
+            whatsapp_ok = bool(send_quote_whatsapp(
+                phone_number=phone_num,
+                client_name=client_name,
+                client_language=effective_lang,
+                signing_url=proforma_url,
+                pdf_path_or_url=fresh_pdf_path,
+                quote_number=quote_no,
+                is_updated=effective_is_updated,
+                send_followup=False,
+            ))
+            if not whatsapp_ok:
+                errors.append("Erreur lors de l'envoi du PDF sur WhatsApp.")
+
+    if not email_ok and not whatsapp_ok:
+        raise HTTPException(status_code=500, detail=" ".join(errors) or "Aucun canal n'a pu être envoyé.")
+
+    prices_meta["quote_unsent_changes"] = False
+    prices_meta["quote_last_sent_at"] = datetime.utcnow().isoformat() + "Z"
+    prices_meta["quote_last_sent_by"] = current_admin.full_name
+    prices_meta["quote_last_sent_channels"] = {"email": email_ok, "whatsapp": whatsapp_ok}
+    prices_meta["quote_last_sent_was_update"] = bool(effective_is_updated)
+    wo.prices = prices_meta
+    flag_modified(wo, "prices")
+
+    if wo.status in ("draft", "pending"):
+        wo.status = "sent"
+    db.commit()
+    db.refresh(wo)
+
+    return {
+        "status": "ok",
+        "email_sent": email_ok,
+        "whatsapp_sent": whatsapp_ok,
+        "is_updated": effective_is_updated,
+        "errors": errors,
+        "work_order": _serialize(wo, db),
+    }
 
 @router.post("/work-orders/{id}/send-email")
 def send_work_order_email_route(id: str, payload: SendEmailPayload, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
@@ -4561,33 +4819,51 @@ def send_work_order_email_route(id: str, payload: SendEmailPayload, db: Session 
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
         
-    client = db.query(Client).filter(Client.id == wo.client_id).first()
-    if not client:
-        raise HTTPException(status_code=404, detail="Client not found")
+    client = db.query(Client).filter(Client.id == wo.client_id).first() if wo.client_id else None
+    to_email = (wo.client_email or (client.email if client else None) or "").strip()
+    client_name = (wo.client_name or (client.name if client else None) or "Client").strip()
+    if not to_email:
+        raise HTTPException(status_code=400, detail="Adresse e-mail client manquante.")
 
     from app.services.email_service import send_quote_email
-    effective_lang = wo.client_language or client.preferred_language or 'fr'
+    from sqlalchemy.orm.attributes import flag_modified
+    effective_lang = wo.client_language or (client.preferred_language if client else None) or 'fr'
+    prices_meta = dict(wo.prices) if isinstance(wo.prices, dict) else {}
+    effective_is_updated = payload.is_updated if payload.is_updated is not None else bool(prices_meta.get("quote_unsent_changes"))
     success = send_quote_email(
-        to_email=client.email,
-        client_name=client.name,
+        to_email=to_email,
+        client_name=client_name,
         client_language=effective_lang,
         signing_url=payload.proforma_url,
         pdf_path=None,
         org_id=wo.organization_id,
-        wo_id=wo.id
+        wo_id=wo.id,
+        is_updated=effective_is_updated
     )
     
     if not success:
         raise HTTPException(status_code=500, detail="Eroare la trimiterea emailului.")
         
-    if wo.status == "draft":
+    prices_meta["quote_unsent_changes"] = False
+    prices_meta["quote_last_sent_at"] = datetime.utcnow().isoformat() + "Z"
+    prices_meta["quote_last_sent_by"] = current_admin.full_name
+    prices_meta["quote_last_sent_channels"] = {"email": True, "whatsapp": False}
+    prices_meta["quote_last_sent_was_update"] = bool(effective_is_updated)
+    wo.prices = prices_meta
+    flag_modified(wo, "prices")
+    if wo.status in ("draft", "pending"):
         wo.status = "sent"
-        db.commit()
+    db.commit()
 
-    return {"status": "ok"}
+    return {"status": "ok", "work_order": _serialize(wo, db)}
 
 @router.get("/work-orders/{id}/email-preview")
-def preview_work_order_email(id: str, db: Session = Depends(get_db), current_admin: Admin = Depends(get_current_admin)):
+def preview_work_order_email(
+    id: str,
+    is_updated: Optional[bool] = None,
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin)
+):
     q = db.query(WorkOrder).filter(WorkOrder.id == id)
     if current_admin.organization_id:
         q = q.filter(WorkOrder.organization_id == current_admin.organization_id)
@@ -4595,16 +4871,48 @@ def preview_work_order_email(id: str, db: Session = Depends(get_db), current_adm
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found")
         
-    client = db.query(Client).filter(Client.id == wo.client_id).first()
-    if not client:
-        raise HTTPException(status_code=404, detail="Client not found")
-
+    client = db.query(Client).filter(Client.id == wo.client_id).first() if wo.client_id else None
     client_language = str(wo.client_language).lower().split('-')[0].strip() if wo.client_language else 'fr'
-    client_name = client.name
+    client_name = (wo.client_name or (client.name if client else None) or "Client").strip()
     client_lang = getattr(wo, 'client_language', 'fr') or 'fr'
     proforma_url = f"https://davidechape.pontaj.app/public/proforma/{wo.token}?lang={client_lang}"
+    prices_meta = wo.prices if isinstance(wo.prices, dict) else {}
+    effective_is_updated = bool(is_updated) if is_updated is not None else bool(prices_meta.get("quote_unsent_changes"))
     
-    if client_language == "nl":
+    if effective_is_updated:
+        if client_language == "nl":
+            greeting = f"Beste {client_name}"
+            intro = "Naar aanleiding van de aangebrachte wijzigingen werd uw offerte bijgewerkt."
+            body_main = "U kunt de bijgewerkte versie van uw offerte bekijken, downloaden en online aanvaarden via dezelfde link hieronder."
+            contact_msg = "Ons team blijft uiteraard tot uw beschikking voor eventuele vragen."
+            btn_text = "Mijn bijgewerkte offerte bekijken"
+            fallback = "Als de knop niet werkt, kopieer en plak deze link in uw browser:"
+            footer = "Het team van Davide Chape<br>Dit is een automatisch bericht, gelieve hier niet rechtstreeks op te antwoorden."
+        elif client_language == "en":
+            greeting = f"Dear {client_name}"
+            intro = "Following the adjustments made to your request, your quote has been updated."
+            body_main = "You can view, download, and accept the updated version of your quote online using the same link below."
+            contact_msg = "Our team remains at your disposal should you have any questions."
+            btn_text = "View my updated quote"
+            fallback = "If the button doesn't work, copy and paste this link into your browser:"
+            footer = "The Davide Chape Team<br>This is an automated message, please do not reply directly."
+        elif client_language == "ro":
+            greeting = f"Salut {client_name}"
+            intro = "În urma modificărilor aduse cererii tale, devizul tău a fost actualizat."
+            body_main = "Poți vizualiza noua versiune, o poți descărca și accepta online folosind același link de mai jos."
+            contact_msg = "Echipa noastră îți stă la dispoziție pentru orice întrebare."
+            btn_text = "Vezi devizul actualizat"
+            fallback = "Dacă butonul nu funcționează, copiază și lipește acest link în browser:"
+            footer = "Echipa Davide Chape<br>Acesta este un mesaj automat, te rugăm să nu răspunzi direct."
+        else:
+            greeting = f"Bonjour {client_name}"
+            intro = "Suite aux modifications apportées à votre demande, votre devis a été mis à jour."
+            body_main = "Vous pouvez consulter la version actualisée, la télécharger et l'accepter en ligne via le même lien ci-dessous."
+            contact_msg = "Notre équipe reste à votre disposition pour toute question ou précision."
+            btn_text = "Consulter mon devis mis à jour"
+            fallback = "Si le bouton ne fonctionne pas, copiez-collez ce lien dans votre navigateur:"
+            footer = "L'équipe Davide Chape<br>Ceci est un message automatique, merci de ne pas y répondre directement."
+    elif client_language == "nl":
         greeting = f"Beste {client_name}"
         intro = "Hartelijk dank voor uw aanvraag via onze website."
         body_main = "Uw offerte is succesvol aangemaakt. U kunt deze bekijken, downloaden en online aanvaarden via onderstaande knop."

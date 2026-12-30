@@ -318,7 +318,11 @@
     "preview_not_available": "Aperçu non disponible pour ce type de fichier.",
     "open_file": "Ouvrir le fichier",
     "enabled": "Aktiviert",
-    "disabled": "Deaktiviert"
+    "disabled": "Deaktiviert",
+    "missing": "Fehlt",
+    "sending": "Wird gesendet...",
+    "share": "Teilen",
+    "error_file_upload": "Fehler beim Hochladen der Datei."
   },
   "users": {
     "delete_confirm_msg": "Êtes-vous sûr de vouloir supprimer l'utilisateur ",
@@ -1366,7 +1370,9 @@
     "close_chat_desc": "Le client ne pourra plus envoyer de messages.",
     "new_quotes": "Devize noi de la clienți",
     "notifications": "Notifications",
-    "see_all_messages": "Vezi toate mesajele"
+    "see_all_messages": "Vezi toate mesajele",
+    "address_update_error": "Fehler beim Aktualisieren der Adresse.",
+    "error_reacting": "Fehler beim Senden der Reaktion."
   },
   "users_modal": {
     "role_required": "Bitte wählen Sie eine Rolle.",
@@ -1808,7 +1814,11 @@
       "route": "Route",
       "round_trip": "Hin- und Rückfahrt",
       "base_dist": "Distance Base",
-      "total_ht": "Netto Gesamt"
+      "total_ht": "Netto Gesamt",
+      "total_ttc": "Gesamt Brutto",
+      "ttc_short": "Brutto",
+      "ht_short": "Netto",
+      "vat_short": "MwSt."
     },
     "location": {
       "no_address": "Keine Adresse angegeben",
@@ -1919,7 +1929,19 @@
       "discount_pur": "Remise PUR",
       "discount_eps": "Remise EPS",
       "discount_chape": "Remise Chape",
-      "transport": "Transport"
+      "transport": "Transport",
+      "download_pdf": "PDF herunterladen",
+      "download_pdf_title": "PDF-Datei herunterladen",
+      "tab_quote": "ANGEBOT",
+      "tab_invoice": "RECHNUNG",
+      "click_to_scroll_pdf": "Klicken zum Scrollen im PDF",
+      "exit_pdf_mode": "PDF-Modus verlassen",
+      "open_fullscreen": "Im Vollbild öffnen",
+      "calc_isolation": "Isolierung Berechnung",
+      "calc_chape_isolation": "Estrich & Isolierung Berechnung",
+      "generating_pdf": "PDF wird erstellt...",
+      "download_success": "PDF erfolgreich heruntergeladen!",
+      "download_error": "Fehler beim Herunterladen der PDF."
     },
     "top_cards": {
       "order": "Bestellung",
@@ -1982,7 +2004,8 @@
       "mesh_price": "Treillis /m²",
       "fiber_price": "Fibres /m²",
       "preview": "Aperçu du total estimatif",
-      "discount_chape": "Remise Chape (%)"
+      "discount_chape": "Remise Chape (%)",
+      "note_prices": "Geänderte Preise gelten nur für dieses Angebot."
     },
     "calc_edit_real": {
       "title": "Reale Berechnung bearbeiten",
@@ -2066,7 +2089,42 @@
       "chat": "Kundenchat"
     },
     "reschedule_requested": "Terminänderung angefragt",
-    "requested_date": "Wunschdatum:"
+    "requested_date": "Wunschdatum:",
+    "quote_modified_unsent": "Angebot geändert — nicht gesendet",
+    "quote_modified_unsent_tip": "Das Angebot wurde geändert und noch nicht erneut an den Kunden gesendet",
+    "quote_update_sent": "Änderung gesendet",
+    "quote_update_sent_tip": "Angebotsänderung an den Kunden gesendet",
+    "resend_updated_title": "Aktualisiertes Angebot erneut senden",
+    "send_quote_title": "Angebot an Kunden senden",
+    "same_link_note": "Gleicher öffentlicher Link + neu erstelltes PDF",
+    "mention_updated_toggle": "« Angebot aktualisiert » erwähnen",
+    "whatsapp_pdf_fresh_hint": "Ein neues aktualisiertes PDF wird automatisch erstellt und angehängt.",
+    "email_only_hint": "Der Kunde erhält den aktualisierten Link per E-Mail (mit PDF-Anhang).",
+    "btn_send_quote_channels": "Senden (E-Mail / WA)",
+    "btn_resend_update": "Änderung senden",
+    "send_updated_quote_btn": "Änderung senden",
+    "send_quote_btn": "Angebot senden",
+    "quote_update_sent_toast": "Änderung an den Kunden gesendet",
+    "quote_sent_toast": "Angebot an den Kunden gesendet",
+    "mention_updated_short": "Angebot aktualisiert",
+    "modified_manually": "Manuell geändert",
+    "modified_by_on": "von {{user}} am {{date}}",
+    "discount_notify_title": "Rabatt gespeichert",
+    "discount_notify_msg": "Möchten Sie den Kunden per WhatsApp / E-Mail über den Rabatt informieren?",
+    "discount_notify_yes": "Ja, Kunden benachrichtigen",
+    "discount_notify_no": "Nein, später",
+    "discount_notify_sent": "Kunde erfolgreich benachrichtigt!",
+    "discount_notify_error": "Fehler bei der Kundenbenachrichtigung.",
+    "email_err": "Fehler beim Senden der E-Mail.",
+    "email_prev_err": "Fehler bei der E-Mail-Vorschau.",
+    "geocode_failed": "Adresse konnte nicht auf der Karte gefunden werden.",
+    "prices_modified_title": "Benutzerdefinierte Preise",
+    "prices_modified_desc": "Die Preise dieses Angebots wurden manuell geändert.",
+    "prices_modified_info": "Manuell angepasste Preise",
+    "prices_modified_on": "am",
+    "recalculate": "Neu berechnen",
+    "recalc_error": "Fehler bei der Neuberechnung.",
+    "route_not_found": "Route nicht gefunden."
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -3143,7 +3201,8 @@
     "robaws": "Robaws",
     "devis": "Online-Angebot",
     "manual": "Manuell hinzugefügt",
-    "we_r": "WE-R"
+    "we_r": "WE-R",
+    "partner": "Partner"
   },
   "overview": {
     "pending_quotes": "Wartende Angebote",
@@ -3269,7 +3328,27 @@
     "reopen_order_title": "Baustelle wieder öffnen?",
     "reopen_order_confirm": "Möchten Sie diese Baustelle wirklich wieder auf Bestätigt setzen?",
     "reopen_day_title": "Baustellen des Tages wieder öffnen?",
-    "reopen_day_confirm": "Möchten Sie wirklich {{count}} abgeschlossene Baustelle(n) wieder auf Bestätigt setzen?"
+    "reopen_day_confirm": "Möchten Sie wirklich {{count}} abgeschlossene Baustelle(n) wieder auf Bestätigt setzen?",
+    "cancel_order_success": "Auftrag storniert.",
+    "mark_confirmed_btn": "Als bestätigt markieren",
+    "marked_confirmed_toast": "Als bestätigt markiert",
+    "no_phone_on_order": "Keine Telefonnummer hinterlegt",
+    "reminder_confirmed_short": "Bestätigt",
+    "reminder_language": "Nachrichtensprache",
+    "reminder_modal_title": "Kundenerinnerung & Bestätigung",
+    "reminder_sent_error": "Fehler beim Senden der Erinnerung.",
+    "reminder_sent_short": "Gesendet",
+    "reminder_sent_success": "Erinnerung per WhatsApp & E-Mail gesendet!",
+    "reminder_short_btn": "WhatsApp-Erinnerung",
+    "reminder_status_confirmed": "Vom Kunden bestätigt",
+    "reminder_status_sent": "Erinnerung gesendet (warte auf Bestätigung)",
+    "send_reminder_btn": "Erinnerung senden",
+    "send_whatsapp_reminder": "WhatsApp- & E-Mail-Erinnerung an Kunden senden",
+    "status_confirmed_banner": "Termin vom Kunden bestätigt",
+    "status_not_sent_banner": "Erinnerung noch nicht gesendet",
+    "status_sent_banner": "Erinnerung gesendet — warte auf Bestätigung",
+    "unmark_confirmed_btn": "Bestätigung aufheben",
+    "unmarked_confirmed_toast": "Bestätigung aufgehoben"
   },
   "calculator": {
     "address_placeholder": "Vollständige Baustellenadresse",
@@ -3327,7 +3406,50 @@
     "step_address": "Adresse",
     "step_date": "Datum",
     "step_contact": "Kontakt",
-    "step_photos": "Fotos"
+    "step_photos": "Fotos",
+    "step_prestations": "Leistungen",
+    "eyebrow_step1": "Schritt 1 · Ihr Projekt",
+    "eyebrow_step2": "Schritt 2 · Adresse",
+    "eyebrow_step3": "Schritt 3 · Datum",
+    "eyebrow_step4": "Schritt 4 · Kontakt",
+    "eyebrow_step5": "Schritt 5 · Fotos & Übersicht",
+    "hero_title": "Welche Arbeiten möchten Sie ausführen lassen?",
+    "hero_intro": "Wählen Sie eine oder mehrere Leistungen. Sie können Estrich und Dämmung in einem einzigen Angebot anfragen, auch wenn die Arbeiten an verschiedenen Terminen stattfinden.",
+    "card_chape_desc": "Zement- oder Fließestrich",
+    "card_iso_desc": "PUR oder flüssiges EPS",
+    "both_hint_bold": "Benötigen Sie beides?",
+    "both_hint_text": "Wählen Sie einfach beide Leistungen aus. Jede Leistung wird separat konfiguriert.",
+    "config_chape_title": "Konfiguration – Estrich",
+    "config_iso_title": "Konfiguration – Dämmung",
+    "project_type_label": "Projekttyp",
+    "surface_n": "Fläche {{n}}",
+    "remove_surface": "Entfernen",
+    "fibres_included_label": "Fasern – immer inklusive",
+    "mesh_full": "Bewehrungsmatte",
+    "pur_card_title": "PUR-Dämmung",
+    "pur_card_desc": "Gespritzter Polyurethanschaum",
+    "eps_liquide_title": "Flüssige EPS-Dämmung",
+    "eps_liquide_desc": "Gegossene Leichtdämmung mit EPS-Kugeln",
+    "iso_poncage_note": "Das Schleifen kann je nach Heizsystem und Baustellenbedingungen erforderlich sein.",
+    "footer_edit_note": "Sie können jederzeit zu diesem Schritt zurückkehren, um Ihre Auswahl zu ändern.",
+    "address_info_note": "Anhand der Adresse lokalisieren wir die Baustelle und erstellen Ihr Angebot.",
+    "date_info_note": "Das gewählte Datum ist ein Wunschtermin und stellt noch keine verbindliche Terminbestätigung dar.",
+    "summary_title": "Zusammenfassung Ihrer Anfrage",
+    "summary_chape": "Estrich",
+    "summary_chape_opts": "Estrich-Optionen",
+    "summary_iso": "Dämmung",
+    "summary_iso_opts": "Dämmungs-Optionen",
+    "summary_site": "Baustelle",
+    "summary_date": "Wunschdatum",
+    "summary_date_none": "Nicht angegeben",
+    "summary_contact": "Kontakt",
+    "summary_none": "Keine",
+    "err_select_service": "Bitte wählen Sie Estrich, Dämmung oder beides aus.",
+    "err_chape_required": "Bitte geben Sie Fläche und Dicke für jede Estrichzone ein (min. 5 cm).",
+    "err_iso_type_required": "Bitte wählen Sie PUR-Dämmung oder flüssige EPS-Dämmung.",
+    "err_iso_required": "Bitte geben Sie Fläche und Dicke für jede Dämmzone ein.",
+    "hero_intro_short": "Wählen Sie eine oder beide Leistungen.",
+    "config_both_title": "Flächen & Optionen"
   },
   "link": "link",
   "meta": "meta",
@@ -3704,7 +3826,9 @@
     "msg_login_admin": "Administrator erfolgreich angemeldet",
     "msg_deleted_wo": "Arbeitsauftrag/Angebot gelöscht",
     "msg_created_wo": "Arbeitsauftrag/Angebot erstellt",
-    "view_ip_map": "Vezi locația IP-ului pe hartă"
+    "view_ip_map": "Vezi locația IP-ului pe hartă",
+    "btn": "Preisprüfung",
+    "button_title": "Preisberechnungen prüfen"
   },
   "emails": {
     "title": "E-Mail-Berichte",
@@ -3789,7 +3913,7 @@
     "base": "Baza:",
     "previous": "Precedent:",
     "fullscreen": "Mărește harta (Ecran complet)",
-    "sand": "Nisip",
+    "sand": "Sand",
     "searching": "Se caută locația pe hartă...",
     "geo_error": "Adresa nu a putut fi localizată. Adaugă GPS manual în Șantiere."
   },
@@ -4055,5 +4179,12 @@
     "alert_heat_title": "Hitzewarnung",
     "alert_heat_desc": "{{when}} ({{metric}}) — Risiko zu schneller Estrichtrocknung und Hitzebelastung.",
     "alert_generic": "Unwetterwarnung"
+  },
+  "chat": {
+    "add_attachment": "Anhang hinzufügen",
+    "error_sending": "Fehler beim Senden der Nachricht.",
+    "no_translation": "Keine Übersetzung verfügbar",
+    "select_language": "Sprache wählen",
+    "translation": "Übersetzung"
   }
 }

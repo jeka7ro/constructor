@@ -974,15 +974,34 @@ html[data-theme="dark"] .apple-header-glass {
   box-shadow: var(--ui-toolbar-shadow) !important;
 }
 
-/* Apple Craft Card (Pending Quotes & Truck Cards) */
+/* Apple Craft Card (Pending Quotes & Truck Cards) — NEVER shift transform on hover (prevents bottom-edge vertical jitter) */
 .apple-craft-card {
   background: var(--ui-surface);
   box-shadow: var(--ui-card-shadow);
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, border-color 0.16s ease;
+  transition: box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
 }
 
 .apple-craft-card:hover {
-  transform: translateY(-1px);
+  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.12), 0 0 0 0.5px rgba(15, 23, 42, 0.10);
+}
+
+.dark .apple-craft-card:hover,
+html[data-theme="dark"] .apple-craft-card:hover {
+  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.48), 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+}
+
+@keyframes pageFade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.tps-main-inner > div:not(.bg-white):not([class*="rounded-"]) {
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  padding-top: 0 !important;
 }
 
 .dark .apple-craft-card,

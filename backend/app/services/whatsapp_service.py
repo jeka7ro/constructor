@@ -66,7 +66,9 @@ def send_quote_whatsapp(
     client_language: str,
     signing_url: str,
     pdf_path_or_url: str,
-    quote_number: str = "Devis"
+    quote_number: str = "Devis",
+    is_updated: bool = False,
+    send_followup: bool = True
 ) -> bool:
     """
     Sends the quote via WhatsApp using Meta Cloud API with the 'devis_client' template.
@@ -122,11 +124,18 @@ def send_quote_whatsapp(
                 q_line_fr = f"📄 Numéro de devis : {clean_quote_no}\n" if clean_quote_no else ""
                 q_line_nl = f"📄 Offertenummer : {clean_quote_no}\n" if clean_quote_no else ""
                 q_line_en = f"📄 Quote number : {clean_quote_no}\n" if clean_quote_no else ""
-                caption_text = f"Bonjour {client_name},\n\nMerci d'avoir demandé un devis chez Davide Chape.\n{q_line_fr}Vous trouverez ci-joint votre devis officiel (PDF).\n\nConsulter et valider en ligne :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
-                if lang_clean == "nl":
-                    caption_text = f"Hallo {client_name},\n\nBedankt voor uw offerteaanvraag bij Davide Chape.\n{q_line_nl}In de bijlage vindt u uw officiële offerte (PDF).\n\nBekijken en ondertekenen :\n{signing_url}\n\nMet vriendelijke groet,\nHet Davide Chape Team"
-                elif lang_clean == "en":
-                    caption_text = f"Hello {client_name},\n\nThank you for requesting a quote with Davide Chape.\n{q_line_en}Please find your official quote attached (PDF).\n\nReview and sign online :\n{signing_url}\n\nBest regards,\nDavide Chape Team"
+                if is_updated:
+                    caption_text = f"Bonjour {client_name},\n\nVotre devis Davide Chape a été mis à jour.\n{q_line_fr}Vous trouverez ci-joint la version actualisée de votre devis officiel (PDF).\n\nConsulter et valider en ligne (même lien) :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
+                    if lang_clean == "nl":
+                        caption_text = f"Hallo {client_name},\n\nUw offerte bij Davide Chape werd bijgewerkt.\n{q_line_nl}In de bijlage vindt u de bijgewerkte versie van uw officiële offerte (PDF).\n\nBekijken en ondertekenen (zelfde link) :\n{signing_url}\n\nMet vriendelijke groet,\nHet Davide Chape Team"
+                    elif lang_clean == "en":
+                        caption_text = f"Hello {client_name},\n\nYour Davide Chape quote has been updated.\n{q_line_en}Please find attached the updated version of your official quote (PDF).\n\nReview and sign online (same link) :\n{signing_url}\n\nBest regards,\nDavide Chape Team"
+                else:
+                    caption_text = f"Bonjour {client_name},\n\nMerci d'avoir demandé un devis chez Davide Chape.\n{q_line_fr}Vous trouverez ci-joint votre devis officiel (PDF).\n\nConsulter et valider en ligne :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
+                    if lang_clean == "nl":
+                        caption_text = f"Hallo {client_name},\n\nBedankt voor uw offerteaanvraag bij Davide Chape.\n{q_line_nl}In de bijlage vindt u uw officiële offerte (PDF).\n\nBekijken en ondertekenen :\n{signing_url}\n\nMet vriendelijke groet,\nHet Davide Chape Team"
+                    elif lang_clean == "en":
+                        caption_text = f"Hello {client_name},\n\nThank you for requesting a quote with Davide Chape.\n{q_line_en}Please find your official quote attached (PDF).\n\nReview and sign online :\n{signing_url}\n\nBest regards,\nDavide Chape Team"
 
                 doc_url = f"https://api.ultramsg.com/{instance_id}/messages/document"
                 doc_resp = httpx.post(doc_url, data={
@@ -138,12 +147,14 @@ def send_quote_whatsapp(
                 }, timeout=15.0)
                 if doc_resp.status_code < 400:
                     logger.info(f"Quote PDF document sent via UltraMsg to {formatted_phone}")
-                    _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
+                    if send_followup and not is_updated:
+                        _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
                     return True
-            success = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number)
+            success = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number, is_updated=is_updated)
             if success:
                 logger.info(f"Quote WhatsApp successfully sent via UltraMsg to {formatted_phone}")
-                _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
+                if send_followup and not is_updated:
+                    _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
                 return True
             else:
                 logger.warning(f"UltraMsg quote send failed for {formatted_phone}, trying Meta fallback...")
@@ -213,11 +224,18 @@ def send_quote_whatsapp(
             q_line_fr = f"📄 Numéro de devis : {clean_quote_no}\n" if clean_quote_no else ""
             q_line_nl = f"📄 Offertenummer : {clean_quote_no}\n" if clean_quote_no else ""
             q_line_en = f"📄 Quote number : {clean_quote_no}\n" if clean_quote_no else ""
-            caption_text = f"Bonjour {client_name},\n\nMerci d'avoir demandé un devis chez Davide Chape.\n{q_line_fr}Vous trouverez ci-joint votre devis officiel (PDF).\n\nConsulter et valider en ligne :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
-            if lang_clean == "nl":
-                caption_text = f"Hallo {client_name},\n\nBedankt voor uw offerteaanvraag bij Davide Chape.\n{q_line_nl}In de bijlage vindt u uw officiële offerte (PDF).\n\nBekijken en ondertekenen :\n{signing_url}\n\nMet vriendelijke groet,\nHet Davide Chape Team"
-            elif lang_clean == "en":
-                caption_text = f"Hello {client_name},\n\nThank you for requesting a quote with Davide Chape.\n{q_line_en}Please find your official quote attached (PDF).\n\nReview and sign online :\n{signing_url}\n\nBest regards,\nDavide Chape Team"
+            if is_updated:
+                caption_text = f"Bonjour {client_name},\n\nVotre devis Davide Chape a été mis à jour.\n{q_line_fr}Vous trouverez ci-joint la version actualisée de votre devis officiel (PDF).\n\nConsulter et valider en ligne (même lien) :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
+                if lang_clean == "nl":
+                    caption_text = f"Hallo {client_name},\n\nUw offerte bij Davide Chape werd bijgewerkt.\n{q_line_nl}In de bijlage vindt u de bijgewerkte versie van uw officiële offerte (PDF).\n\nBekijken en ondertekenen (zelfde link) :\n{signing_url}\n\nMet vriendelijke groet,\nHet Davide Chape Team"
+                elif lang_clean == "en":
+                    caption_text = f"Hello {client_name},\n\nYour Davide Chape quote has been updated.\n{q_line_en}Please find attached the updated version of your official quote (PDF).\n\nReview and sign online (same link) :\n{signing_url}\n\nBest regards,\nDavide Chape Team"
+            else:
+                caption_text = f"Bonjour {client_name},\n\nMerci d'avoir demandé un devis chez Davide Chape.\n{q_line_fr}Vous trouverez ci-joint votre devis officiel (PDF).\n\nConsulter et valider en ligne :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
+                if lang_clean == "nl":
+                    caption_text = f"Hallo {client_name},\n\nBedankt voor uw offerteaanvraag bij Davide Chape.\n{q_line_nl}In de bijlage vindt u uw officiële offerte (PDF).\n\nBekijken en ondertekenen :\n{signing_url}\n\nMet vriendelijke groet,\nHet Davide Chape Team"
+                elif lang_clean == "en":
+                    caption_text = f"Hello {client_name},\n\nThank you for requesting a quote with Davide Chape.\n{q_line_en}Please find your official quote attached (PDF).\n\nReview and sign online :\n{signing_url}\n\nBest regards,\nDavide Chape Team"
 
             doc_payload = {
                 "messaging_product": "whatsapp",
@@ -233,24 +251,26 @@ def send_quote_whatsapp(
             doc_res = httpx.post(url, json=doc_payload, headers=headers, timeout=15.0)
             if doc_res.status_code < 400:
                 logger.info(f"Meta WhatsApp direct document quote sent successfully to {formatted_phone}: {doc_res.json()}")
-                _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
+                if send_followup and not is_updated:
+                    _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
                 return True
             else:
                 logger.error(f"Meta WhatsApp direct document also failed ({doc_res.status_code}): {doc_res.json()}")
                 logger.info(f"Falling back to UltraMsg quote for {formatted_phone}...")
-                ok = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number)
-                if ok:
+                ok = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number, is_updated=is_updated)
+                if ok and send_followup and not is_updated:
                     _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
                 return ok
 
         logger.info(f"Meta WhatsApp quote sent successfully to {formatted_phone}: {res_data}")
-        _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
+        if send_followup and not is_updated:
+            _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
         return True
     except Exception as e:
         logger.error(f"Failed to send Meta WhatsApp quote to {formatted_phone}: {e}")
         logger.info(f"Falling back to UltraMsg quote for {formatted_phone}...")
-        ok = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number)
-        if ok:
+        ok = send_whatsapp_message(formatted_phone, client_name, client_language, signing_url, quote_number, is_updated=is_updated)
+        if ok and send_followup and not is_updated:
             _send_quote_followup_question_whatsapp(formatted_phone, lang_clean, signing_url)
         return ok
 
@@ -304,7 +324,7 @@ def _send_quote_followup_question_whatsapp(phone_number: str, client_language: s
         return False
 
 
-def send_whatsapp_message(phone_number: str, client_name: str, client_language: str, signing_url: str, quote_number: str = None):
+def send_whatsapp_message(phone_number: str, client_name: str, client_language: str, signing_url: str, quote_number: str = None, is_updated: bool = False):
     instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
     api_token = os.getenv("ULTRAMSG_API_TOKEN")
     
@@ -328,12 +348,18 @@ def send_whatsapp_message(phone_number: str, client_name: str, client_language: 
         lang_clean = "fr"
 
     # Default to French (Belgian clients: FR / NL / EN — never accidental RO)
-    body_text = f"Bonjour {client_name},\n\nMerci d'avoir demandé un devis chez Davide Chape.{quote_ref_fr}\n\nVeuillez trouver et valider votre devis en cliquant sur ce lien :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
-    
-    if lang_clean == "nl":
-        body_text = f"Hallo {client_name},\n\nBedankt voor uw offerteaanvraag bij Davide Chape.{quote_ref_nl}\n\nU kunt uw offerte hier bekijken en ondertekenen:\n{signing_url}\n\nMet vriendelijke groet,\nDavide Chape Team"
-    elif lang_clean == "en":
-        body_text = f"Hello {client_name},\n\nThank you for requesting a quote with Davide Chape.{quote_ref_en}\n\nPlease find and review your quote by clicking here:\n{signing_url}\n\nBest regards,\nDavide Chape Team"
+    if is_updated:
+        body_text = f"Bonjour {client_name},\n\nVotre devis Davide Chape a été mis à jour.{quote_ref_fr}\n\nConsultez et validez la version actualisée via le même lien :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
+        if lang_clean == "nl":
+            body_text = f"Hallo {client_name},\n\nUw offerte bij Davide Chape werd bijgewerkt.{quote_ref_nl}\n\nBekijk en onderteken de bijgewerkte versie via dezelfde link :\n{signing_url}\n\nMet vriendelijke groet,\nDavide Chape Team"
+        elif lang_clean == "en":
+            body_text = f"Hello {client_name},\n\nYour Davide Chape quote has been updated.{quote_ref_en}\n\nView and review the updated version using the same link :\n{signing_url}\n\nBest regards,\nDavide Chape Team"
+    else:
+        body_text = f"Bonjour {client_name},\n\nMerci d'avoir demandé un devis chez Davide Chape.{quote_ref_fr}\n\nVeuillez trouver et valider votre devis en cliquant sur ce lien :\n{signing_url}\n\nCordialement,\nL'équipe Davide Chape"
+        if lang_clean == "nl":
+            body_text = f"Hallo {client_name},\n\nBedankt voor uw offerteaanvraag bij Davide Chape.{quote_ref_nl}\n\nU kunt uw offerte hier bekijken en ondertekenen:\n{signing_url}\n\nMet vriendelijke groet,\nDavide Chape Team"
+        elif lang_clean == "en":
+            body_text = f"Hello {client_name},\n\nThank you for requesting a quote with Davide Chape.{quote_ref_en}\n\nPlease find and review your quote by clicking here:\n{signing_url}\n\nBest regards,\nDavide Chape Team"
 
     payload = {
         "token": api_token,

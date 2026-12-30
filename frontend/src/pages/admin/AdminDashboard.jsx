@@ -32,13 +32,46 @@ const getImageUrl = (url) => {
     return `${base}${path}`;
 }
 
+const HeaderClock = React.memo(function HeaderClock({ language, timezone }) {
+    const [now, setNow] = useState(() => new Date())
+    useEffect(() => {
+        const timer = setInterval(() => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                setNow(new Date())
+            }
+        }, 1000)
+        return () => clearInterval(timer)
+    }, [])
+    const langMap = {
+        fr: 'fr-FR',
+        nl: 'nl-NL',
+        ro: 'ro-RO',
+        en: 'en-US',
+        de: 'de-DE',
+    }
+    const locale = langMap[language] || 'fr-FR'
+    const accessTz = timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
+    const tzOpts = accessTz ? { timeZone: accessTz } : {}
+    const timeStr = now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', ...tzOpts })
+    const dateStr = now.toLocaleDateString(locale, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', ...tzOpts })
+    return (
+        <div className="flex flex-col items-end justify-center leading-tight tabular-nums">
+            <span className="text-[15px] font-black tracking-tight text-white">
+                {timeStr}
+            </span>
+            <span className="text-[11px] font-semibold text-white/80">
+                {dateStr}
+            </span>
+        </div>
+    )
+})
+
 export default function AdminDashboard() {
     const { admin, logout, updateAdmin } = useAdminStore()
     const { tenant } = useTenantStore()
     const navigate = useNavigate()
     const location = useLocation()
     const { t, i18n } = useTranslation()
-    const [now, setNow] = useState(new Date())
     const [isRefreshingPage, setIsRefreshingPage] = useState(false)
     const [isMobileNavCompact, setIsMobileNavCompact] = useState(false)
     const lastScrollYRef = useRef(0)
@@ -131,11 +164,6 @@ export default function AdminDashboard() {
             window.removeEventListener('touchmove', onTouchMove)
         }
     }, [])
-    useEffect(() => {
-        const timer = setInterval(() => setNow(new Date()), 1000)
-        return () => clearInterval(timer)
-    }, [])
-
     // Background pre-warmer removed for heavy endpoints (1000 invoices / 200 Isoflex / 4 chats) to eliminate wasted Railway egress;
     // each page fetches and caches its own data on demand.
 
@@ -1043,32 +1071,9 @@ export default function AdminDashboard() {
                     )}
 
                     <div className="flex items-center gap-1.5 sm:gap-2.5 lg:gap-4 shrink-0 min-w-0">
-                        {/* Stacked Clock (Time top, Date bottom, no capsule) + User Location Weather next to it (Desktop xl+ only so iPhone Duo / iPad header never overflows) */}
+                        {/* Stacked Clock (isolated so 1s ticks never re-render AdminDashboard / Outlet) + User Location Weather next to it */}
                         <div className="hidden xl:flex items-center gap-4 text-white select-none">
-                            {(() => {
-                                const langMap = {
-                                    'fr': 'fr-FR',
-                                    'nl': 'nl-NL',
-                                    'ro': 'ro-RO',
-                                    'en': 'en-US',
-                                    'de': 'de-DE'
-                                };
-                                const locale = langMap[i18n.language] || 'fr-FR';
-                                const accessTz = userWeather?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-                                const tzOpts = accessTz ? { timeZone: accessTz } : {};
-                                const timeStr = now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', ...tzOpts });
-                                const dateStr = now.toLocaleDateString(locale, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', ...tzOpts });
-                                return (
-                                    <div className="flex flex-col items-end justify-center leading-tight tabular-nums">
-                                        <span className="text-[15px] font-black tracking-tight text-white">
-                                            {timeStr}
-                                        </span>
-                                        <span className="text-[11px] font-semibold text-white/80">
-                                            {dateStr}
-                                        </span>
-                                    </div>
-                                );
-                            })()}
+                            <HeaderClock language={i18n.language} timezone={userWeather?.timezone} />
 
                             {userWeather && (() => {
                                 const code = userWeather.code;
@@ -1385,20 +1390,6 @@ export default function AdminDashboard() {
                             animation: 'pageFade 0.2s ease both'
                         }}
                     >
-                        <style>{`
-                            @keyframes pageFade {
-                                from { opacity: 0; }
-                                to   { opacity: 1; }
-                            }
-                            .tps-main-inner > div:not(.bg-white):not([class*="rounded-"]) {
-                                max-width: 100% !important;
-                                margin-left: 0 !important;
-                                margin-right: 0 !important;
-                                padding-left: 0 !important;
-                                padding-right: 0 !important;
-                                padding-top: 0 !important;
-                            }
-                        `}</style>
                         <div className="tps-main-inner px-2.5 pt-2 pb-20 md:p-4 md:pt-0 md:pb-24 w-full">
                             <Suspense fallback={<div className="py-16 flex items-center justify-center"><div className="w-7 h-7 border-2 border-[color:var(--tenant-bg)] border-t-transparent rounded-full animate-spin" /></div>}>
                                 <Outlet />

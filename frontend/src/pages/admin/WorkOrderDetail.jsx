@@ -28,6 +28,7 @@ import StreetViewPhotos from '../../components/StreetViewPhotos'
 import AddressAutocomplete from '../../components/AddressAutocomplete'
 import PricingAuditModal from '../../components/PricingAuditModal'
 import DateMismatchGuardModal, { getReminderDateMismatch, parseFlexDate } from '../../components/DateMismatchGuardModal'
+import { prunePlanningCaches } from '../../utils/planningCache'
 
 // ─── Status config ─────────────────────────────────────────────────────────────
 const getStatusConfig = (t) => ({
@@ -303,6 +304,55 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
     const [previewDocIndex, setPreviewDocIndex] = useState(null)
     const [showEmailPreview, setShowEmailPreview] = useState(false)
     const [emailPreviewContent, setEmailPreviewContent] = useState('')
+    const [resendSendEmail, setResendSendEmail] = useState(true)
+    const [resendSendWhatsapp, setResendSendWhatsapp] = useState(true)
+    const [resendIsUpdated, setResendIsUpdated] = useState(false)
+    const [isResendingQuote, setIsResendingQuote] = useState(false)
+    const [emailPreviewLoading, setEmailPreviewLoading] = useState(false)
+
+    const openQuoteSendModal = async (forceUpdated = null) => {
+        const hasEmail = Boolean(wo?.client_email || wo?.client?.email);
+        const hasPhone = Boolean(wo?.client_phone || wo?.client?.phone);
+        const alreadySent = Boolean(
+            wo?.prices?.quote_last_sent_at
+            || ['sent', 'confirmed', 'scheduled', 'in_progress'].includes(wo?.status)
+            || wo?.prices?.disable_preferential_pricing
+            || wo?.client_signature
+            || wo?.confirmed_at
+        );
+        const defaultUpdated = forceUpdated !== null
+            ? Boolean(forceUpdated)
+            : Boolean(wo?.prices?.quote_unsent_changes && alreadySent);
+        setResendSendEmail(hasEmail);
+        setResendSendWhatsapp(hasPhone);
+        setResendIsUpdated(defaultUpdated);
+        setShowEmailPreview(true);
+        setEmailPreviewLoading(true);
+        try {
+            const res = await api.get(`/admin/work-orders/${id}/email-preview`, {
+                params: { is_updated: defaultUpdated }
+            });
+            setEmailPreviewContent(res.data.html);
+        } catch (err) {
+            showToast(t('work_order_detail.email_prev_err', 'Erreur lors de la prévisualisation de l\'email.'), 'error');
+        } finally {
+            setEmailPreviewLoading(false);
+        }
+    };
+
+    const handleToggleResendUpdated = async (nextVal) => {
+        setResendIsUpdated(nextVal);
+        setEmailPreviewLoading(true);
+        try {
+            const res = await api.get(`/admin/work-orders/${id}/email-preview`, {
+                params: { is_updated: nextVal }
+            });
+            setEmailPreviewContent(res.data.html);
+        } catch (_) {
+        } finally {
+            setEmailPreviewLoading(false);
+        }
+    };
     const [activeTab, setActiveTab] = useState('info');
     const [isEditingLang, setIsEditingLang] = useState(false);
     const [editLang, setEditLang] = useState('fr');
@@ -718,17 +768,22 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
 
     const handleSaveAddress = async () => {
         try {
-            await api.put(`/admin/work-orders/${id}`, {
+            const payload = {
                 site_address: editAddressData.address,
-                site_latitude: editAddressData.lat,
-                site_longitude: editAddressData.lon
-            })
-            setWo(prev => ({
-                ...prev,
-                site_address: editAddressData.address,
-                site_latitude: editAddressData.lat,
-                site_longitude: editAddressData.lon
-            }))
+                site_latitude: editAddressData.lat ?? null,
+                site_longitude: editAddressData.lon ?? null
+            }
+            const res = await api.put(`/admin/work-orders/${id}`, payload)
+            if (res.data) {
+                setWo(res.data)
+            } else {
+                setWo(prev => ({
+                    ...prev,
+                    site_address: editAddressData.address,
+                    site_latitude: editAddressData.lat ?? null,
+                    site_longitude: editAddressData.lon ?? null
+                }))
+            }
             setIsEditingAddress(false)
             showToast(t('admin.address_updated', 'Adresse mise à jour'), "success")
         } catch (err) {
@@ -2101,6 +2156,27 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
         .slice(0, 6)
 
     const hasSig = wo.client_signature && (wo.status === 'confirmed' || wo.status === 'completed')
+    const wasAlreadySentToClient = Boolean(
+        wo?.prices?.quote_last_sent_at
+        || ['sent', 'confirmed', 'scheduled', 'in_progress'].includes(wo?.status)
+        || wo?.prices?.disable_preferential_pricing
+        || wo?.client_signature
+        || wo?.confirmed_at
+    )
+    const hasUnsentQuoteChanges = Boolean(wo?.prices?.quote_unsent_changes && wasAlreadySentToClient)
+    const lastQuoteSentAt = wo?.prices?.quote_last_sent_at || null
+    const lastQuoteSentWasUpdate = Boolean(wo?.prices?.quote_last_sent_was_update)
+    const lastQuoteSentChannels = wo?.prices?.quote_last_sent_channels || {}
+    const fmtShortQuoteTime = (iso) => {
+        if (!iso) return ''
+        const d = new Date(iso)
+        if (Number.isNaN(d.getTime())) return ''
+        return d.toLocaleString('fr-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+    }
+    const lastSentChannelText = [
+        lastQuoteSentChannels.email ? 'Email' : null,
+        lastQuoteSentChannels.whatsapp ? 'WhatsApp' : null,
+    ].filter(Boolean).join(' + ')
 
     const pageContent = (
         <div className="w-full space-y-2.5 pb-8">
@@ -2128,6 +2204,36 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                             <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
                             {cfg.label}
                         </span>
+                        {hasUnsentQuoteChanges ? (
+                            <button
+                                type="button"
+                                onClick={() => openQuoteSendModal(true)}
+                                title={
+                                    wo?.prices?.quote_modified_by
+                                        ? `${t('work_order_detail.quote_modified_unsent_tip', 'Devis modifié et non encore renvoyé au client')} (${wo.prices.quote_modified_by} · ${fmtShortQuoteTime(wo.prices.quote_modified_at)})`
+                                        : t('work_order_detail.quote_modified_unsent_tip', 'Devis modifié et non encore renvoyé au client')
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] sm:text-[11.5px] font-extrabold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                                <span>{t('work_order_detail.quote_modified_unsent', 'Devis modifié — non renvoyé')}</span>
+                            </button>
+                        ) : (lastQuoteSentAt && lastQuoteSentWasUpdate) ? (
+                            <span
+                                title={
+                                    wo?.prices?.quote_last_sent_by
+                                        ? `${t('work_order_detail.quote_update_sent_tip', 'Modification envoyée au client')} (${wo.prices.quote_last_sent_by}${lastSentChannelText ? ` · ${lastSentChannelText}` : ''})`
+                                        : t('work_order_detail.quote_update_sent_tip', 'Modification envoyée au client')
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] sm:text-[11.5px] font-extrabold bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 whitespace-nowrap tabular-nums"
+                            >
+                                <Check className="w-3 h-3 stroke-[2.8] shrink-0" />
+                                <span>
+                                    {t('work_order_detail.quote_update_sent', 'Modification envoyée')}
+                                    {lastSentChannelText ? ` (${lastSentChannelText})` : ''} · {fmtShortQuoteTime(lastQuoteSentAt)}
+                                </span>
+                            </span>
+                        ) : null}
                     </div>
                 </div>
                 <div className="flex gap-1.5 sm:gap-2 ml-auto shrink-0 items-center">
@@ -2223,21 +2329,20 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                             <Trash2 className="w-4 h-4" />
                         </button>
 
-                        {wo.client_email && (
+                        {(wo.client_email || wo.client_phone) && (
                             <button
-                                onClick={async () => {
-                                    try {
-                                        const res = await api.get(`/admin/work-orders/${id}/email-preview`);
-                                        setEmailPreviewContent(res.data.html);
-                                        setShowEmailPreview(true);
-                                    } catch (err) {
-                                        showToast(t('work_order_detail.email_prev_err', 'Erreur lors de la prévisualisation de l\'email.'), 'error');
-                                    }
-                                }}
-                                className="flex items-center justify-center w-9.5 h-9.5 rounded-full bg-white dark:bg-slate-900 text-[color:var(--tenant-bg)] border border-slate-200/90 dark:border-slate-700 hover:bg-sky-50 transition-colors shrink-0 shadow-2xs cursor-pointer"
-                                title={t('planning.send_email_btn', 'Envoyer Notification')}
+                                onClick={() => openQuoteSendModal()}
+                                className="relative flex items-center justify-center w-9.5 h-9.5 rounded-full bg-white dark:bg-slate-900 text-[color:var(--tenant-bg)] border border-slate-200/90 dark:border-slate-700 hover:bg-sky-50 transition-colors shrink-0 shadow-2xs cursor-pointer"
+                                title={
+                                    hasUnsentQuoteChanges
+                                        ? t('work_order_detail.resend_updated_title', 'Renvoyer le devis mis à jour (Email & WhatsApp)')
+                                        : t('work_order_detail.send_quote_title', 'Envoyer le devis (Email & WhatsApp)')
+                                }
                             >
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+                                {hasUnsentQuoteChanges && (
+                                    <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-900" />
+                                )}
                             </button>
                         )}
                         {isLiveTrackEligibleToday && (
@@ -2293,6 +2398,95 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 </div>
             </div>
 
+            {/* ── Apple macOS Tahoe Segmented Tab Bar (Top — Full-Page Tabs) ── */}
+            {(() => {
+                let tabNetVal = 0;
+                let tabGrossVal = 0;
+                let tabVatRate = 0;
+                try {
+                    const qBuilt = buildQuoteItems(wo, pricingSettings);
+                    tabNetVal = Number(qBuilt?.net || qBuilt?.total || 0);
+                    tabVatRate = Number(qBuilt?.vatRate || 0);
+                    tabGrossVal = Number(qBuilt?.totalGross || (tabNetVal * (1 + tabVatRate / 100)));
+                } catch {}
+                if (!(tabNetVal > 0)) {
+                    tabNetVal = parseFloat(wo.estimated_price) || 0;
+                    tabGrossVal = tabNetVal * (1 + tabVatRate / 100);
+                }
+                const tabPriceDisplay = tabNetVal > 0
+                    ? (tabVatRate > 0
+                        ? `${Math.round(tabGrossVal).toLocaleString('de-DE')} € ${t('work_order_detail.kpi.ttc_short', 'TTC')}`
+                        : `${Math.round(tabNetVal).toLocaleString('de-DE')} € ${t('work_order_detail.kpi.ht_short', 'HT')}`)
+                    : null;
+                const mediaCount = photos.length + (wo.documents?.length || 0);
+                const visibleMessagesCount = messages.filter(m => m.message !== '[reaction]').length;
+                const detailTabs = [
+                    {
+                        id: 'overview',
+                        label: t('work_order_detail.tabs.overview', 'Exécution & Détails'),
+                        icon: ClipboardList,
+                        badge: volumeTotal > 0 ? `${volumeTotal} ${volSub}` : null,
+                    },
+                    {
+                        id: 'pricing',
+                        label: t('work_order_detail.tabs.pricing', 'Prix & Facture'),
+                        icon: Calculator,
+                        badge: tabPriceDisplay,
+                    },
+                    {
+                        id: 'media',
+                        label: t('work_order_detail.tabs.media', 'Photos & Documents'),
+                        icon: Camera,
+                        badge: mediaCount > 0 ? String(mediaCount) : null,
+                    },
+                    {
+                        id: 'chat',
+                        label: t('work_order_detail.tabs.chat', 'Chat Client'),
+                        icon: MessageSquare,
+                        badge: visibleMessagesCount > 0 ? String(visibleMessagesCount) : null,
+                        highlightBadge: visibleMessagesCount > 0,
+                    },
+                ];
+
+                return (
+                    <div className="w-full p-1.5 rounded-2xl bg-white/95 dark:bg-[#1C1C1E] border border-slate-200/90 dark:border-zinc-800 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.06)] grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {detailTabs.map(tab => {
+                            const Icon = tab.icon;
+                            const isActive = activeDetailTab === tab.id;
+                            return (
+                                <button
+                                    key={tab.id}
+                                    type="button"
+                                    onClick={() => setActiveDetailTab(tab.id)}
+                                    className={`w-full min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-[12.5px] sm:text-[13px] font-extrabold transition-all whitespace-nowrap min-w-0 cursor-pointer ${
+                                        isActive
+                                            ? 'ui-segment-active shadow-xs'
+                                            : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-zinc-800/70'
+                                    }`}
+                                >
+                                    <Icon className="w-4 h-4 shrink-0" />
+                                    <span className="truncate">{tab.label}</span>
+                                    {tab.badge && (
+                                        <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold tabular-nums leading-none shrink-0 ${
+                                            isActive
+                                                ? 'bg-white/20 text-current'
+                                                : tab.highlightBadge
+                                                    ? 'bg-rose-500 text-white'
+                                                    : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-zinc-700'
+                                        }`}>
+                                            {tab.badge}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
+                    </div>
+                );
+            })()}
+
+            {/* ── TAB 1: Overview (KPIs + Hartă & Vreme + Detalii Generale) ──── */}
+            {activeDetailTab === 'overview' && (
+            <div className="space-y-2.5 mb-4">
             {/* ── KPIs: Ultra-Compact Single-Card Strip on Mobile (<640px), 5-Card Row on Desktop ─── */}
             <div className="sm:hidden rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 px-2.5 py-2 shadow-2xs grid grid-cols-5 divide-x divide-slate-100 dark:divide-slate-800 text-center tabular-nums">
                 <div className="px-1 min-w-0">
@@ -2339,11 +2533,18 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                             ? `${(((wo.route_segments).reduce((sum, seg) => sum + (parseFloat(seg.km) || 0), 0)) * 2).toFixed(1)} km`
                             : '—'));
                 let headerTotalNet = 0;
+                let headerVatRate = 0;
+                let headerTotalGross = 0;
                 try {
                     const qBuilt = buildQuoteItems(wo, pricingSettings);
                     headerTotalNet = Number(qBuilt?.net || qBuilt?.total || 0);
+                    headerVatRate = Number(qBuilt?.vatRate || 0);
+                    headerTotalGross = Number(qBuilt?.totalGross || (headerTotalNet * (1 + headerVatRate / 100)));
                 } catch {}
-                if (!(headerTotalNet > 0)) headerTotalNet = parseFloat(wo.estimated_price) || 0;
+                if (!(headerTotalNet > 0)) {
+                    headerTotalNet = parseFloat(wo.estimated_price) || 0;
+                    headerTotalGross = headerTotalNet * (1 + headerVatRate / 100);
+                }
                 const teamDotColor = wo.assigned_team_color || wo.team_color || '#2563eb';
                 return (
                     <div className="hidden sm:grid sm:grid-cols-6 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.06)] divide-x divide-slate-200/70 dark:divide-zinc-800 overflow-hidden tabular-nums">
@@ -2411,20 +2612,26 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                             title={t('work_order_detail.tabs.pricing', 'Prix & Facturation')}
                         >
                             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
-                                {t('work_order_detail.kpi.total_ht', 'Total HT')}
+                                {headerVatRate > 0
+                                    ? t('work_order_detail.kpi.total_ttc', 'Total TTC')
+                                    : t('work_order_detail.kpi.total_ht', 'Total HT')}
                             </p>
                             <p className="mt-0.5 text-[14.5px] font-black text-[color:var(--tenant-accent)] dark:text-sky-400 truncate whitespace-nowrap">
-                                {headerTotalNet > 0 ? `${Math.round(headerTotalNet).toLocaleString('fr-FR')} €` : '—'}
+                                {headerTotalNet > 0
+                                    ? `${Math.round(headerVatRate > 0 ? headerTotalGross : headerTotalNet).toLocaleString('de-DE')} €`
+                                    : '—'}
                             </p>
-                            <p className="text-[10.5px] font-semibold text-slate-400 dark:text-zinc-500 truncate">
-                                {wo.is_invoiced ? t('invoicing.status_invoiced', 'Facturé') : t('work_order_detail.invoicing.not_invoiced', 'Non facturé')}
+                            <p className="text-[10.5px] font-semibold text-slate-500 dark:text-zinc-400 truncate whitespace-nowrap">
+                                {headerTotalNet > 0 && headerVatRate > 0
+                                    ? `${t('work_order_detail.kpi.ht_short', 'HT')}: ${Math.round(headerTotalNet).toLocaleString('de-DE')} € · ${t('work_order_detail.kpi.vat_short', 'TVA')} ${headerVatRate}%`
+                                    : `${t('work_order_detail.kpi.vat_short', 'TVA')} 0% · ${wo.is_invoiced ? t('invoicing.status_invoiced', 'Facturé') : t('work_order_detail.invoicing.not_invoiced', 'Non facturé')}`}
                             </p>
                         </button>
                     </div>
                 );
             })()}
 
-            {/* ── Locație & Hartă (Moved up for Mobile) ────────────────────── */}
+            {/* ── Locație & Hartă (Cardul de Vreme în stânga hărții — păstrat 100%) ── */}
             <div className="bg-transparent rounded-2xl border-0 overflow-hidden">
                 <div className="px-1 py-0.5 sm:py-1.5 flex flex-row items-center justify-between gap-2 mb-1">
                     {isEditingAddress ? (
@@ -2432,7 +2639,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                             <div className="flex-1 relative z-50">
                                 <AddressAutocomplete
                                     value={editAddressData.address}
-                                    onChange={(val) => setEditAddressData(p => ({ ...p, address: val }))}
+                                    onChange={(val) => setEditAddressData({ address: val, lat: null, lon: null })}
                                     onSelect={({ address, lat, lon }) => setEditAddressData({ address, lat, lon })}
                                     placeholder={t('quotes.address', 'Adresse')}
                                     className="!bg-transparent !border-none !text-xs !py-1 !px-2 !shadow-none !h-7 !min-h-0"
@@ -2515,87 +2722,6 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 )}
             </div>
 
-
-
-            {/* ── Apple macOS Tahoe Segmented Tab Bar ───────────────────────── */}
-            {(() => {
-                let tabNetVal = 0;
-                try {
-                    const qBuilt = buildQuoteItems(wo, pricingSettings);
-                    tabNetVal = Number(qBuilt?.net || qBuilt?.total || 0);
-                } catch {}
-                if (!(tabNetVal > 0)) tabNetVal = parseFloat(wo.estimated_price) || 0;
-                const mediaCount = photos.length + (wo.documents?.length || 0);
-                const visibleMessagesCount = messages.filter(m => m.message !== '[reaction]').length;
-                const detailTabs = [
-                    {
-                        id: 'overview',
-                        label: t('work_order_detail.tabs.overview', 'Exécution & Détails'),
-                        icon: ClipboardList,
-                        badge: null,
-                    },
-                    {
-                        id: 'pricing',
-                        label: t('work_order_detail.tabs.pricing', 'Prix & Facture'),
-                        icon: Calculator,
-                        badge: tabNetVal > 0 ? `${Math.round(tabNetVal).toLocaleString('fr-FR')} €` : null,
-                    },
-                    {
-                        id: 'media',
-                        label: t('work_order_detail.tabs.media', 'Photos & Documents'),
-                        icon: Camera,
-                        badge: mediaCount > 0 ? String(mediaCount) : null,
-                    },
-                    {
-                        id: 'chat',
-                        label: t('work_order_detail.tabs.chat', 'Chat Client'),
-                        icon: MessageSquare,
-                        badge: visibleMessagesCount > 0 ? String(visibleMessagesCount) : null,
-                        highlightBadge: visibleMessagesCount > 0,
-                    },
-                ];
-
-                return (
-                    <div className="pt-1 pb-1.5 flex items-center justify-between gap-3 flex-wrap">
-                        <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-200/75 dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 overflow-x-auto max-w-full">
-                            {detailTabs.map(tab => {
-                                const Icon = tab.icon;
-                                const isActive = activeDetailTab === tab.id;
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        type="button"
-                                        onClick={() => setActiveDetailTab(tab.id)}
-                                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                                            isActive
-                                                ? 'ui-segment-active shadow-sm'
-                                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-zinc-800/70'
-                                        }`}
-                                    >
-                                        <Icon className="w-3.5 h-3.5 shrink-0" />
-                                        <span>{tab.label}</span>
-                                        {tab.badge && (
-                                            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums leading-none ${
-                                                isActive
-                                                    ? 'bg-white/20 text-current'
-                                                    : tab.highlightBadge
-                                                        ? 'bg-rose-500 text-white'
-                                                        : 'bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200/70 dark:border-zinc-700'
-                                            }`}>
-                                                {tab.badge}
-                                            </span>
-                                        )}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-                );
-            })()}
-
-            {/* ── TAB 1: Detalii Generale (shown in Overview) ───────────────── */}
-            {activeDetailTab === 'overview' && (
-            <div className="mb-4">
                 <div className="flex flex-col gap-4">
 
                     <Section 
@@ -2807,10 +2933,10 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                             </div>
                         </div>
 
-                        {/* Band 3: Surfaces & Options — Clean Horizontal Rows */}
-                        {(wo.volumes && wo.volumes.length > 0) && (
+                        {/* Band 3: Surfaces & Options — Clean Horizontal Rows (skip zero-quantity phantom rows) */}
+                        {(wo.volumes && wo.volumes.filter(v => parseFloat(v?.quantity || 0) > 0).length > 0) && (
                             <div className="space-y-1.5">
-                                {wo.volumes.map((v, i) => {
+                                {wo.volumes.filter(v => parseFloat(v?.quantity || 0) > 0).map((v, i) => {
                                     const options = [];
                                     if (v.has_foil) options.push(t('materials.foil', 'Film'));
                                     if (v.has_mesh) options.push(t('materials.mesh', 'Treillis métallique'));
@@ -3388,7 +3514,11 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                 <div className="flex justify-between items-center p-4 border-b border-slate-200 dark:border-slate-700">
                                     <div className="flex flex-col">
                                         <p className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-                                            {t('work_order_detail.invoicing.calc', 'Calcul Chape')} 
+                                            {surfaceForAuto <= 0 && (isoPurSurface > 0 || isoEpsSurface > 0)
+                                                ? t('work_order_detail.invoicing.calc_isolation', 'Calcul Isolation')
+                                                : (surfaceForAuto > 0 && (isoPurSurface > 0 || isoEpsSurface > 0))
+                                                    ? t('work_order_detail.invoicing.calc_chape_isolation', 'Calcul Chape & Isolation')
+                                                    : t('work_order_detail.invoicing.calc', 'Calcul Chape')}{' '}
                                             {!wo.proforma_data?.lastModifiedBy && (
                                                 <span className="text-slate-400 font-normal normal-case ml-1">({t('work_order_detail.calc_estimatif', 'estimatif')})</span>
                                             )}
@@ -3396,10 +3526,13 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                         {wo.proforma_data?.lastModifiedBy && (
                                             <div className="flex items-center gap-1.5 mt-1">
                                                 <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[10px] font-bold">
-                                                    <CheckCircle2 className="w-3 h-3" /> Modificat Manual
+                                                    <CheckCircle2 className="w-3 h-3" /> {t('work_order_detail.modified_manually', 'Modifié manuellement')}
                                                 </span>
                                                 <span className="text-[10px] text-slate-500">
-                                                    de {wo.proforma_data.lastModifiedBy} pe {new Date(wo.proforma_data.lastModifiedAt).toLocaleDateString('ro-RO')}
+                                                    {t('work_order_detail.modified_by_on', 'par {{user}} le {{date}}', {
+                                                        user: wo.proforma_data.lastModifiedBy,
+                                                        date: new Date(wo.proforma_data.lastModifiedAt).toLocaleDateString(i18n.language === 'ro' ? 'ro-RO' : i18n.language === 'nl' ? 'nl-BE' : i18n.language === 'en' ? 'en-GB' : i18n.language === 'de' ? 'de-DE' : 'fr-BE')
+                                                    })}
                                                 </span>
                                             </div>
                                         )}
@@ -3423,9 +3556,9 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                         </button>
                                         <button 
                                             onClick={() => {
-                                                const allChapes = (wo.volumes || []).filter(v => /chape|[sșş]ap[aăâ]/i.test((v.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
-                                                const allPurs = (wo.volumes || []).filter(v => /isolation\s*pur/i.test((v.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
-                                                const allEps = (wo.volumes || []).filter(v => /isolation\s*eps/i.test((v.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+                                                const allChapes = (wo.volumes || []).filter(v => parseFloat(v?.quantity || 0) > 0 && /chape|[sșş]ap[aăâ]/i.test((v.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+                                                const allPurs = (wo.volumes || []).filter(v => parseFloat(v?.quantity || 0) > 0 && /isolation\s*pur/i.test((v.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+                                                const allEps = (wo.volumes || []).filter(v => parseFloat(v?.quantity || 0) > 0 && /isolation\s*eps/i.test((v.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
 
                                                 const chapes = allChapes.length > 0 ? allChapes.map((v, i) => ({
                                                     id: v.id || (Date.now() + i),
@@ -3772,86 +3905,69 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 </div>
                 {/* ─── Facturare ──────────────────────────────────────────── */}
                 <div className="flex flex-col h-full">
-                    <Section icon={FileText} title={t('work_order_detail.invoicing.title', 'Facturation')} className="h-full">
-                        {/* Status + Tabs + Badge — totul pe un singur rând */}
-                        <div className="flex items-center gap-3 mb-4 flex-wrap">
-                            {/* Tabs DEVIS / FACTURE — schimbă preview, click pe PDF deschide full page */}
-                            <div className="bg-slate-50 dark:bg-slate-800/50 p-1.5 rounded-full border border-slate-200 dark:border-slate-700 shadow-2xs flex gap-1.5">
+                    <Section
+                        icon={FileText}
+                        title={t('work_order_detail.invoicing.title', 'Facturation')}
+                        className="h-full"
+                        headerRight={
+                            wo.is_invoiced ? (
+                                <span className="inline-flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 uppercase tracking-wider">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+                                    {t('work_order_detail.invoicing.invoiced', 'Facturé')}
+                                </span>
+                            ) : (
+                                <span className="inline-flex items-center whitespace-nowrap shrink-0 gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 uppercase tracking-wider">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 inline-block" />
+                                    {t('work_order_detail.invoicing.not_invoiced', 'Non facturé')}
+                                </span>
+                            )
+                        }
+                    >
+                        {/* Single-row toolbar: Document Tabs left, PDF & Share actions right */}
+                        <div className="flex items-center justify-between gap-2 mb-3.5 flex-nowrap">
+                            <div className="bg-slate-50 dark:bg-slate-800/50 p-1 rounded-full border border-slate-200 dark:border-slate-700 shadow-2xs flex items-center gap-1 min-w-0">
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveDocTab('devis')}
+                                    className={`px-3.5 py-1.5 text-[12.5px] font-extrabold rounded-full transition-colors cursor-pointer whitespace-nowrap ${activeDocTab === 'devis' ? 'bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'}`}
+                                >
+                                    {t('work_order_detail.invoicing.tab_quote', 'DEVIS')} {wo.quote_number ? `· ${wo.quote_number}` : ''}
+                                </button>
+                                {wo.is_invoiced && (
                                     <button
-                                        onClick={() => setActiveDocTab('devis')}
-                                        className={`px-4 py-1.5 text-[13.5px] font-extrabold rounded-full transition-colors cursor-pointer ${activeDocTab === 'devis' ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'}`}
+                                        type="button"
+                                        onClick={() => setActiveDocTab('facture')}
+                                        className={`px-3.5 py-1.5 text-[12.5px] font-extrabold rounded-full transition-colors cursor-pointer whitespace-nowrap ${activeDocTab === 'facture' ? 'bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'}`}
                                     >
-                                        DEVIS {wo.quote_number ? `· ${wo.quote_number}` : ''}
+                                        {t('work_order_detail.invoicing.tab_invoice', 'FACTURE')} {wo.invoice_number ? `· ${wo.invoice_number}` : ''}
                                     </button>
-                                    {wo.is_invoiced && (
-                                        <button
-                                            onClick={() => setActiveDocTab('facture')}
-                                            className={`px-4 py-1.5 text-[13.5px] font-extrabold rounded-full transition-colors cursor-pointer ${activeDocTab === 'facture' ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'}`}
-                                        >
-                                            FACTURE {wo.invoice_number ? `· ${wo.invoice_number}` : ''}
-                                        </button>
-                                    )}
-                                </div>
-                            {/* Badge FACTURAT / NEFACTURAT */}
-                            
-                            {/* Buton Télécharger PDF (Descărcare directă fișier) */}
-                            <button
-                                type="button"
-                                onClick={() => handleDownloadPdf('devis-pdf-iframe')}
-                                disabled={isDownloadingPdf}
-                                aria-label={t('work_order_detail.invoicing.download_pdf', 'Télécharger PDF')}
-                                className="flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-4 sm:py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200/90 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-extrabold rounded-full text-[13.5px] shadow-2xs transition-colors shrink-0 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                                title={t('work_order_detail.invoicing.download_pdf_title', 'Télécharger le fichier PDF')}
-                            >
-                                {isDownloadingPdf ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <Download className="w-4 h-4 shrink-0" />}
-                                <span className="hidden sm:inline">{t('work_order_detail.invoicing.download_pdf', 'Télécharger PDF')}</span>
-                            </button>
-
-                            {/* Buton Partager PDF (Native iOS Share Sheet pe Mobil) */}
-                            <button
-                                type="button"
-                                onClick={() => handleSharePdf('devis-pdf-iframe')}
-                                disabled={isDownloadingPdf}
-                                aria-label={t('common.share', 'Partager PDF')}
-                                title={t('common.share', 'Partager PDF')}
-                                className="flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-4 sm:py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200/90 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-extrabold rounded-full text-[13.5px] shadow-2xs transition-colors shrink-0 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                            >
-                                <Share2 className="w-4 h-4 shrink-0" />
-                                <span className="hidden sm:inline">{t('common.share', 'Partager')}</span>
-                            </button>
-
-                            {/* Buton Previzualizare Email */}
-                            <button
-                                type="button"
-                                onClick={async () => {
-                                    try {
-                                        const res = await api.get(`/admin/work-orders/${id}/email-preview`);
-                                        setEmailPreviewContent(res.data.html);
-                                        setShowEmailPreview(true);
-                                    } catch (err) {
-                                        showToast(t('work_order_detail.email_prev_err', 'Erreur lors de la prévisualisation de l\'email.'), 'error');
-                                    }
-                                }}
-                                aria-label={t('work_order_detail.btn_preview_email', 'Envoyer par email')}
-                                title={t('work_order_detail.btn_preview_email', 'Envoyer par email')}
-                                className="flex items-center justify-center gap-2 w-9 h-9 sm:w-auto sm:px-4 sm:py-2 bg-[color:var(--tenant-bg)] hover:opacity-95 text-white font-extrabold rounded-full text-[13.5px] shadow-xs transition-colors shrink-0 cursor-pointer whitespace-nowrap"
-                            >
-                                <Mail className="w-4 h-4 shrink-0" />
-                                <span className="hidden sm:inline">{t('work_order_detail.btn_preview_email', 'Envoyer par email')}</span>
-                            </button>
-
-                            <div className="ml-auto">
-                                {wo.is_invoiced ? (
-                                    <span className="flex items-center whitespace-nowrap shrink-0 gap-2 px-3.5 py-1.5 rounded-full text-[12.5px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 uppercase tracking-wider">
-                                        <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
-                                        {t('work_order_detail.invoicing.invoiced', 'Facturé')}
-                                    </span>
-                                ) : (
-                                    <span className="flex items-center whitespace-nowrap shrink-0 gap-2 px-3.5 py-1.5 rounded-full text-[12.5px] font-extrabold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 uppercase tracking-wider">
-                                        <span className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500 inline-block"></span>
-                                        {t('work_order_detail.invoicing.not_invoiced', 'Non facturé')}
-                                    </span>
                                 )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => handleDownloadPdf('devis-pdf-iframe')}
+                                    disabled={isDownloadingPdf}
+                                    aria-label={t('work_order_detail.invoicing.download_pdf', 'Télécharger PDF')}
+                                    className="flex items-center justify-center gap-1.5 h-9 px-3 sm:px-3.5 bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200/90 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold rounded-full text-[12.5px] shadow-2xs transition-colors shrink-0 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                    title={t('work_order_detail.invoicing.download_pdf_title', 'Télécharger le fichier PDF')}
+                                >
+                                    {isDownloadingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Download className="w-3.5 h-3.5 shrink-0" />}
+                                    <span className="hidden sm:inline">{t('work_order_detail.invoicing.download_pdf', 'Télécharger PDF')}</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => handleSharePdf('devis-pdf-iframe')}
+                                    disabled={isDownloadingPdf}
+                                    aria-label={t('common.share', 'Partager PDF')}
+                                    title={t('common.share', 'Partager PDF')}
+                                    className="flex items-center justify-center gap-1.5 h-9 px-3 sm:px-3.5 bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200/90 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold rounded-full text-[12.5px] shadow-2xs transition-colors shrink-0 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                >
+                                    <Share2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="hidden sm:inline">{t('common.share', 'Partager')}</span>
+                                </button>
                             </div>
                         </div>
 
@@ -3867,7 +3983,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                         onWheel={(e) => { window.scrollBy(0, e.deltaY); }}
                                     >
                                         <span className="bg-slate-800/80 backdrop-blur-sm text-white px-4 py-2 rounded-full text-xs font-bold shadow-lg">
-                                            Cliquez pour naviguer dans le PDF
+                                            {t('work_order_detail.invoicing.click_to_scroll_pdf', 'Cliquez pour naviguer dans le PDF')}
                                         </span>
                                     </div>
                                 )}
@@ -3878,7 +3994,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                         className="absolute top-4 left-4 z-30 bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg shadow-lg flex items-center gap-1.5 text-xs font-bold transition-colors"
                                     >
                                         <X className="w-3.5 h-3.5" />
-                                        Quitter le mode PDF
+                                        {t('work_order_detail.invoicing.exit_pdf_mode', 'Quitter le mode PDF')}
                                     </button>
                                 )}
                                 {/* Floating expand button */}
@@ -3887,7 +4003,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                     className="absolute top-4 right-4 z-30 bg-slate-800/80 hover:bg-slate-900 backdrop-blur-sm text-white px-3 py-2 rounded-lg shadow-lg flex items-center gap-2 text-xs font-bold transition-colors"
                                 >
                                     <ExternalLink className="w-4 h-4" />
-                                    Ouvrir en plein écran
+                                    {t('work_order_detail.invoicing.open_fullscreen', 'Ouvrir en plein écran')}
                                 </button>
                                 
                                 <iframe
@@ -4137,9 +4253,9 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                             </span>
                                         </div>
 
-                                        {(wo.volumes || []).length > 0 && (
+                                        {(wo.volumes || []).filter(v => parseFloat(v?.quantity || 0) > 0).length > 0 && (
                                             <div className="space-y-1.5">
-                                                {wo.volumes.map((v, i) => (
+                                                {(wo.volumes || []).filter(v => parseFloat(v?.quantity || 0) > 0).map((v, i) => (
                                                     <div key={i} className="flex items-center justify-between gap-2 text-xs">
                                                         <span className="font-semibold text-slate-600 dark:text-zinc-400 truncate">{translateDynamicLabel(v.label)}</span>
                                                         <span className="font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
@@ -5530,6 +5646,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                 onConfirm={() => {
                     api.put(`/admin/work-orders/${id}`, { status: 'deleted' })
                        .then(() => {
+                           prunePlanningCaches(id);
                            if (window.history?.length > 2) {
                                navigate(-1);
                            } else {
@@ -5627,44 +5744,173 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
 
 
             
-            {/* Email Preview Modal */}
+            {/* Unified Send / Resend Quote Modal (Email + WhatsApp PDF) */}
             {showEmailPreview && createPortal(
                 <div className="fixed inset-0 z-[100000] flex items-center justify-center p-4 md:p-8">
-                    <div className="absolute inset-0 bg-slate-950/55 backdrop-blur-md" onClick={() => setShowEmailPreview(false)}></div>
-                    <div className="relative w-full max-w-3xl h-[80vh] bg-white dark:bg-slate-900 backdrop-blur-3xl saturate-150 rounded-[24px] border-[1.5px] border-slate-300/95 dark:border-slate-600/85 ring-1 ring-slate-900/10 shadow-[0_28px_64px_-12px_rgba(15,23,42,0.42)] flex flex-col overflow-hidden">
-                        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/85 dark:border-slate-800 bg-[#F2F4F8] dark:bg-slate-800/80">
-                            <h3 className="font-black text-slate-900 dark:text-white text-[16px] tracking-tight flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-full bg-blue-100/90 text-blue-600 border border-blue-200/80 flex items-center justify-center shadow-2xs">
-                                    <Mail className="w-4 h-4" />
+                    <div className="absolute inset-0 bg-black/50 backdrop-blur-md" onClick={() => !isResendingQuote && setShowEmailPreview(false)}></div>
+                    <div className="relative w-full max-w-3xl max-h-[88vh] h-[82vh] bg-white dark:bg-[#1C1C1E] rounded-[24px] border border-black/10 dark:border-white/15 shadow-[0_28px_64px_-12px_rgba(0,0,0,0.42)] flex flex-col overflow-hidden">
+                        <div className="flex items-center justify-between px-6 py-4 border-b border-black/8 dark:border-white/10 bg-[#F2F2F4] dark:bg-[#242426]">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8.5 h-8.5 rounded-full bg-[color:var(--tenant-bg)]/12 text-[color:var(--tenant-bg)] border border-[color:var(--tenant-bg)]/25 flex items-center justify-center shrink-0">
+                                    <Send className="w-4 h-4" />
                                 </div>
-                                {t('work_order_detail.email_preview_title', 'Aperçu de l\'Email')}
-                            </h3>
-                            <button onClick={() => setShowEmailPreview(false)} className="w-8 h-8 rounded-full bg-white hover:bg-slate-100 border border-slate-300/80 flex items-center justify-center text-slate-500 transition-colors shadow-2xs">
+                                <div className="min-w-0">
+                                    <h3 className="font-black text-[#111113] dark:text-white text-[15.5px] tracking-tight truncate">
+                                        {resendIsUpdated
+                                            ? t('work_order_detail.resend_updated_title', 'Renvoyer le devis mis à jour')
+                                            : t('work_order_detail.send_quote_title', 'Envoyer le devis au client')}
+                                    </h3>
+                                    <p className="text-[11.5px] font-semibold text-neutral-500 dark:text-neutral-400 truncate">
+                                        {wo.client_name}{wo.quote_number ? ` · ${wo.quote_number}` : ''} · {t('work_order_detail.same_link_note', 'Même lien public + PDF régénéré')}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                disabled={isResendingQuote}
+                                onClick={() => setShowEmailPreview(false)}
+                                className="w-8 h-8 rounded-full bg-white dark:bg-[#2C2C2E] hover:bg-neutral-100 dark:hover:bg-[#3A3A3C] border border-black/10 dark:border-white/10 flex items-center justify-center text-neutral-500 dark:text-neutral-300 transition-colors cursor-pointer shrink-0"
+                            >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
-                        <div className="flex-1 overflow-hidden bg-white">
+
+                        {/* Channel & Update-Notice Controls (Single Row on Desktop) */}
+                        <div className="px-5 py-3 border-b border-black/8 dark:border-white/10 bg-white dark:bg-[#1C1C1E] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+                                <label className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[12px] font-bold transition-colors select-none min-w-0 whitespace-nowrap ${
+                                    !(wo.client_email || wo.client?.email)
+                                        ? 'opacity-45 cursor-not-allowed border-black/10 dark:border-white/10 bg-neutral-50 dark:bg-[#242426] text-neutral-400'
+                                        : resendSendEmail
+                                            ? 'cursor-pointer border-[color:var(--tenant-bg)] bg-[color:var(--tenant-bg)]/10 text-[#111113] dark:text-white'
+                                            : 'cursor-pointer border-black/10 dark:border-white/15 bg-white dark:bg-[#242426] text-neutral-600 dark:text-neutral-300'
+                                }`}>
+                                    <input
+                                        type="checkbox"
+                                        checked={resendSendEmail}
+                                        disabled={!(wo.client_email || wo.client?.email) || isResendingQuote}
+                                        onChange={(e) => setResendSendEmail(e.target.checked)}
+                                        className="w-3.5 h-3.5 accent-[color:var(--tenant-bg)] rounded shrink-0"
+                                    />
+                                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Email</span>
+                                    <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 max-w-[140px] truncate">
+                                        {wo.client_email || wo.client?.email || t('common.missing', 'Manquant')}
+                                    </span>
+                                </label>
+
+                                <label className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[12px] font-bold transition-colors select-none shrink-0 whitespace-nowrap ${
+                                    !(wo.client_phone || wo.client?.phone)
+                                        ? 'opacity-45 cursor-not-allowed border-black/10 dark:border-white/10 bg-neutral-50 dark:bg-[#242426] text-neutral-400'
+                                        : resendSendWhatsapp
+                                            ? 'cursor-pointer border-emerald-500 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+                                            : 'cursor-pointer border-black/10 dark:border-white/15 bg-white dark:bg-[#242426] text-neutral-600 dark:text-neutral-300'
+                                }`}>
+                                    <input
+                                        type="checkbox"
+                                        checked={resendSendWhatsapp}
+                                        disabled={!(wo.client_phone || wo.client?.phone) || isResendingQuote}
+                                        onChange={(e) => setResendSendWhatsapp(e.target.checked)}
+                                        className="w-3.5 h-3.5 accent-emerald-600 rounded shrink-0"
+                                    />
+                                    <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                                    <span>WhatsApp PDF</span>
+                                    <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 tabular-nums">
+                                        {wo.client_phone || wo.client?.phone || t('common.missing', 'Manquant')}
+                                    </span>
+                                </label>
+                            </div>
+
+                            <label
+                                title={t('work_order_detail.mention_updated_toggle', 'Mentionner « Devis mis à jour »')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-black/10 dark:border-white/15 bg-[#F2F2F4] dark:bg-[#242426] text-[12px] font-bold text-[#111113] dark:text-neutral-200 cursor-pointer select-none shrink-0 whitespace-nowrap sm:ml-auto"
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={resendIsUpdated}
+                                    disabled={isResendingQuote}
+                                    onChange={(e) => handleToggleResendUpdated(e.target.checked)}
+                                    className="w-3.5 h-3.5 accent-[color:var(--tenant-bg)] rounded shrink-0"
+                                />
+                                <span>{t('work_order_detail.mention_updated_short', 'Devis mis à jour')}</span>
+                            </label>
+                        </div>
+
+                        <div className="flex-1 overflow-hidden bg-white relative">
+                            {emailPreviewLoading && (
+                                <div className="absolute inset-0 bg-white/75 flex items-center justify-center z-10">
+                                    <Loader2 className="w-6 h-6 animate-spin text-neutral-500" />
+                                </div>
+                            )}
                             <iframe 
                                 className="w-full h-full border-0" 
                                 srcDoc={emailPreviewContent} 
                                 title="Email Preview"
                             />
                         </div>
-                        <div className="px-6 py-4 border-t border-slate-200/85 dark:border-slate-800 bg-[#F2F4F8] dark:bg-slate-800/80 flex justify-end gap-3">
-                            <button onClick={() => setShowEmailPreview(false)} className="h-[42px] px-5 bg-white border border-slate-300/90 rounded-[13px] text-[14px] font-bold text-slate-700 hover:bg-slate-50 shadow-2xs transition-all active:scale-[0.98]">
-                                {t('common.cancel', 'Annuler')}
-                            </button>
-                            <button onClick={async () => {
-                                try {
-                                    await api.post(`/admin/work-orders/${id}/send-email`, { proforma_url: `https://davidechape.pontaj.app/public/proforma/${wo.token}` });
-                                    setShowEmailPreview(false);
-                                    showToast(t('work_order_detail.email_sent', 'Email envoyé avec succès!'), 'success');
-                                } catch (err) {
-                                    showToast(t('work_order_detail.email_err', 'Erreur lors de l\'envoi de l\'email.'), 'error');
-                                }
-                            }} className="h-[42px] px-6 bg-blue-600 hover:bg-blue-700 text-white text-[14px] font-bold rounded-[13px] shadow-[0_8px_18px_-4px_rgba(37,99,235,0.45)] transition-all active:scale-[0.98]">
-                                {t('work_order_detail.send_email_btn', 'Envoyer l\'Email')}
-                            </button>
+
+                        <div className="px-6 py-4 border-t border-black/8 dark:border-white/10 bg-[#F2F2F4] dark:bg-[#242426] flex flex-wrap items-center justify-between gap-3">
+                            <p className="text-[11.5px] font-medium text-neutral-500 dark:text-neutral-400">
+                                {resendSendWhatsapp
+                                    ? t('work_order_detail.whatsapp_pdf_fresh_hint', 'Un nouveau PDF actualisé sera généré et joint automatiquement.')
+                                    : t('work_order_detail.email_only_hint', 'Le client recevra le lien actualisé par e-mail (avec PDF joint).')}
+                            </p>
+                            <div className="flex items-center gap-2.5 ml-auto">
+                                <button
+                                    type="button"
+                                    disabled={isResendingQuote}
+                                    onClick={() => setShowEmailPreview(false)}
+                                    className="h-[42px] px-5 bg-white dark:bg-[#2C2C2E] border border-black/12 dark:border-white/15 rounded-[13px] text-[13.5px] font-bold text-[#111113] dark:text-white hover:bg-neutral-50 dark:hover:bg-[#3A3A3C] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                                >
+                                    {t('common.cancel', 'Annuler')}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={isResendingQuote || (!resendSendEmail && !resendSendWhatsapp)}
+                                    onClick={async () => {
+                                        if (isResendingQuote) return;
+                                        setIsResendingQuote(true);
+                                        try {
+                                            const res = await api.post(`/admin/work-orders/${id}/resend-quote`, {
+                                                send_email: resendSendEmail,
+                                                send_whatsapp: resendSendWhatsapp,
+                                                is_updated: resendIsUpdated,
+                                            });
+                                            if (res.data?.work_order) {
+                                                setWo(res.data.work_order);
+                                            }
+                                            setShowEmailPreview(false);
+                                            const channelsSent = [
+                                                res.data?.email_sent ? 'Email' : null,
+                                                res.data?.whatsapp_sent ? 'WhatsApp PDF' : null,
+                                            ].filter(Boolean).join(' + ');
+                                            showToast(
+                                                resendIsUpdated
+                                                    ? `${t('work_order_detail.quote_update_sent_toast', 'Modification envoyée au client')} (${channelsSent}) !`
+                                                    : `${t('work_order_detail.quote_sent_toast', 'Devis envoyé au client')} (${channelsSent}) !`,
+                                                'success'
+                                            );
+                                        } catch (err) {
+                                            showToast(
+                                                err?.response?.data?.detail || t('work_order_detail.email_err', 'Erreur lors de l\'envoi au client.'),
+                                                'error'
+                                            );
+                                        } finally {
+                                            setIsResendingQuote(false);
+                                        }
+                                    }}
+                                    className="h-[42px] px-5 bg-[color:var(--tenant-bg)] hover:opacity-95 text-[color:var(--tenant-accent-fg,#ffffff)] text-[13.5px] font-extrabold rounded-[13px] shadow-xs transition-all active:scale-[0.98] inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                                >
+                                    {isResendingQuote ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                                    <span>
+                                        {isResendingQuote
+                                            ? t('common.sending', 'Envoi...')
+                                            : resendIsUpdated
+                                                ? t('work_order_detail.send_updated_quote_btn', 'Envoyer la modification')
+                                                : t('work_order_detail.send_quote_btn', 'Envoyer le devis')}
+                                    </span>
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>,

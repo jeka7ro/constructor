@@ -73,7 +73,9 @@
     "msg_login_admin": "Administrateur connecté avec succès",
     "msg_deleted_wo": "Devis/Commande supprimé",
     "msg_created_wo": "Devis/Commande créé",
-    "view_ip_map": "Vezi locația IP-ului pe hartă"
+    "view_ip_map": "Vezi locația IP-ului pe hartă",
+    "btn": "Audit Prix",
+    "button_title": "Auditer les calculs de prix"
   },
   "emails": {
     "title": "Journaux d'E-mails",
@@ -360,7 +362,11 @@
     "open_file": "Ouvrir le fichier",
     "member_single": "membre",
     "enabled": "Activé",
-    "disabled": "Désactivé"
+    "disabled": "Désactivé",
+    "missing": "Manquant",
+    "sending": "Envoi...",
+    "share": "Partager",
+    "error_file_upload": "Erreur lors du téléversement du fichier."
   },
   "users": {
     "delete_confirm_msg": "Êtes-vous sûr de vouloir supprimer l'utilisateur ",
@@ -1441,7 +1447,9 @@
     "close_chat_desc": "Le client ne pourra plus envoyer de messages.",
     "new_quotes": "Devize noi de la clienți",
     "notifications": "Notifications",
-    "see_all_messages": "Vezi toate mesajele"
+    "see_all_messages": "Vezi toate mesajele",
+    "address_update_error": "Erreur lors de la mise à jour de l’adresse.",
+    "error_reacting": "Erreur lors de la réaction."
   },
   "users_modal": {
     "role_required": "Sélectionnez un rôle.",
@@ -1883,7 +1891,11 @@
       "route": "Itinéraire",
       "round_trip": "aller-retour",
       "base_dist": "Distance Base",
-      "total_ht": "Total HT"
+      "total_ht": "Total HT",
+      "total_ttc": "Total TTC",
+      "ttc_short": "TTC",
+      "ht_short": "HT",
+      "vat_short": "TVA"
     },
     "location": {
       "no_address": "Pas d'adresse",
@@ -1999,7 +2011,19 @@
       "discount_pur": "Remise PUR",
       "discount_eps": "Remise EPS",
       "discount_chape": "Remise Chape",
-      "transport": "Transport"
+      "transport": "Transport",
+      "download_pdf": "Télécharger PDF",
+      "download_pdf_title": "Télécharger le fichier PDF",
+      "tab_quote": "DEVIS",
+      "tab_invoice": "FACTURE",
+      "click_to_scroll_pdf": "Cliquez pour naviguer dans le PDF",
+      "exit_pdf_mode": "Quitter le mode PDF",
+      "open_fullscreen": "Ouvrir en plein écran",
+      "calc_isolation": "Calcul Isolation",
+      "calc_chape_isolation": "Calcul Chape & Isolation",
+      "generating_pdf": "Génération du PDF...",
+      "download_success": "PDF téléchargé avec succès !",
+      "download_error": "Erreur lors du téléchargement du PDF."
     },
     "documents": {
       "title": "Documents & Fichiers",
@@ -2084,7 +2108,8 @@
       "mesh_price": "Treillis /m²",
       "fiber_price": "Fibres /m²",
       "preview": "Aperçu du total estimatif",
-      "discount_chape": "Remise Chape (%)"
+      "discount_chape": "Remise Chape (%)",
+      "note_prices": "Les tarifs modifiés s’appliquent uniquement à ce devis."
     },
     "calc_edit_real": {
       "title": "Modifier Calcul Réel",
@@ -2151,7 +2176,42 @@
       "chat": "Chat Client"
     },
     "reschedule_requested": "Reprogrammation demandée",
-    "requested_date": "Date souhaitée :"
+    "requested_date": "Date souhaitée :",
+    "quote_modified_unsent": "Devis modifié — non renvoyé",
+    "quote_modified_unsent_tip": "Devis modifié et non encore renvoyé au client",
+    "quote_update_sent": "Modification envoyée",
+    "quote_update_sent_tip": "Modification envoyée au client",
+    "resend_updated_title": "Renvoyer le devis mis à jour",
+    "send_quote_title": "Envoyer le devis au client",
+    "same_link_note": "Même lien public + PDF régénéré",
+    "mention_updated_toggle": "Mentionner « Devis mis à jour »",
+    "whatsapp_pdf_fresh_hint": "Un nouveau PDF actualisé sera généré et joint automatiquement.",
+    "email_only_hint": "Le client recevra le lien actualisé par e-mail (avec PDF joint).",
+    "btn_send_quote_channels": "Envoyer (Email / WA)",
+    "btn_resend_update": "Renvoyer la modification",
+    "send_updated_quote_btn": "Envoyer la modification",
+    "send_quote_btn": "Envoyer le devis",
+    "quote_update_sent_toast": "Modification envoyée au client",
+    "quote_sent_toast": "Devis envoyé au client",
+    "mention_updated_short": "Devis mis à jour",
+    "modified_manually": "Modifié manuellement",
+    "modified_by_on": "par {{user}} le {{date}}",
+    "discount_notify_title": "Remise enregistrée",
+    "discount_notify_msg": "Souhaitez-vous informer le client de la remise par WhatsApp / Email ?",
+    "discount_notify_yes": "Oui, notifier le client",
+    "discount_notify_no": "Non, plus tard",
+    "discount_notify_sent": "Client notifié avec succès !",
+    "discount_notify_error": "Erreur lors de la notification du client.",
+    "email_err": "Erreur lors de l’envoi de l’email.",
+    "email_prev_err": "Erreur lors de la prévisualisation de l’email.",
+    "geocode_failed": "Adresse introuvable sur la carte.",
+    "prices_modified_title": "Tarifs personnalisés",
+    "prices_modified_desc": "Les prix de ce devis ont été modifiés manuellement.",
+    "prices_modified_info": "Tarifs modifiés manuellement",
+    "prices_modified_on": "le",
+    "recalculate": "Recalculer",
+    "recalc_error": "Erreur lors du recalcul.",
+    "route_not_found": "Itinéraire introuvable."
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -3341,7 +3401,8 @@
     "devis": "Devis en ligne",
     "manual": "Ajouté manuellement",
     "robaws": "Robaws",
-    "we_r": "WE-R"
+    "we_r": "WE-R",
+    "partner": "Partenaire"
   },
   "overview": {
     "pending_quotes": "Devis en attente",
@@ -3439,7 +3500,50 @@
     "step_address": "Adresse",
     "step_date": "Date",
     "step_contact": "Contact",
-    "step_photos": "Photos"
+    "step_photos": "Photos",
+    "step_prestations": "Prestations",
+    "eyebrow_step1": "Étape 1 · Votre projet",
+    "eyebrow_step2": "Étape 2 · Adresse",
+    "eyebrow_step3": "Étape 3 · Date",
+    "eyebrow_step4": "Étape 4 · Contact",
+    "eyebrow_step5": "Étape 5 · Photos et récapitulatif",
+    "hero_title": "Quels travaux souhaitez-vous réaliser ?",
+    "hero_intro": "Choisissez une ou plusieurs prestations. Vous pouvez demander la chape et l’isolation dans un seul devis, même si les travaux sont prévus à des dates différentes.",
+    "card_chape_desc": "Chape ciment ou liquide",
+    "card_iso_desc": "PUR ou EPS liquide",
+    "both_hint_bold": "Vous avez besoin des deux ?",
+    "both_hint_text": "Sélectionnez simplement les deux prestations. Chaque service sera configuré séparément.",
+    "config_chape_title": "Configuration – Chape",
+    "config_iso_title": "Configuration – Isolation",
+    "project_type_label": "Type de projet",
+    "surface_n": "Surface {{n}}",
+    "remove_surface": "Supprimer",
+    "fibres_included_label": "Fibres – toujours inclus",
+    "mesh_full": "Treillis métallique",
+    "pur_card_title": "Isolation PUR",
+    "pur_card_desc": "Mousse polyuréthane projetée",
+    "eps_liquide_title": "Isolation EPS liquide",
+    "eps_liquide_desc": "Isolation légère coulée avec billes EPS",
+    "iso_poncage_note": "Le ponçage peut être nécessaire selon le système de chauffage et les conditions du chantier.",
+    "footer_edit_note": "Vous pourrez revenir à cette étape pour modifier vos choix.",
+    "address_info_note": "L’adresse nous permet de localiser le chantier et de préparer votre devis.",
+    "date_info_note": "La date choisie est une préférence et ne constitue pas une confirmation de rendez-vous.",
+    "summary_title": "Récapitulatif de votre demande",
+    "summary_chape": "Chape",
+    "summary_chape_opts": "Options chape",
+    "summary_iso": "Isolation",
+    "summary_iso_opts": "Options isolation",
+    "summary_site": "Chantier",
+    "summary_date": "Date souhaitée",
+    "summary_date_none": "Non précisée",
+    "summary_contact": "Contact",
+    "summary_none": "Aucune",
+    "err_select_service": "Veuillez sélectionner Chape, Isolation ou les deux.",
+    "err_chape_required": "Veuillez compléter la surface et l’épaisseur de chaque zone de chape (min. 5 cm).",
+    "err_iso_type_required": "Veuillez sélectionner Isolation PUR ou Isolation EPS liquide.",
+    "err_iso_required": "Veuillez compléter la surface et l’épaisseur de chaque zone d’isolation.",
+    "hero_intro_short": "Sélectionnez une ou les deux prestations.",
+    "config_both_title": "Surfaces & options"
   },
   "planning": {
     "cannot_complete_future": "Vous ne pouvez pas terminer un travail dans le futur.",
@@ -3554,7 +3658,8 @@
     "reopen_order_title": "Rouvrir ce chantier ?",
     "reopen_order_confirm": "Voulez-vous vraiment repasser ce chantier en statut Confirmé ?",
     "reopen_day_title": "Rouvrir les chantiers du jour ?",
-    "reopen_day_confirm": "Voulez-vous vraiment repasser {{count}} chantier(s) terminé(s) en statut Confirmé ?"
+    "reopen_day_confirm": "Voulez-vous vraiment repasser {{count}} chantier(s) terminé(s) en statut Confirmé ?",
+    "cancel_order_success": "Commande annulée avec succès."
   },
   "link": "link",
   "meta": "meta",
@@ -3973,7 +4078,7 @@
     "base": "Baza:",
     "previous": "Precedent:",
     "fullscreen": "Mărește harta (Ecran complet)",
-    "sand": "Nisip",
+    "sand": "Sable",
     "searching": "Se caută locația pe hartă...",
     "geo_error": "Adresa nu a putut fi localizată. Adaugă GPS manual în Șantiere."
   },
@@ -4002,7 +4107,8 @@
     "translation": "Traduction",
     "no_translation": "Sans trad.",
     "select_language": "Langue de traduction",
-    "error_sending": "Erreur lors de l'envoi du message."
+    "error_sending": "Erreur lors de l'envoi du message.",
+    "add_attachment": "Ajouter une pièce jointe"
   },
   "dynamic_island": {
     "tooltip": "Activité en direct, Messages & Devis",

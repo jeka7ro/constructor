@@ -469,7 +469,7 @@ export default function WorkOrderForm() {
         site_geofence_radius: form.site_mode === 'new' ? (parseInt(form.site_geofence_radius) || 100) : null,
         assigned_team_id: form.assigned_team_id || null,
         assigned_vehicle_id: form.assigned_vehicle_id || null,
-        volumes: form.volumes.filter(v => v.label).map(v => {
+        volumes: form.volumes.filter(v => v.label && parseFloat(v.quantity) > 0).map(v => {
             const lblNorm = (v.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
             const isPur = /isolation\s*pur/i.test(lblNorm);
             const isEps = /isolation\s*eps/i.test(lblNorm);
@@ -873,7 +873,12 @@ export default function WorkOrderForm() {
                                             <div className="space-y-2">
                                                 <AddressAutocomplete
                                                     value={form.site_address}
-                                                    onChange={(val, lat, lon) => setForm(p => ({ ...p, site_address: val, site_latitude: lat || p.site_latitude, site_longitude: lon || p.site_longitude }))}
+                                                    onChange={(val, lat, lon) => setForm(p => ({
+                                                        ...p,
+                                                        site_address: val,
+                                                        site_latitude: lat !== undefined ? lat : (val !== p.site_address ? '' : p.site_latitude),
+                                                        site_longitude: lon !== undefined ? lon : (val !== p.site_address ? '' : p.site_longitude),
+                                                    }))}
                                                     onSelect={({ address, lat, lon }) => setForm(p => ({ ...p, site_address: address, site_latitude: lat, site_longitude: lon }))}
                                                     placeholder={t('work_order_form.address_placeholder', 'Chercher une adresse...')}
                                                     className={INPUT}
@@ -1099,11 +1104,23 @@ export default function WorkOrderForm() {
                                 className="flex items-center gap-1 px-3 h-7 rounded-full text-xs font-bold bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-100 transition-colors cursor-pointer">
                                 <Plus className="w-3 h-3" /> {t('common.add', 'Ajouter')}
                             </button>
-                            <button type="button" onClick={() => addRow('volumes', { label: 'Isolation PUR', quantity: '', unit: 'm²', thickness: '10', pur_aspiration: false, pur_niveller: false, pur_poncage: false, pur_protection: false, pur_aspiration_surface: '', pur_niveller_surface: '', pur_poncage_surface: '', pur_protection_surface: '' })}
+                            <button type="button" onClick={() => {
+                                const newRow = { label: 'Isolation PUR', quantity: '', unit: 'm²', thickness: '10', pur_aspiration: false, pur_niveller: false, pur_poncage: false, pur_protection: false, pur_aspiration_surface: '', pur_niveller_surface: '', pur_poncage_surface: '', pur_protection_surface: '' };
+                                setForm(p => {
+                                    const isSingleUntouchedEmpty = p.volumes.length === 1 && !(parseFloat(p.volumes[0]?.quantity) > 0);
+                                    return { ...p, volumes: isSingleUntouchedEmpty ? [newRow] : [...p.volumes, newRow] };
+                                });
+                            }}
                                 className="flex items-center gap-1 px-3 h-7 rounded-full text-xs font-bold bg-[color-mix(in_srgb,var(--tenant-accent)_12%,transparent)] text-[var(--tenant-accent)] hover:bg-[color-mix(in_srgb,var(--tenant-accent)_20%,transparent)] transition-colors cursor-pointer">
                                 <Plus className="w-3 h-3" /> Isolation PUR
                             </button>
-                            <button type="button" onClick={() => addRow('volumes', { label: 'Isolation EPS', quantity: '', unit: 'm³', thickness: '8', eps_surface: '', volume_m3: '' })}
+                            <button type="button" onClick={() => {
+                                const newRow = { label: 'Isolation EPS', quantity: '', unit: 'm³', thickness: '8', eps_surface: '', volume_m3: '' };
+                                setForm(p => {
+                                    const isSingleUntouchedEmpty = p.volumes.length === 1 && !(parseFloat(p.volumes[0]?.quantity) > 0);
+                                    return { ...p, volumes: isSingleUntouchedEmpty ? [newRow] : [...p.volumes, newRow] };
+                                });
+                            }}
                                 className="flex items-center gap-1 px-3 h-7 rounded-full text-xs font-bold bg-[color-mix(in_srgb,var(--tenant-accent)_12%,transparent)] text-[var(--tenant-accent)] hover:bg-[color-mix(in_srgb,var(--tenant-accent)_20%,transparent)] transition-colors cursor-pointer">
                                 <Plus className="w-3 h-3" /> Isolation EPS
                             </button>

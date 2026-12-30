@@ -333,7 +333,11 @@
     "open_file": "Ouvrir le fichier",
     "member_single": "membru",
     "enabled": "Activat",
-    "disabled": "Dezactivat"
+    "disabled": "Dezactivat",
+    "missing": "Lipsă",
+    "sending": "Se trimite...",
+    "share": "Distribuie",
+    "error_file_upload": "Eroare la încărcarea fișierului."
   },
   "users": {
     "delete_confirm_msg": "Ești sigur că vrei să ștergi utilizatorul ",
@@ -1411,7 +1415,9 @@
     "close_chat_desc": "Le client ne pourra plus envoyer de messages.",
     "new_quotes": "Devize noi de la clienți",
     "notifications": "Notifications",
-    "see_all_messages": "Vezi toate mesajele"
+    "see_all_messages": "Vezi toate mesajele",
+    "address_update_error": "Eroare la actualizarea adresei.",
+    "error_reacting": "Eroare la trimiterea reacției."
   },
   "users_modal": {
     "role_required": "Selectează un rol.",
@@ -1857,7 +1863,11 @@
       "route": "Traseu",
       "round_trip": "dus-întors",
       "base_dist": "Distance Base",
-      "total_ht": "Total HT"
+      "total_ht": "Total HT",
+      "total_ttc": "Total cu TVA",
+      "ttc_short": "cu TVA",
+      "ht_short": "Net",
+      "vat_short": "TVA"
     },
     "location": {
       "no_address": "Fără adresă specificată",
@@ -1969,7 +1979,19 @@
       "discount_pur": "Remise PUR",
       "discount_eps": "Remise EPS",
       "discount_chape": "Remise Chape",
-      "transport": "Transport"
+      "transport": "Transport",
+      "download_pdf": "Descarcă PDF",
+      "download_pdf_title": "Descarcă fișierul PDF",
+      "tab_quote": "DEVIZ",
+      "tab_invoice": "FACTURĂ",
+      "click_to_scroll_pdf": "Click pentru a naviga în PDF",
+      "exit_pdf_mode": "Ieși din modul PDF",
+      "open_fullscreen": "Deschide pe tot ecranul",
+      "calc_isolation": "Calcul Izolare",
+      "calc_chape_isolation": "Calcul Șapă & Izolare",
+      "generating_pdf": "Se generează PDF...",
+      "download_success": "PDF descărcat cu succes!",
+      "download_error": "Eroare la descărcarea PDF-ului."
     },
     "top_cards": {
       "order": "Comandă",
@@ -2049,7 +2071,8 @@
       "mesh_price": "Plasă /m²",
       "fiber_price": "Fibre /m²",
       "preview": "Prezentare generală a totalului estimat",
-      "discount_chape": "Remise Chape (%)"
+      "discount_chape": "Remise Chape (%)",
+      "note_prices": "Tarifele modificate se aplică doar acestui deviz."
     },
     "calc_edit_real": {
       "title": "Editare Calcul Real",
@@ -2125,7 +2148,39 @@
       "chat": "Chat Client"
     },
     "reschedule_requested": "Reprogramare solicitată",
-    "requested_date": "Dată dorită:"
+    "requested_date": "Dată dorită:",
+    "quote_modified_unsent": "Deviz modificat — neretrimis",
+    "quote_modified_unsent_tip": "Devizul a fost modificat și nu a fost încă retrimis clientului",
+    "quote_update_sent": "Modificare trimisă",
+    "quote_update_sent_tip": "Modificarea a fost trimisă clientului",
+    "resend_updated_title": "Retrimite devizul modificat",
+    "send_quote_title": "Trimite devizul clientului",
+    "same_link_note": "Același link public + PDF regenerat",
+    "mention_updated_toggle": "Menționează « Deviz actualizat »",
+    "whatsapp_pdf_fresh_hint": "Se va genera și atașa automat un nou PDF actualizat.",
+    "email_only_hint": "Clientul va primi același link actualizat pe email (cu PDF atașat).",
+    "btn_send_quote_channels": "Trimite (Email / WA)",
+    "btn_resend_update": "Retrimite modificarea",
+    "send_updated_quote_btn": "Trimite modificarea",
+    "send_quote_btn": "Trimite devizul",
+    "quote_update_sent_toast": "Modificarea a fost trimisă clientului",
+    "quote_sent_toast": "Devizul a fost trimis clientului",
+    "mention_updated_short": "Deviz actualizat",
+    "modified_manually": "Modificat manual",
+    "modified_by_on": "de {{user}} pe {{date}}",
+    "discount_notify_title": "Reducere salvată",
+    "discount_notify_msg": "Dorești să anunți clientul despre reducere pe WhatsApp / Email?",
+    "discount_notify_yes": "Da, notifică clientul",
+    "discount_notify_no": "Nu, mai târziu",
+    "discount_notify_sent": "Clientul a fost notificat!",
+    "discount_notify_error": "Eroare la notificarea clientului.",
+    "email_err": "Eroare la trimiterea emailului.",
+    "email_prev_err": "Eroare la previzualizarea emailului.",
+    "geocode_failed": "Adresa nu a putut fi localizată pe hartă.",
+    "prices_modified_title": "Tarife personalizate",
+    "prices_modified_desc": "Prețurile acestui deviz au fost modificate manual.",
+    "prices_modified_info": "Tarife modificate manual",
+    "prices_modified_on": "pe"
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -3348,7 +3403,50 @@
     "step_address": "Adresă",
     "step_date": "Dată",
     "step_contact": "Contact",
-    "step_photos": "Poze"
+    "step_photos": "Poze",
+    "step_prestations": "Prestații",
+    "eyebrow_step1": "Pasul 1 · Proiectul dvs.",
+    "eyebrow_step2": "Pasul 2 · Adresă",
+    "eyebrow_step3": "Pasul 3 · Dată",
+    "eyebrow_step4": "Pasul 4 · Contact",
+    "eyebrow_step5": "Pasul 5 · Poze și rezumat",
+    "hero_title": "Ce lucrări doriți să realizați?",
+    "hero_intro": "Alegeți una sau mai multe prestații. Puteți solicita șapa și izolația în același deviz, chiar dacă lucrările sunt programate la date diferite.",
+    "card_chape_desc": "Șapă ciment sau lichidă",
+    "card_iso_desc": "PUR sau EPS lichid",
+    "both_hint_bold": "Aveți nevoie de ambele?",
+    "both_hint_text": "Selectați pur și simplu ambele prestații. Fiecare serviciu va fi configurat separat.",
+    "config_chape_title": "Configurare – Șapă",
+    "config_iso_title": "Configurare – Izolație",
+    "project_type_label": "Tip proiect",
+    "surface_n": "Suprafață {{n}}",
+    "remove_surface": "Șterge",
+    "fibres_included_label": "Fibre – mereu incluse",
+    "mesh_full": "Plasă metalică",
+    "pur_card_title": "Izolație PUR",
+    "pur_card_desc": "Spumă poliuretanică pulverizată",
+    "eps_liquide_title": "Izolație EPS lichid",
+    "eps_liquide_desc": "Izolație ușoară turnată cu granule EPS",
+    "iso_poncage_note": "Șlefuirea poate fi necesară în funcție de sistemul de încălzire și condițiile șantierului.",
+    "footer_edit_note": "Puteți reveni oricând la acest pas pentru a modifica opțiunile.",
+    "address_info_note": "Adresa ne permite să localizăm șantierul și să pregătim devizul.",
+    "date_info_note": "Data aleasă este o preferință și va fi confirmată de echipa noastră.",
+    "summary_title": "Rezumatul cererii dvs.",
+    "summary_chape": "Șapă",
+    "summary_chape_opts": "Opțiuni șapă",
+    "summary_iso": "Izolație",
+    "summary_iso_opts": "Opțiuni izolație",
+    "summary_site": "Șantier",
+    "summary_date": "Dată dorită",
+    "summary_date_none": "Nespecificată",
+    "summary_contact": "Contact",
+    "summary_none": "Niciuna",
+    "err_select_service": "Selectați Șapă, Izolație sau ambele.",
+    "err_chape_required": "Completați suprafața și grosimea pentru fiecare zonă de șapă (min. 5 cm).",
+    "err_iso_type_required": "Selectați Izolație PUR sau Izolație EPS lichid.",
+    "err_iso_required": "Completați suprafața și grosimea pentru fiecare zonă de izolație.",
+    "hero_intro_short": "Selectează unul sau ambele servicii.",
+    "config_both_title": "Suprafețe & opțiuni"
   },
   "materials": {
     "foil": "Film",
@@ -3573,7 +3671,8 @@
     "devis": "Devis Online",
     "robaws": "Robaws",
     "manual": "Adăugat manual",
-    "we_r": "WE-R"
+    "we_r": "WE-R",
+    "partner": "Partener"
   },
   "Sélectionnez une date !": "eroare",
   "✅ Devis planifié dans le calendrier!": "succes",
@@ -3750,7 +3849,8 @@
     "reopen_order_title": "Redeschizi acest șantier?",
     "reopen_order_confirm": "Ești sigur că vrei să treci din nou șantierul în status Confirmat?",
     "reopen_day_title": "Redeschizi șantierele din această zi?",
-    "reopen_day_confirm": "Ești sigur că vrei să treci din nou {{count}} șantier(e) finalizat(e) în status Confirmat?"
+    "reopen_day_confirm": "Ești sigur că vrei să treci din nou {{count}} șantier(e) finalizat(e) în status Confirmat?",
+    "cancel_order_success": "Lucrarea a fost anulată."
   },
   "link": "link",
   "meta": "meta",
@@ -3872,7 +3972,9 @@
     "msg_login_admin": "Administrator autentificat cu succes",
     "msg_deleted_wo": "Deviz/Comandă ștearsă",
     "msg_created_wo": "Deviz/Comandă creată",
-    "view_ip_map": "Vezi locația IP-ului pe hartă"
+    "view_ip_map": "Vezi locația IP-ului pe hartă",
+    "btn": "Audit Preț",
+    "button_title": "Verifică detaliat calculele de preț"
   },
   "backups": {
     "title": "Backup-uri Sistem",
@@ -3954,7 +4056,8 @@
     "translation": "Traducere",
     "no_translation": "Fără trad.",
     "select_language": "Limbă traducere (la client)",
-    "error_sending": "Eroare la trimiterea mesajului."
+    "error_sending": "Eroare la trimiterea mesajului.",
+    "add_attachment": "Adaugă atașament"
   },
   "pricing_analytics": {
     "desc": "Verificare automată a prețurilor calculate comparativ cu prețurile salvate.",

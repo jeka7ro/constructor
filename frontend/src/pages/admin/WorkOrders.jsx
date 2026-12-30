@@ -13,6 +13,7 @@ import KPICard from '../../components/KPICard'
 import DataTable from '../../components/DataTable'
 import ConfirmModal from '../../components/ConfirmModal'
 import { useUIStore } from '../../store/uiStore'
+import { prunePlanningCaches } from '../../utils/planningCache'
 
 const STATUS_CONFIG = {
     draft:       { labelKey: 'status.draft', fallback: 'Nouveau',       color: 'bg-slate-50 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700', dot: 'bg-slate-400' },
@@ -344,6 +345,7 @@ export default function WorkOrders() {
         setDeletingId(wo.id)
         try {
             await api.delete(`/admin/work-orders/${wo.id}`)
+            prunePlanningCaches(wo.id)
             setWorkOrders(prev => prev.filter(w => w.id !== wo.id))
             setDeleteModal(null)
         } catch (e) {

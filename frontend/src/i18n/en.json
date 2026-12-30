@@ -319,7 +319,11 @@
     "open_file": "Ouvrir le fichier",
     "member_single": "member",
     "enabled": "Enabled",
-    "disabled": "Disabled"
+    "disabled": "Disabled",
+    "missing": "Missing",
+    "sending": "Sending...",
+    "share": "Share",
+    "error_file_upload": "Error uploading file."
   },
   "users": {
     "delete_confirm_msg": "Êtes-vous sûr de vouloir supprimer l'utilisateur ",
@@ -1367,7 +1371,9 @@
     "close_chat_desc": "Le client ne pourra plus envoyer de messages.",
     "new_quotes": "Devize noi de la clienți",
     "notifications": "Notifications",
-    "see_all_messages": "Vezi toate mesajele"
+    "see_all_messages": "Vezi toate mesajele",
+    "address_update_error": "Error updating address.",
+    "error_reacting": "Error sending reaction."
   },
   "users_modal": {
     "role_required": "Please select a role.",
@@ -1807,7 +1813,11 @@
       "route": "Route",
       "round_trip": "round trip",
       "base_dist": "Distance Base",
-      "total_ht": "Net Total"
+      "total_ht": "Net Total",
+      "total_ttc": "Total Gross",
+      "ttc_short": "Gross",
+      "ht_short": "Net",
+      "vat_short": "VAT"
     },
     "location": {
       "no_address": "No address specified",
@@ -1919,7 +1929,19 @@
       "discount_pur": "Remise PUR",
       "discount_eps": "Remise EPS",
       "discount_chape": "Remise Chape",
-      "transport": "Transport"
+      "transport": "Transport",
+      "download_pdf": "Download PDF",
+      "download_pdf_title": "Download PDF file",
+      "tab_quote": "QUOTE",
+      "tab_invoice": "INVOICE",
+      "click_to_scroll_pdf": "Click to scroll inside PDF",
+      "exit_pdf_mode": "Exit PDF mode",
+      "open_fullscreen": "Open fullscreen",
+      "calc_isolation": "Insulation Calculation",
+      "calc_chape_isolation": "Screed & Insulation Calculation",
+      "generating_pdf": "Generating PDF...",
+      "download_success": "PDF downloaded successfully!",
+      "download_error": "Error downloading PDF."
     },
     "top_cards": {
       "order": "Order",
@@ -1996,7 +2018,8 @@
       "mesh_price": "Treillis /m²",
       "fiber_price": "Fibres /m²",
       "preview": "Aperçu du total estimatif",
-      "discount_chape": "Remise Chape (%)"
+      "discount_chape": "Remise Chape (%)",
+      "note_prices": "Modified rates apply only to this quote."
     },
     "calc_edit_real": {
       "title": "Edit Real Calculation",
@@ -2072,7 +2095,42 @@
       "chat": "Client Chat"
     },
     "reschedule_requested": "Reschedule requested",
-    "requested_date": "Requested date:"
+    "requested_date": "Requested date:",
+    "quote_modified_unsent": "Quote modified — unsent",
+    "quote_modified_unsent_tip": "Quote was modified and not yet resent to the client",
+    "quote_update_sent": "Update sent",
+    "quote_update_sent_tip": "Quote update sent to the client",
+    "resend_updated_title": "Resend updated quote",
+    "send_quote_title": "Send quote to client",
+    "same_link_note": "Same public link + freshly generated PDF",
+    "mention_updated_toggle": "Mention « Quote updated »",
+    "whatsapp_pdf_fresh_hint": "A fresh updated PDF will be generated and attached automatically.",
+    "email_only_hint": "The client will receive the updated link by email (with PDF attached).",
+    "btn_send_quote_channels": "Send (Email / WA)",
+    "btn_resend_update": "Send update",
+    "send_updated_quote_btn": "Send update",
+    "send_quote_btn": "Send quote",
+    "quote_update_sent_toast": "Update sent to the client",
+    "quote_sent_toast": "Quote sent to the client",
+    "mention_updated_short": "Quote updated",
+    "modified_manually": "Manually modified",
+    "modified_by_on": "by {{user}} on {{date}}",
+    "discount_notify_title": "Discount saved",
+    "discount_notify_msg": "Would you like to notify the client about the discount via WhatsApp / Email?",
+    "discount_notify_yes": "Yes, notify client",
+    "discount_notify_no": "No, later",
+    "discount_notify_sent": "Client notified successfully!",
+    "discount_notify_error": "Error notifying client.",
+    "email_err": "Error sending email.",
+    "email_prev_err": "Error previewing email.",
+    "geocode_failed": "Address could not be geocoded.",
+    "prices_modified_title": "Custom rates",
+    "prices_modified_desc": "Prices on this quote were manually modified.",
+    "prices_modified_info": "Manually adjusted rates",
+    "prices_modified_on": "on",
+    "recalculate": "Recalculate",
+    "recalc_error": "Error recalculating.",
+    "route_not_found": "Route not found."
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -3231,7 +3289,8 @@
     "calculator": "Calculator",
     "devis": "Online Quote",
     "manual": "Manually Added",
-    "we_r": "WE-R"
+    "we_r": "WE-R",
+    "partner": "Partner"
   },
   "overview": {
     "pending_quotes": "Waiting Quotes",
@@ -3324,7 +3383,50 @@
     "service_type_label": "Service",
     "add_isolation": "Add another insulation",
     "isolation_n": "Insulation {{n}}",
-    "chape_n": "Screed {{n}}"
+    "chape_n": "Screed {{n}}",
+    "step_prestations": "Services",
+    "eyebrow_step1": "Step 1 · Your project",
+    "eyebrow_step2": "Step 2 · Address",
+    "eyebrow_step3": "Step 3 · Date",
+    "eyebrow_step4": "Step 4 · Contact",
+    "eyebrow_step5": "Step 5 · Photos & summary",
+    "hero_title": "Which works would you like to carry out?",
+    "hero_intro": "Choose one or more services. You can request both screed and insulation in a single quote, even if the works are scheduled on different dates.",
+    "card_chape_desc": "Cement or liquid screed",
+    "card_iso_desc": "PUR or liquid EPS",
+    "both_hint_bold": "Need both?",
+    "both_hint_text": "Simply select both services. Each service will be configured separately.",
+    "config_chape_title": "Configuration – Screed",
+    "config_iso_title": "Configuration – Insulation",
+    "project_type_label": "Project type",
+    "surface_n": "Surface {{n}}",
+    "remove_surface": "Remove",
+    "fibres_included_label": "Fibres – always included",
+    "mesh_full": "Metal wire mesh",
+    "pur_card_title": "PUR Insulation",
+    "pur_card_desc": "Sprayed polyurethane foam",
+    "eps_liquide_title": "Liquid EPS Insulation",
+    "eps_liquide_desc": "Poured lightweight insulation with EPS beads",
+    "iso_poncage_note": "Sanding may be required depending on the heating system and site conditions.",
+    "footer_edit_note": "You can return to this step at any time to adjust your choices.",
+    "address_info_note": "The address allows us to locate your site and prepare your quote.",
+    "date_info_note": "The selected date is a preference and does not constitute a confirmed appointment.",
+    "summary_title": "Summary of your request",
+    "summary_chape": "Screed",
+    "summary_chape_opts": "Screed options",
+    "summary_iso": "Insulation",
+    "summary_iso_opts": "Insulation options",
+    "summary_site": "Site",
+    "summary_date": "Preferred date",
+    "summary_date_none": "Not specified",
+    "summary_contact": "Contact",
+    "summary_none": "None",
+    "err_select_service": "Please select Screed, Insulation, or both.",
+    "err_chape_required": "Please enter the surface area and thickness for each screed zone (min. 5 cm).",
+    "err_iso_type_required": "Please select PUR Insulation or Liquid EPS Insulation.",
+    "err_iso_required": "Please enter the surface area and thickness for each insulation zone.",
+    "hero_intro_short": "Select one or both services.",
+    "config_both_title": "Surfaces & options"
   },
   "planning": {
     "cannot_complete_future": "You cannot complete a future work order.",
@@ -3439,7 +3541,8 @@
     "reopen_order_title": "Reopen this job?",
     "reopen_order_confirm": "Are you sure you want to revert this job back to Confirmed status?",
     "reopen_day_title": "Reopen today's jobs?",
-    "reopen_day_confirm": "Are you sure you want to revert {{count}} completed job(s) back to Confirmed status?"
+    "reopen_day_confirm": "Are you sure you want to revert {{count}} completed job(s) back to Confirmed status?",
+    "cancel_order_success": "Work order cancelled."
   },
   "link": "link",
   "meta": "meta",
@@ -3809,7 +3912,9 @@
     "msg_login_admin": "Administrator logged in successfully",
     "msg_deleted_wo": "Work order/quote deleted",
     "msg_created_wo": "Work order/quote created",
-    "view_ip_map": "Vezi locația IP-ului pe hartă"
+    "view_ip_map": "Vezi locația IP-ului pe hartă",
+    "btn": "Price Audit",
+    "button_title": "Audit price calculations"
   },
   "emails": {
     "title": "Email Reports",
@@ -3894,7 +3999,7 @@
     "base": "Baza:",
     "previous": "Precedent:",
     "fullscreen": "Mărește harta (Ecran complet)",
-    "sand": "Nisip",
+    "sand": "Sand",
     "searching": "Se caută locația pe hartă...",
     "geo_error": "Adresa nu a putut fi localizată. Adaugă GPS manual în Șantiere."
   },
@@ -3902,7 +4007,8 @@
     "translation": "Translation",
     "no_translation": "No translation",
     "select_language": "Translation language",
-    "error_sending": "Error sending message."
+    "error_sending": "Error sending message.",
+    "add_attachment": "Add attachment"
   },
   "dynamic_island": {
     "tooltip": "Live Activity, Messages & Quotes",

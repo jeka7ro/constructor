@@ -319,7 +319,11 @@
     "open_file": "Ouvrir le fichier",
     "member_single": "lid",
     "enabled": "Ingeschakeld",
-    "disabled": "Uitgeschakeld"
+    "disabled": "Uitgeschakeld",
+    "missing": "Ontbreekt",
+    "sending": "Verzenden...",
+    "share": "Delen",
+    "error_file_upload": "Fout bij het uploaden van het bestand."
   },
   "users": {
     "delete_confirm_msg": "Weet je zeker dat je de gebruiker wilt verwijderen ",
@@ -1367,7 +1371,9 @@
     "close_chat_desc": "Le client ne pourra plus envoyer de messages.",
     "new_quotes": "Devize noi de la clienți",
     "notifications": "Notifications",
-    "see_all_messages": "Vezi toate mesajele"
+    "see_all_messages": "Vezi toate mesajele",
+    "address_update_error": "Fout bij het bijwerken van het adres.",
+    "error_reacting": "Fout bij het reageren."
   },
   "users_modal": {
     "role_required": "Selecteer een rol.",
@@ -1809,7 +1815,11 @@
       "route": "Route",
       "round_trip": "retour",
       "base_dist": "Distance Base",
-      "total_ht": "Totaal excl. BTW"
+      "total_ht": "Totaal excl. BTW",
+      "total_ttc": "Totaal incl. BTW",
+      "ttc_short": "incl. BTW",
+      "ht_short": "Excl.",
+      "vat_short": "BTW"
     },
     "location": {
       "no_address": "Geen adres",
@@ -1921,7 +1931,19 @@
       "discount_pur": "Remise PUR",
       "discount_eps": "Remise EPS",
       "discount_chape": "Remise Chape",
-      "transport": "Transport"
+      "transport": "Transport",
+      "download_pdf": "PDF downloaden",
+      "download_pdf_title": "PDF-bestand downloaden",
+      "tab_quote": "OFFERTE",
+      "tab_invoice": "FACTUUR",
+      "click_to_scroll_pdf": "Klik om in de PDF te scrollen",
+      "exit_pdf_mode": "PDF-modus verlaten",
+      "open_fullscreen": "Volledig scherm openen",
+      "calc_isolation": "Berekening Isolatie",
+      "calc_chape_isolation": "Berekening Chape & Isolatie",
+      "generating_pdf": "PDF genereren...",
+      "download_success": "PDF succesvol gedownload!",
+      "download_error": "Fout bij het downloaden van de PDF."
     },
     "top_cards": {
       "order": "Bestelling",
@@ -1998,7 +2020,8 @@
       "mesh_price": "Net /m²",
       "fiber_price": "Vezels /m²",
       "preview": "Voorbeeld geschatte totaal",
-      "discount_chape": "Remise Chape (%)"
+      "discount_chape": "Remise Chape (%)",
+      "note_prices": "Gewijzigde tarieven gelden alleen voor deze offerte."
     },
     "calc_edit_real": {
       "title": "Echte berekening bewerken",
@@ -2072,7 +2095,42 @@
       "chat": "Klantchat"
     },
     "reschedule_requested": "Verplaatsing aangevraagd",
-    "requested_date": "Gewenste datum:"
+    "requested_date": "Gewenste datum:",
+    "quote_modified_unsent": "Offerte gewijzigd — niet verzonden",
+    "quote_modified_unsent_tip": "Offerte werd gewijzigd en nog niet opnieuw naar de klant verzonden",
+    "quote_update_sent": "Wijziging verzonden",
+    "quote_update_sent_tip": "Wijziging naar de klant verzonden",
+    "resend_updated_title": "Bijgewerkte offerte opnieuw verzenden",
+    "send_quote_title": "Offerte naar klant verzenden",
+    "same_link_note": "Dezelfde publieke link + nieuwe PDF",
+    "mention_updated_toggle": "Vermeld « Offerte bijgewerkt »",
+    "whatsapp_pdf_fresh_hint": "Er wordt automatisch een nieuwe bijgewerkte PDF gegenereerd en bijgevoegd.",
+    "email_only_hint": "De klant ontvangt de bijgewerkte link per e-mail (met PDF-bijlage).",
+    "btn_send_quote_channels": "Verzenden (E-mail / WA)",
+    "btn_resend_update": "Wijziging verzenden",
+    "send_updated_quote_btn": "Wijziging verzenden",
+    "send_quote_btn": "Offerte verzenden",
+    "quote_update_sent_toast": "Wijziging verzonden naar de klant",
+    "quote_sent_toast": "Offerte verzonden naar de klant",
+    "mention_updated_short": "Offerte bijgewerkt",
+    "modified_manually": "Handmatig gewijzigd",
+    "modified_by_on": "door {{user}} op {{date}}",
+    "discount_notify_title": "Korting opgeslagen",
+    "discount_notify_msg": "Wilt u de klant op de hoogte brengen van de korting via WhatsApp / E-mail?",
+    "discount_notify_yes": "Ja, klant verwittigen",
+    "discount_notify_no": "Nee, later",
+    "discount_notify_sent": "Klant succesvol verwittigd!",
+    "discount_notify_error": "Fout bij het verwittigen van de klant.",
+    "email_err": "Fout bij het verzenden van de e-mail.",
+    "email_prev_err": "Fout bij het voorbeeld van de e-mail.",
+    "geocode_failed": "Adres niet gevonden op de kaart.",
+    "prices_modified_title": "Aangepaste tarieven",
+    "prices_modified_desc": "De prijzen van deze offerte zijn handmatig gewijzigd.",
+    "prices_modified_info": "Handmatig gewijzigde tarieven",
+    "prices_modified_on": "op",
+    "recalculate": "Herberekenen",
+    "recalc_error": "Fout bij herberekenen.",
+    "route_not_found": "Route niet gevonden."
   },
   "admin_dashboard": {
     "header_planning": {},
@@ -3047,7 +3105,8 @@
     "devis": "Online offerte",
     "manual": "Handmatig toegevoegd",
     "robaws": "Robaws",
-    "we_r": "WE-R"
+    "we_r": "WE-R",
+    "partner": "Partner"
   },
   "overview": {
     "pending_quotes": "Wachtende offertes",
@@ -3140,7 +3199,50 @@
     "service_type_label": "Dienst",
     "add_isolation": "Nog een isolatie toevoegen",
     "isolation_n": "Isolatie {{n}}",
-    "chape_n": "Chape {{n}}"
+    "chape_n": "Chape {{n}}",
+    "step_prestations": "Diensten",
+    "eyebrow_step1": "Stap 1 · Uw project",
+    "eyebrow_step2": "Stap 2 · Adres",
+    "eyebrow_step3": "Stap 3 · Datum",
+    "eyebrow_step4": "Stap 4 · Contact",
+    "eyebrow_step5": "Stap 5 · Foto's en overzicht",
+    "hero_title": "Welke werken wenst u uit te voeren?",
+    "hero_intro": "Kies een of meerdere diensten. U kunt chape en isolatie in één offerte aanvragen, ook al worden de werken op verschillende data uitgevoerd.",
+    "card_chape_desc": "Cement- of vloeichape",
+    "card_iso_desc": "PUR of vloeibare EPS",
+    "both_hint_bold": "Heeft u beide nodig?",
+    "both_hint_text": "Selecteer eenvoudig beide diensten. Elke dienst wordt afzonderlijk ingesteld.",
+    "config_chape_title": "Configuratie – Chape",
+    "config_iso_title": "Configuratie – Isolatie",
+    "project_type_label": "Projecttype",
+    "surface_n": "Oppervlakte {{n}}",
+    "remove_surface": "Verwijderen",
+    "fibres_included_label": "Vezels – altijd inbegrepen",
+    "mesh_full": "Wapeningsnet",
+    "pur_card_title": "PUR-isolatie",
+    "pur_card_desc": "Gespoten polyurethaanschuim",
+    "eps_liquide_title": "Vloeibare EPS-isolatie",
+    "eps_liquide_desc": "Lichtgewicht gegoten isolatie met EPS-korrels",
+    "iso_poncage_note": "Schuren kan nodig zijn afhankelijk van het verwarmingssysteem en de werfomstandigheden.",
+    "footer_edit_note": "U kunt altijd terugkeren naar deze stap om uw keuzes aan te passen.",
+    "address_info_note": "Met het adres kunnen wij de werf lokaliseren en uw offerte voorbereiden.",
+    "date_info_note": "De gekozen datum is een voorkeur en vormt nog geen definitieve afspraakbevestiging.",
+    "summary_title": "Overzicht van uw aanvraag",
+    "summary_chape": "Chape",
+    "summary_chape_opts": "Chape-opties",
+    "summary_iso": "Isolatie",
+    "summary_iso_opts": "Isolatie-opties",
+    "summary_site": "Werf",
+    "summary_date": "Gewenste datum",
+    "summary_date_none": "Niet opgegeven",
+    "summary_contact": "Contact",
+    "summary_none": "Geen",
+    "err_select_service": "Selecteer Chape, Isolatie of beide.",
+    "err_chape_required": "Vul de oppervlakte en dikte van elke chapezone in (min. 5 cm).",
+    "err_iso_type_required": "Selecteer PUR-isolatie of vloeibare EPS-isolatie.",
+    "err_iso_required": "Vul de oppervlakte en dikte van elke isolatiezone in.",
+    "hero_intro_short": "Selecteer een of beide diensten.",
+    "config_both_title": "Oppervlaktes & opties"
   },
   "planning": {
     "cannot_complete_future": "U kunt een toekomstige werkorder niet voltooien.",
@@ -3255,7 +3357,8 @@
     "reopen_order_title": "Deze werf heropenen?",
     "reopen_order_confirm": "Weet u zeker dat u deze werf opnieuw op Bevestigd wilt zetten?",
     "reopen_day_title": "Werven van deze dag heropenen?",
-    "reopen_day_confirm": "Weet u zeker dat u {{count}} voltooide werf/werven opnieuw op Bevestigd wilt zetten?"
+    "reopen_day_confirm": "Weet u zeker dat u {{count}} voltooide werf/werven opnieuw op Bevestigd wilt zetten?",
+    "cancel_order_success": "Opdracht geannuleerd."
   },
   "link": "link",
   "meta": "meta",
@@ -3780,7 +3883,9 @@
     "msg_login_admin": "Beheerder succesvol ingelogd",
     "msg_deleted_wo": "Werkbon/Offerte verwijderd",
     "msg_created_wo": "Werkbon/Offerte aangemaakt",
-    "view_ip_map": "Vezi locația IP-ului pe hartă"
+    "view_ip_map": "Vezi locația IP-ului pe hartă",
+    "btn": "Prijsaudit",
+    "button_title": "Prijsberekeningen controleren"
   },
   "emails": {
     "title": "E-mailrapporten",
@@ -3865,7 +3970,7 @@
     "base": "Baza:",
     "previous": "Precedent:",
     "fullscreen": "Mărește harta (Ecran complet)",
-    "sand": "Nisip",
+    "sand": "Zand",
     "searching": "Se caută locația pe hartă...",
     "geo_error": "Adresa nu a putut fi localizată. Adaugă GPS manual în Șantiere."
   },
@@ -3873,7 +3978,8 @@
     "translation": "Vertaling",
     "no_translation": "Zonder vertaling",
     "select_language": "Vertaaltaal (naar klant)",
-    "error_sending": "Fout bij het verzenden van het bericht."
+    "error_sending": "Fout bij het verzenden van het bericht.",
+    "add_attachment": "Bijlage toevoegen"
   },
   "dynamic_island": {
     "tooltip": "Live activiteit, Berichten & Offertes",

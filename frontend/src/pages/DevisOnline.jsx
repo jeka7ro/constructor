@@ -1,37 +1,47 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Building2, User, Loader2, CheckCircle2, HardHat, FileText, ChevronRight, Home, Layers, Grid3x3, ShieldCheck, ChevronLeft, Search, Camera, Trash2, Sun, Thermometer, Wind, Paintbrush, Shield, Ruler, Globe } from 'lucide-react';
+import {
+    Loader2, CheckCircle2, FileText, ChevronRight, ChevronLeft,
+    Search, Camera, Trash2, ShieldCheck, Check, Home, HardHat,
+    Layers, Grid3x3, Thermometer, Wind, Ruler, Paintbrush, Shield
+} from 'lucide-react';
 import axios from 'axios';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import AddressAutocomplete from '../components/AddressAutocomplete';
-import { calculatePurPrice, getPurOptionPrice } from '../utils/purPricing';
 
 const publicApi = axios.create({ baseURL: '/api/public/devis_online' });
 
 const TOTAL_STEPS = 5;
 
+const PHOTOS = {
+    chape: '/devis/chape.jpg',
+    isolation: '/devis/isolation-pur.jpg',
+    pur: '/devis/isolation-pur.jpg',
+    eps: '/devis/isolation-eps-liquide.jpg',
+};
 
 export default function DevisOnline() {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
-    const location = useLocation();
 
     const [loading, setLoading] = useState(true);
     const [config, setConfig] = useState(null);
     const [availableDates, setAvailableDates] = useState({});
     const [step, setStep] = useState(1);
+    const [step1Phase, setStep1Phase] = useState('select'); // 'select' | 'config'
 
-    // Always scroll cleanly to top whenever switching steps (prevents Step 2 Address appearing off-screen in empty whitespace)
+    // Always scroll cleanly to top whenever switching steps or sub-steps
     useEffect(() => {
         if (typeof window !== 'undefined') {
-            window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-            if (document.documentElement) document.documentElement.scrollTop = 0;
-            if (document.body) document.body.scrollTop = 0;
+            window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
         }
-    }, [step]);
+    }, [step, step1Phase]);
+
     const [photos, setPhotos] = useState([]);
     const [formData, setFormData] = useState({
-        service_category: 'chape', // 'chape' | 'isolation' — chosen from Step 1 so Chape and Isolation are separate quotes
+        include_chape: false,
+        include_isolation: false,
+        iso_type: '', // 'pur' | 'eps'
         client_type: 'fizica',
         client_first_name: '',
         client_last_name: '',
@@ -41,30 +51,34 @@ export default function DevisOnline() {
         client_phone: '',
         client_address: '',
         client_language: i18n.language || 'fr',
-        work_type: 'new',
+        work_type: 'new', // 'new' | 'repair'
         site_address: '',
-        
-        // ── Multiple Surfaces ──
+
+        // Multiple Chape Surfaces
         surfaces: [{ id: '1', label: 'Chape', surface: '', thickness: '', has_foil: false, has_mesh: false, has_duramint: true }],
-        isolations: [{ id: 'iso-1', type: 'pur', surface: '', thickness: '', isolation_pur_aspiration: false, isolation_pur_niveller: false, isolation_pur_poncage: false, isolation_pur_protection: false }],
-        
-        // Legacy
-        surface: '',
-        thickness: '',
+
+        // Multiple Isolation Surfaces
+        isolations: [{ id: 'iso-1', surface: '', thickness: '' }],
+
+        // Chape global options (+ optional partial m², capped at total Chape surface)
         has_foil: false,
         has_mesh: false,
         has_duramint: true,
-        approximate_date: '',
-        honeypot: '',
-        // Isolation
-        needs_isolation: false,
-        isolation_type: '',
-        isolation_surface: '',
-        isolation_thickness: '',
+        foil_surface: '',
+        mesh_surface: '',
+
+        // PUR global options (+ optional partial m², capped at total PUR surface)
         isolation_pur_aspiration: false,
         isolation_pur_niveller: false,
         isolation_pur_poncage: false,
-        isolation_pur_protection: false
+        isolation_pur_protection: false,
+        pur_aspiration_surface: '',
+        pur_niveller_surface: '',
+        pur_poncage_surface: '',
+        pur_protection_surface: '',
+
+        approximate_date: '',
+        honeypot: '',
     });
 
     const [isSearchingVies, setIsSearchingVies] = useState(false);
@@ -74,8 +88,6 @@ export default function DevisOnline() {
     const [error, setError] = useState('');
     const [errorField, setErrorField] = useState('');
 
-
-
     useEffect(() => {
         const urlParams = new URLSearchParams(window.location.search);
         const langParam = urlParams.get('lang');
@@ -83,7 +95,6 @@ export default function DevisOnline() {
             i18n.changeLanguage(langParam);
             setFormData(p => ({ ...p, client_language: langParam }));
         } else {
-            // DevisOnline is client-facing: always default to French
             i18n.changeLanguage('fr');
             setFormData(p => ({ ...p, client_language: 'fr' }));
         }
@@ -124,22 +135,136 @@ export default function DevisOnline() {
                 setFormData(p => ({
                     ...p,
                     client_company_name: res.data.name || p.client_company_name,
-                    client_address: res.data.address || p.client_address
+                    client_address: res.data.address || p.client_address,
                 }));
                 if (errorField === 'client_company_vat') {
                     setErrorField('');
                     setError('');
                 }
             } else {
-                // Non-blocking notice so client can still type company name manually
-                setViesLookupNotice(t('clients.vies_not_found_optional', "Numéro non trouvé dans la BCE — vous pouvez saisir le nom de l'entreprise manuellement."));
+                setViesLookupNotice(
+                    t('clients.vies_not_found_optional', "Numéro non trouvé dans la BCE — vous pouvez saisir le nom de l'entreprise manuellement.")
+                );
             }
         } catch (err) {
             console.error('BCE/VIES Error:', err);
-            setViesLookupNotice(t('clients.vies_not_found_optional', "Recherche BCE indisponible — vous pouvez saisir le nom de l'entreprise manuellement."));
+            setViesLookupNotice(
+                t('clients.vies_not_found_optional', "Recherche BCE indisponible — vous pouvez saisir le nom de l'entreprise manuellement.")
+            );
         } finally {
             setIsSearchingVies(false);
         }
+    };
+
+    const validateStep1 = () => {
+        setError('');
+        setErrorField('');
+
+        if (!formData.include_chape && !formData.include_isolation) {
+            setError(t('calculator.err_select_service', 'Veuillez sélectionner Chape, Isolation ou les deux.'));
+            return false;
+        }
+
+        if (formData.include_chape) {
+            for (let i = 0; i < formData.surfaces.length; i++) {
+                const s = formData.surfaces[i];
+                if (!s.surface || parseFloat(s.surface) <= 0) {
+                    setErrorField(`surface_${i}`);
+                    setError(t('calculator.err_chape_required', 'Veuillez compléter la surface et l’épaisseur de chaque zone de chape (min. 5 cm).'));
+                    return false;
+                }
+                if (!s.thickness || parseFloat(s.thickness) < 5) {
+                    setErrorField(`thickness_${i}`);
+                    setError(t('errors.thickness_min', "L'épaisseur minimale pour la chape est de 5 cm."));
+                    return false;
+                }
+            }
+        }
+
+        if (formData.include_isolation) {
+            if (!formData.iso_type) {
+                setErrorField('iso_type');
+                setError(t('calculator.err_iso_type_required', 'Veuillez sélectionner Isolation PUR ou Isolation EPS liquide.'));
+                return false;
+            }
+            for (let i = 0; i < formData.isolations.length; i++) {
+                const iso = formData.isolations[i];
+                if (!iso.surface || parseFloat(iso.surface) <= 0) {
+                    setErrorField(`iso_surface_${i}`);
+                    setError(t('calculator.err_iso_required', 'Veuillez compléter la surface et l’épaisseur de chaque zone d’isolation.'));
+                    return false;
+                }
+                if (!iso.thickness || parseFloat(iso.thickness) <= 0) {
+                    setErrorField(`iso_thickness_${i}`);
+                    setError(t('calculator.err_iso_required', 'Veuillez compléter la surface et l’épaisseur de chaque zone d’isolation.'));
+                    return false;
+                }
+                if (formData.iso_type === 'pur' && parseFloat(iso.thickness) > 20) {
+                    setErrorField(`iso_thickness_${i}`);
+                    setError(t('errors.pur_max_thickness', "L'épaisseur maximale pour l'isolation PUR est de 20 cm."));
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    };
+
+    const sumAreas = (list) => (list || []).reduce((acc, item) => acc + (parseFloat(item?.surface) || 0), 0);
+    const totalChapeSurface = sumAreas(formData.surfaces);
+    const totalIsoSurface = sumAreas(formData.isolations);
+
+    // Sync/clamp active option surfaces whenever zone surfaces change
+    const syncOptionSurfaces = (prev, keys, oldTotal, newTotal) => {
+        const updates = {};
+        keys.forEach(({ flag, surf, mandatory }) => {
+            if (!prev[flag] && !mandatory) return;
+            const curVal = parseFloat(prev[surf]);
+            if (newTotal <= 0) {
+                updates[surf] = '';
+            } else if (isNaN(curVal) || prev[surf] === '' || Math.abs(curVal - oldTotal) < 0.01 || curVal > newTotal) {
+                updates[surf] = String(Number(newTotal.toFixed(2)));
+            }
+        });
+        return updates;
+    };
+
+    const CHAPE_OPT_KEYS = [
+        { flag: 'has_foil', surf: 'foil_surface' },
+        { flag: 'has_mesh', surf: 'mesh_surface' },
+    ];
+    const PUR_OPT_KEYS = [
+        { flag: 'isolation_pur_aspiration', surf: 'pur_aspiration_surface', mandatory: Boolean(config?.pricing?.is_pur_aspiration_mandatory) },
+        { flag: 'isolation_pur_niveller', surf: 'pur_niveller_surface', mandatory: Boolean(config?.pricing?.is_pur_niveller_mandatory) },
+        { flag: 'isolation_pur_poncage', surf: 'pur_poncage_surface', mandatory: Boolean(config?.pricing?.is_pur_poncage_mandatory) },
+        { flag: 'isolation_pur_protection', surf: 'pur_protection_surface', mandatory: Boolean(config?.pricing?.is_pur_protection_mandatory) },
+    ];
+
+    const resolveEffectiveOptQty = (rawVal, totalArea) => {
+        const n = parseFloat(rawVal);
+        if (!isNaN(n) && n > 0) return totalArea > 0 ? Math.min(totalArea, n) : n;
+        return totalArea;
+    };
+
+    // Allocate a chosen total option m² across multiple zones so total billed === exact chosen m²
+    const allocateOptionAcrossZones = (zones, enabled, rawOptVal) => {
+        if (!enabled) return zones.map(() => ({ on: false, qty: null }));
+        const totalArea = zones.reduce((s, z) => s + (parseFloat(z.surface) || 0), 0);
+        const targetQty = resolveEffectiveOptQty(rawOptVal, totalArea);
+        if (targetQty <= 0) return zones.map(() => ({ on: false, qty: null }));
+        // Full surface: apply to every zone cleanly (null = 100% of each zone)
+        if (Math.abs(targetQty - totalArea) < 0.01) {
+            return zones.map(() => ({ on: true, qty: null }));
+        }
+        let remaining = targetQty;
+        return zones.map((z) => {
+            const zArea = parseFloat(z.surface) || 0;
+            if (remaining <= 0.001 || zArea <= 0) return { on: false, qty: null };
+            const alloc = Math.min(zArea, remaining);
+            remaining = Math.max(0, remaining - alloc);
+            const rounded = Number(alloc.toFixed(2));
+            return { on: true, qty: Math.abs(rounded - zArea) < 0.01 ? null : rounded };
+        });
     };
 
     const handleSubmit = async (e) => {
@@ -147,74 +272,107 @@ export default function DevisOnline() {
         if (submitting) return;
         setError('');
         if (formData.honeypot || formData.b_name) return;
-        const isIsolationOnly = formData.service_category === 'isolation';
-        const activeSurfaces = isIsolationOnly ? [] : (formData.surfaces || []);
-        const activeIsolations = isIsolationOnly ? (formData.isolations || []) : [];
-        const totalSurface = activeSurfaces.reduce((sum, s) => sum + (parseFloat(s.surface) || 0), 0);
-        const totalIsoSurface = activeIsolations.reduce((sum, i) => sum + (parseFloat(i.surface) || 0), 0);
-        if (!isIsolationOnly && totalSurface <= 0) {
-            setError(t('workorders.surface_required', 'La surface est obligatoire.'));
+
+        const hasChape = Boolean(formData.include_chape);
+        const hasIsolation = Boolean(formData.include_isolation);
+        const activeSurfaces = hasChape ? (formData.surfaces || []).filter(s => parseFloat(s.surface) > 0) : [];
+        const activeIsolations = hasIsolation ? (formData.isolations || []).filter(i => parseFloat(i.surface) > 0) : [];
+
+        if (activeSurfaces.length === 0 && activeIsolations.length === 0) {
+            setError(t('calculator.err_select_service', 'Veuillez sélectionner Chape, Isolation ou les deux.'));
             return;
         }
-        if (isIsolationOnly && totalIsoSurface <= 0) {
-            setError(t('workorders.surface_required', 'La surface est obligatoire.'));
-            return;
-        }
+
         setSubmitting(true);
         try {
             const domain = window.location.hostname;
             const urlSource = new URLSearchParams(window.location.search).get('source');
             const chosenLang = i18n.language || formData.client_language || 'fr';
+
+            const foilAlloc = allocateOptionAcrossZones(activeSurfaces, Boolean(formData.has_foil), formData.foil_surface);
+            const meshAlloc = allocateOptionAcrossZones(activeSurfaces, Boolean(formData.has_mesh), formData.mesh_surface);
+
             const labeledSurfaces = activeSurfaces.map((s, idx) => ({
-                ...s,
-                label: activeSurfaces.length > 1 ? `Chape ${idx + 1}` : 'Chape'
+                id: s.id,
+                label: activeSurfaces.length > 1 ? `Chape ${idx + 1}` : 'Chape',
+                surface: parseFloat(s.surface) || 0,
+                thickness: parseFloat(s.thickness) || 5,
+                has_foil: foilAlloc[idx].on,
+                has_mesh: meshAlloc[idx].on,
+                has_duramint: true,
+                foil_surface: foilAlloc[idx].qty,
+                mesh_surface: meshAlloc[idx].qty,
             }));
+
+            const isoType = formData.iso_type || 'pur';
+            const purAsp = Boolean(formData.isolation_pur_aspiration || config?.pricing?.is_pur_aspiration_mandatory);
+            const purNiv = Boolean(formData.isolation_pur_niveller || config?.pricing?.is_pur_niveller_mandatory);
+            const purPon = Boolean(formData.isolation_pur_poncage || config?.pricing?.is_pur_poncage_mandatory);
+            const purPro = Boolean(formData.isolation_pur_protection || config?.pricing?.is_pur_protection_mandatory);
+
+            const aspAlloc = allocateOptionAcrossZones(activeIsolations, isoType === 'pur' && purAsp, formData.pur_aspiration_surface);
+            const nivAlloc = allocateOptionAcrossZones(activeIsolations, isoType === 'pur' && purNiv, formData.pur_niveller_surface);
+            const ponAlloc = allocateOptionAcrossZones(activeIsolations, isoType === 'pur' && purPon, formData.pur_poncage_surface);
+            const proAlloc = allocateOptionAcrossZones(activeIsolations, isoType === 'pur' && purPro, formData.pur_protection_surface);
+
             const labeledIsolations = activeIsolations.map((iso, idx) => {
-                const sameType = activeIsolations.filter(i => i.type === iso.type);
-                let lbl = iso.type === 'pur' ? 'Isolation PUR' : (iso.type === 'eps' ? 'Isolation EPS' : 'Isolation');
-                if (sameType.length > 1) {
-                    const typeIdx = activeIsolations.filter((i, iIdx) => i.type === iso.type && iIdx <= idx).length;
-                    lbl = `${lbl} ${typeIdx}`;
-                } else if (activeIsolations.length > 1) {
-                    lbl = `${lbl} ${idx + 1}`;
-                }
+                const baseLbl = isoType === 'pur' ? 'Isolation PUR' : 'Isolation EPS';
+                const lbl = activeIsolations.length > 1 ? `${baseLbl} ${idx + 1}` : baseLbl;
                 return {
-                    ...iso,
+                    id: iso.id,
                     label: lbl,
-                    ...(iso.type === 'pur' ? {
-                        isolation_pur_aspiration: Boolean(iso.isolation_pur_aspiration || config?.pricing?.is_pur_aspiration_mandatory),
-                        isolation_pur_niveller: Boolean(iso.isolation_pur_niveller || config?.pricing?.is_pur_niveller_mandatory),
-                        isolation_pur_poncage: Boolean(iso.isolation_pur_poncage || config?.pricing?.is_pur_poncage_mandatory),
-                        isolation_pur_protection: Boolean(iso.isolation_pur_protection || config?.pricing?.is_pur_protection_mandatory),
-                    } : {})
+                    type: isoType,
+                    surface: parseFloat(iso.surface) || 0,
+                    thickness: parseFloat(iso.thickness) || (isoType === 'pur' ? 3 : 5),
+                    isolation_pur_aspiration: isoType === 'pur' ? aspAlloc[idx].on : false,
+                    isolation_pur_niveller: isoType === 'pur' ? nivAlloc[idx].on : false,
+                    isolation_pur_poncage: isoType === 'pur' ? ponAlloc[idx].on : false,
+                    isolation_pur_protection: isoType === 'pur' ? proAlloc[idx].on : false,
+                    pur_aspiration_surface: isoType === 'pur' ? aspAlloc[idx].qty : null,
+                    pur_niveller_surface: isoType === 'pur' ? nivAlloc[idx].qty : null,
+                    pur_poncage_surface: isoType === 'pur' ? ponAlloc[idx].qty : null,
+                    pur_protection_surface: isoType === 'pur' ? proAlloc[idx].qty : null,
                 };
             });
-            const submitData = { 
-                ...formData, 
-                surfaces: labeledSurfaces,
-                isolations: labeledIsolations,
-                surface: isIsolationOnly ? 0 : (parseFloat(labeledSurfaces[0]?.surface) || 0),
-                thickness: isIsolationOnly ? 0 : (parseFloat(labeledSurfaces[0]?.thickness) || 0),
-                needs_isolation: isIsolationOnly,
+
+            const submitData = {
+                client_type: formData.client_type,
+                client_first_name: formData.client_first_name,
+                client_last_name: formData.client_last_name,
+                client_company_name: formData.client_type === 'juridica' ? formData.client_company_name : null,
+                client_company_vat: formData.client_type === 'juridica' ? formData.client_company_vat : null,
+                client_email: formData.client_email,
+                client_phone: formData.client_phone,
+                client_address: formData.client_address || null,
                 client_language: chosenLang,
                 language: chosenLang,
                 lang: chosenLang,
-                domain, 
-                is_iframe: false, 
-                source: urlSource 
+                work_type: formData.work_type,
+                site_address: formData.site_address,
+                approximate_date: formData.approximate_date || null,
+                honeypot: formData.honeypot || '',
+                surfaces: labeledSurfaces,
+                isolations: labeledIsolations,
+                surface: labeledSurfaces[0]?.surface || 0,
+                thickness: labeledSurfaces[0]?.thickness || 0,
+                has_foil: hasChape ? Boolean(formData.has_foil) : false,
+                has_mesh: hasChape ? Boolean(formData.has_mesh) : false,
+                has_duramint: hasChape,
+                needs_isolation: labeledIsolations.length > 0,
+                ...(labeledIsolations.length > 0 ? {
+                    isolation_type: isoType,
+                    isolation_surface: labeledIsolations[0].surface,
+                    isolation_thickness: labeledIsolations[0].thickness,
+                    isolation_pur_aspiration: isoType === 'pur' ? purAsp : false,
+                    isolation_pur_niveller: isoType === 'pur' ? purNiv : false,
+                    isolation_pur_poncage: isoType === 'pur' ? purPon : false,
+                    isolation_pur_protection: isoType === 'pur' ? purPro : false,
+                } : {}),
+                domain,
+                is_iframe: false,
+                source: urlSource,
             };
-            // Remove fields not expected by backend
-            delete submitData.b_name;
-            // Clean up isolation data: convert empty strings to null for float fields
-            if (!submitData.needs_isolation) {
-                delete submitData.isolation_type;
-                delete submitData.isolation_surface;
-                delete submitData.isolation_thickness;
-            } else {
-                if (submitData.isolation_surface === '') submitData.isolation_surface = null;
-                if (submitData.isolation_thickness === '') submitData.isolation_thickness = null;
-                if (submitData.isolation_type === '') submitData.isolation_type = null;
-            }
+
             const res = await publicApi.post('/submit', submitData);
             if (res.data.token) {
                 if (photos.length > 0) {
@@ -222,9 +380,11 @@ export default function DevisOnline() {
                         const fd = new FormData();
                         photos.forEach(f => fd.append('files', f));
                         await axios.post(`/api/public/work-orders/${res.data.token}/documents`, fd, {
-                            headers: { 'Content-Type': 'multipart/form-data' }
+                            headers: { 'Content-Type': 'multipart/form-data' },
                         });
-                    } catch (err) { console.error('Failed to upload photos', err); }
+                    } catch (err) {
+                        console.error('Failed to upload photos', err);
+                    }
                 }
                 navigate(`/public/proforma/${res.data.token}?lang=${chosenLang}`);
             }
@@ -243,92 +403,47 @@ export default function DevisOnline() {
         }
     };
 
-    const calculateEstimatedPrice = () => {
-        if (!config?.pricing) return 0;
-        const p = config.pricing;
-        const isIsolationOnly = formData.service_category === 'isolation';
-
-        let total = 0;
-
-        if (!isIsolationOnly) {
-            const surfaces = (formData.surfaces || []).filter(s => parseFloat(s.surface || 0) > 0);
-            const totalSurface = surfaces.reduce((sum, s) => sum + parseFloat(s.surface || 0), 0);
-            if (totalSurface <= 0) return 0;
-
-            const baseLargeThresh = parseFloat(p.base_large_threshold_sqm || 250);
-            const baseRate = totalSurface > baseLargeThresh ? parseFloat(p.base_price_sqm_large || p.base_price_sqm || 12.5) : parseFloat(p.base_price_sqm || 12.5);
-
-            const stdThick = parseFloat(p.standard_thickness_cm || 5);
-            const extraThresh = parseFloat(p.extra_thickness_large_threshold_sqm || baseLargeThresh);
-            const extraPrice = totalSurface > extraThresh ? parseFloat(p.extra_thickness_price_per_cm_large || p.extra_thickness_price_per_cm || 1.25) : parseFloat(p.extra_thickness_price_per_cm || 1.25);
-
-            const fiberThresh = parseFloat(p.fiber_large_threshold_sqm || 200);
-            const fiberRate = totalSurface > fiberThresh ? parseFloat(p.fiber_price_sqm_large || 2.0) : parseFloat(p.fiber_price_sqm || 2.5);
-
-            let baseCost = 0;
-            let extraCost = 0;
-            let foil = 0;
-            let mesh = 0;
-            let fiber = 0;
-
-            surfaces.forEach(s => {
-                const sArea = parseFloat(s.surface || 0);
-                const sThick = parseFloat(s.thickness || 5);
-
-                baseCost += baseRate * sArea;
-                extraCost += Math.max(0, sThick - stdThick) * extraPrice * sArea;
-                if (s.has_foil || formData.has_foil) foil += parseFloat(p.plastic_foil_price_sqm || 1.2) * sArea;
-                if (s.has_mesh || formData.has_mesh) mesh += parseFloat(p.metal_mesh_price_sqm || 2.5) * sArea;
-                if (s.has_duramint !== false) fiber += fiberRate * sArea;
-            });
-
-            let hiddenExtra = 0;
-            if (p.surface_thresholds && totalSurface > 0) {
-                p.surface_thresholds.forEach((thresh, idx) => {
-                    const minS = parseFloat(thresh.min_sqm || 0);
-                    const nextTier = p.surface_thresholds[idx + 1];
-                    const maxS = nextTier && parseFloat(nextTier.min_sqm) > parseFloat(thresh.max_sqm || 0)
-                        ? parseFloat(nextTier.min_sqm) - 0.0001
-                        : parseFloat(thresh.max_sqm || 999999);
-                    if (totalSurface >= minS && totalSurface <= maxS) hiddenExtra += parseFloat(thresh.extra_charge || 0);
-                });
-            }
-
-            total = baseCost + extraCost + foil + mesh + fiber + hiddenExtra;
-        } else {
-            const isolations = (formData.isolations || []).filter(i => parseFloat(i.surface || 0) > 0 && i.type);
-            if (isolations.length === 0) return 0;
-
-            isolations.forEach(iso => {
-                const iArea = parseFloat(iso.surface || 0);
-                const iThick = parseFloat(iso.thickness || 3);
-                if (iso.type === 'pur') {
-                    const purCalc = calculatePurPrice(iArea, iThick, p);
-                    let isoCost = purCalc.total;
-
-                    if (iso.isolation_pur_aspiration || p.is_pur_aspiration_mandatory) isoCost += getPurOptionPrice(p, 'pur_opt_aspiration') * iArea;
-                    if (iso.isolation_pur_niveller || p.is_pur_niveller_mandatory) isoCost += getPurOptionPrice(p, 'pur_opt_niveller') * iArea;
-                    if (iso.isolation_pur_poncage || p.is_pur_poncage_mandatory) isoCost += getPurOptionPrice(p, 'pur_opt_poncage') * iArea;
-                    if (iso.isolation_pur_protection || p.is_pur_protection_mandatory) isoCost += getPurOptionPrice(p, 'pur_opt_protection') * iArea;
-                    total += isoCost;
-                } else if (iso.type === 'eps') {
-                    const volM3 = (iArea * iThick) / 100.0;
-                    let epsRate = 240.0;
-                    if (Array.isArray(p.eps_volume_thresholds) && p.eps_volume_thresholds.length > 0) {
-                        const matched = p.eps_volume_thresholds.find(t => volM3 >= parseFloat(t.min_m3 || 0) && volM3 <= parseFloat(t.max_m3 || 999999));
-                        if (matched && matched.price_per_m3) epsRate = parseFloat(matched.price_per_m3);
-                    }
-                    total += volM3 * epsRate;
-                }
-            });
-        }
-
-        let vatRate = 21;
-        if (formData.client_type === 'juridica') vatRate = p.vat_legal_entity ?? 0;
-        else vatRate = formData.work_type === 'repair' ? (p.vat_physical_repair ?? 6) : (p.vat_physical_new ?? 21);
-
-        return total * (1 + vatRate / 100);
-    };
+    const renderProjectTypeSelector = () => (
+        <div>
+            <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889] mb-2">
+                {t('calculator.project_type_label', 'Type de projet')}
+            </label>
+            <div
+                role="tablist"
+                aria-label={t('calculator.project_type_label', 'Type de projet')}
+                className="flex bg-[#f0f2f4] rounded-[28px] p-1 gap-1"
+            >
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={formData.work_type === 'new'}
+                    onClick={() => setFormData(p => ({ ...p, work_type: 'new' }))}
+                    className={`flex-[1.35] sm:flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 sm:px-3 rounded-[24px] text-[11.5px] sm:text-[13px] font-bold transition-all cursor-pointer min-w-0 ${
+                        formData.work_type === 'new'
+                            ? 'bg-white text-[#171b28] shadow-[0_1px_5px_rgba(0,0,0,0.08)]'
+                            : 'text-[#626d7a] hover:text-[#171b28]'
+                    }`}
+                >
+                    <Home className={`hidden sm:block w-4 h-4 shrink-0 ${formData.work_type === 'new' ? 'text-[#d5a500]' : 'text-[#8a94a2]'}`} />
+                    <span className="whitespace-nowrap">{t('calculator.newBuild', 'Nouvelle construction')}</span>
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={formData.work_type === 'repair'}
+                    onClick={() => setFormData(p => ({ ...p, work_type: 'repair' }))}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 sm:px-3 rounded-[24px] text-[11.5px] sm:text-[13px] font-bold transition-all cursor-pointer min-w-0 ${
+                        formData.work_type === 'repair'
+                            ? 'bg-white text-[#171b28] shadow-[0_1px_5px_rgba(0,0,0,0.08)]'
+                            : 'text-[#626d7a] hover:text-[#171b28]'
+                    }`}
+                >
+                    <HardHat className={`hidden sm:block w-4 h-4 shrink-0 ${formData.work_type === 'repair' ? 'text-[#d5a500]' : 'text-[#8a94a2]'}`} />
+                    <span className="whitespace-nowrap">{t('calculator.renovation', 'Rénovation')}</span>
+                </button>
+            </div>
+        </div>
+    );
 
     const renderCalendar = () => {
         const today = new Date();
@@ -345,10 +460,11 @@ export default function DevisOnline() {
         const weekdays = i18n.language === 'nl' ? ['Ma', 'Di', 'Wo', 'Do', 'Vr', 'Za', 'Zo'] :
                          i18n.language === 'en' ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] :
                          ['Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa', 'Di'];
+
         const header = weekdays.map(wd => (
-            <div key={wd} className="text-center text-xs font-bold text-slate-400 py-1">{wd}</div>
+            <div key={wd} className="text-center text-[11px] font-bold text-[#87909c] py-1.5">{wd}</div>
         ));
-        for (let i = 0; i < offset; i++) days.push(<div key={`blank-${i}`} className="p-1" />);
+        for (let i = 0; i < offset; i++) days.push(<div key={`blank-${i}`} />);
         for (let i = 1; i <= daysInMonth; i++) {
             const d = new Date(year, month, i);
             const dStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -357,70 +473,128 @@ export default function DevisOnline() {
             const load = availableDates[dStr] || 0;
             const isGreen = load < 3 && (d.getDate() % 5 !== 0);
             const isUnavailable = isPast || isSunday || !isGreen;
+            const isSelected = formData.approximate_date === dStr;
             days.push(
                 <button
-                    key={dStr} type="button" disabled={isUnavailable}
-                    onClick={() => setFormData({ ...formData, approximate_date: dStr })}
-                    className={`aspect-square rounded-lg flex flex-col items-center justify-center transition-all relative border ${
-                        formData.approximate_date === dStr
-                            ? 'bg-blue-600 text-white shadow-md font-bold border-blue-600 ring-2 ring-blue-200'
+                    key={dStr}
+                    type="button"
+                    disabled={isUnavailable}
+                    onClick={() => setFormData(p => ({ ...p, approximate_date: dStr }))}
+                    className={`min-h-[40px] rounded-[9px] flex flex-col items-center justify-center transition-all border text-sm tabular-nums ${
+                        isSelected
+                            ? 'bg-[#fff2b9] border-[#eeb900] text-[#171b28] font-extrabold shadow-xs ring-2 ring-[#eeb900]/30'
                             : isPast || isSunday
-                                ? 'bg-slate-100 text-slate-300 border-slate-200 cursor-not-allowed'
+                                ? 'bg-[#f6f7f8] text-[#171b28]/30 border-transparent cursor-not-allowed'
                                 : isGreen
-                                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200 font-medium'
-                                    : 'bg-red-50 text-red-300 border-red-200 cursor-not-allowed opacity-70'
+                                    ? 'bg-[#effaf5] hover:bg-[#dff4ea] text-[#18724c] border-transparent font-semibold cursor-pointer'
+                                    : 'bg-rose-50/70 text-rose-300 border-transparent cursor-not-allowed opacity-70'
                     }`}
                 >
-                    <span className="text-sm">{i}</span>
+                    <span>{i}</span>
                     {!isPast && !isSunday && (
-                        <div className={`w-1 h-1 rounded-full mt-0.5 ${isGreen ? 'bg-emerald-400' : 'bg-red-300'}`} />
+                        <span className={`w-1 h-1 rounded-full mt-0.5 ${isSelected ? 'bg-[#171b28]' : isGreen ? 'bg-[#249b68]' : 'bg-rose-300'}`} />
                     )}
                 </button>
             );
         }
         const monthName = new Date(year, month, 1).toLocaleDateString(i18n.language, { month: 'long', year: 'numeric' });
         return (
-            <div className="bg-white p-3 sm:p-4 rounded-2xl border-2 border-slate-100 shadow-sm max-w-sm mx-auto">
+            <div className="bg-white border border-[#e5e7eb] rounded-[14px] p-4 max-w-[420px] mx-auto">
                 <div className="flex items-center justify-between mb-3">
-                    <button type="button" onClick={() => setCalendarMonthOffset(p => Math.max(0, p - 1))}
+                    <button
+                        type="button"
+                        onClick={() => setCalendarMonthOffset(p => Math.max(0, p - 1))}
                         disabled={calendarMonthOffset === 0}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg disabled:opacity-30">
-                        <ChevronLeft className="w-5 h-5" />
+                        aria-label={t('calculator.back', 'Retour')}
+                        className="w-8 h-8 rounded-full border border-[#e5e7eb] bg-white hover:bg-[#f6f7f8] text-[#171b28] flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                    >
+                        <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <h3 className="text-sm sm:text-base font-bold text-slate-800 capitalize">{monthName}</h3>
-                    <button type="button" onClick={() => setCalendarMonthOffset(p => Math.min(12, p + 1))}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg">
-                        <ChevronRight className="w-5 h-5" />
+                    <h3 className="text-[15px] font-extrabold text-[#171b28] capitalize">{monthName}</h3>
+                    <button
+                        type="button"
+                        onClick={() => setCalendarMonthOffset(p => Math.min(12, p + 1))}
+                        aria-label={t('calculator.continue', 'Continuer')}
+                        className="w-8 h-8 rounded-full border border-[#e5e7eb] bg-white hover:bg-[#f6f7f8] text-[#171b28] flex items-center justify-center cursor-pointer"
+                    >
+                        <ChevronRight className="w-4 h-4" />
                     </button>
                 </div>
-                <div className="grid grid-cols-7 gap-1">{header}{days}</div>
+                <div className="grid grid-cols-7 gap-1.5 text-center">{header}{days}</div>
             </div>
         );
     };
 
-    if (loading) return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50">
-            <Loader2 className="w-8 h-8 animate-spin text-yellow-500" />
-        </div>
-    );
+    if (loading) {
+        return (
+            <div className="min-h-screen flex items-center justify-center bg-[#f2f2f4]">
+                <Loader2 className="w-8 h-8 animate-spin text-[#eeb900]" />
+            </div>
+        );
+    }
 
-    const estTotal = calculateEstimatedPrice();
+    const stepLabels = [
+        t('calculator.step_prestations', 'Prestations'),
+        t('calculator.step_address', 'Adresse'),
+        t('calculator.step_date', 'Date'),
+        t('calculator.step_contact', 'Contact'),
+        t('calculator.step_photos', 'Photos'),
+    ];
+
+    const fmtOptWithSurf = (label, rawVal, totalArea) => {
+        const eff = resolveEffectiveOptQty(rawVal, totalArea);
+        if (totalArea > 0 && eff > 0 && Math.abs(eff - totalArea) >= 0.01) {
+            return `${label} (${eff} m²)`;
+        }
+        return label;
+    };
+
+    const chapeOptionsSummary = [
+        formData.has_foil ? fmtOptWithSurf(t('calculator.foil', 'Film plastique'), formData.foil_surface, totalChapeSurface) : '',
+        formData.has_mesh ? fmtOptWithSurf(t('calculator.mesh_full', 'Treillis métallique'), formData.mesh_surface, totalChapeSurface) : '',
+        t('calculator.fibres_included_label', 'Fibres – toujours inclus'),
+    ].filter(Boolean).join(', ');
+
+    const isoOptionsSummary = formData.iso_type === 'pur'
+        ? [
+            (formData.isolation_pur_aspiration || config?.pricing?.is_pur_aspiration_mandatory)
+                ? fmtOptWithSurf(t('calculator.pur_aspiration', 'Aspiration'), formData.pur_aspiration_surface, totalIsoSurface) : '',
+            (formData.isolation_pur_niveller || config?.pricing?.is_pur_niveller_mandatory)
+                ? fmtOptWithSurf(t('calculator.pur_niveller', 'Nivellement au laser'), formData.pur_niveller_surface, totalIsoSurface) : '',
+            (formData.isolation_pur_poncage || config?.pricing?.is_pur_poncage_mandatory)
+                ? fmtOptWithSurf(t('calculator.pur_poncage', 'Ponçage de la mousse'), formData.pur_poncage_surface, totalIsoSurface) : '',
+            (formData.isolation_pur_protection || config?.pricing?.is_pur_protection_mandatory)
+                ? fmtOptWithSurf(t('calculator.pur_protection', 'Protection au-dessus de 1 m'), formData.pur_protection_surface, totalIsoSurface) : '',
+        ].filter(Boolean).join(', ')
+        : '';
 
     return (
-        <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+        <div className="min-h-screen bg-[#f2f2f4] text-[#171b28] flex flex-col font-sans">
             {/* ── HEADER ── */}
-            <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-sm py-2.5 px-3 sm:py-3 sm:px-6">
-                <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+            <header className="sticky top-0 z-40 h-[58px] sm:h-[68px] w-full bg-white border-b border-[#e8e8eb] px-3.5 sm:px-6 flex items-center">
+                <div className="w-full max-w-[1060px] mx-auto flex items-center justify-between gap-3">
                     <img
                         src="https://cdn.prod.website-files.com/67efee5e09c6da428d8d176a/67f784844af92f795caaeedb_Davide%20Chape%20-Logo.svg"
-                        alt="Davide Chape" className="h-6 sm:h-8 object-contain"
+                        alt="Davide Chape"
+                        className="h-6 sm:h-8 object-contain"
                     />
-                    <div className="flex items-center gap-1 sm:gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200/60 shadow-inner">
-                        <Globe className="w-3.5 h-3.5 text-slate-500 ml-1 hidden xs:block" />
+                    <div className="flex items-center gap-1 bg-[#f2f3f5] rounded-[22px] p-1">
                         {['fr', 'nl', 'en'].map(lang => (
-                            <button key={lang} onClick={() => handleLanguageChange(lang)}
-                                className={`flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-black rounded-lg transition-all ${i18n.language === lang ? 'bg-white shadow-sm text-slate-900 border border-slate-200/80' : 'text-slate-500 hover:text-slate-800'}`}>
-                                <img src={`https://flagcdn.com/w20/${lang === 'en' ? 'gb' : lang}.png`} alt={lang} className="w-4 h-[11px] sm:w-[18px] sm:h-[13px] object-cover shadow-sm rounded-sm" />
+                            <button
+                                key={lang}
+                                type="button"
+                                onClick={() => handleLanguageChange(lang)}
+                                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-extrabold rounded-[18px] transition-all cursor-pointer ${
+                                    i18n.language === lang
+                                        ? 'bg-white text-[#171b28] shadow-[0_1px_4px_rgba(0,0,0,0.08)]'
+                                        : 'text-[#69717e] hover:text-[#171b28]'
+                                }`}
+                            >
+                                <img
+                                    src={`https://flagcdn.com/w20/${lang === 'en' ? 'gb' : lang}.png`}
+                                    alt={lang.toUpperCase()}
+                                    className="w-4 h-[11px] object-cover rounded-[2px] shadow-2xs"
+                                />
                                 <span>{lang.toUpperCase()}</span>
                             </button>
                         ))}
@@ -428,765 +602,1298 @@ export default function DevisOnline() {
                 </div>
             </header>
 
-            <main className="flex-1 w-full max-w-xl mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-start mt-2 sm:mt-4">
+            {/* ── MAIN CONTAINER (780px matching mockup) ── */}
+            <main className="flex-1 w-full max-w-[780px] mx-auto px-3 sm:px-[18px] pt-5 sm:pt-9 pb-12">
 
-                {/* ── STEP INDICATOR ── */}
-                <div className="mb-8 px-1">
-                    <div className="flex items-start justify-between relative">
-                        <div className="absolute top-3 left-0 right-0 h-0.5 bg-slate-200 z-0" />
-                        <div className="absolute top-3 left-0 h-0.5 bg-yellow-400 z-0 transition-all duration-500"
-                            style={{ width: `${((step - 1) / (TOTAL_STEPS - 1)) * 100}%` }} />
-                        {[
-                            t('calculator.step_details', 'Détails'),
-                            t('calculator.step_address', 'Adresse'),
-                            t('calculator.step_date', 'Date'),
-                            t('calculator.step_contact', 'Contact'),
-                            t('calculator.step_photos', 'Photos')
-                        ].map((label, idx) => {
-                            const s = idx + 1;
-                            const isDone = s < step;
-                            const isActive = s === step;
-                            return (
-                                <div key={s} className="flex flex-col items-center z-10 gap-1.5">
-                                    <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black border-2 transition-all duration-300 ${
-                                        isDone ? 'bg-yellow-400 border-yellow-400 text-slate-900'
-                                        : isActive ? 'bg-white border-yellow-400 text-yellow-500 shadow shadow-yellow-200'
-                                        : 'bg-white border-slate-200 text-slate-300'
-                                    }`}>
-                                        {isDone ? '' : s}
-                                    </div>
-                                    <span className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wide whitespace-nowrap ${
-                                        isActive ? 'text-slate-700' : isDone ? 'text-yellow-500' : 'text-slate-300'
-                                    }`}>{label}</span>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* ── CARD ── */}
-                <div className="w-full bg-white border border-slate-100 p-5 sm:p-8 rounded-2xl shadow-lg flex flex-col">
-                    {error && (
-                        <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl text-sm font-medium">
-                            {error}
-                        </div>
-                    )}
-
-                    <form onSubmit={handleSubmit} className="space-y-5 flex-1 flex flex-col">
-                        {/* honeypot */}
-                        <input type="text" name="b_name" value={formData.b_name || ''} onChange={e => setFormData({ ...formData, b_name: e.target.value })} style={{ display: 'none' }} tabIndex="-1" autoComplete="off" />
-
-                        {/* ═════════════════════════════════════════════════════════════ */}
-                        {/* ÉTAPE 1 — CHOIX DU SERVICE : CHAPE OU ISOLATION (SÉPARÉS)     */}
-                        {/* ═════════════════════════════════════════════════════════════ */}
-                        {step === 1 && (
-                            <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-5">
-                                <div>
-                                    <h1 className="text-2xl sm:text-3xl font-extrabold mb-1 text-slate-900 tracking-tight">
-                                        {formData.service_category === 'isolation'
-                                            ? t('calculator.isolation_title', 'Isolation (PUR / EPS)')
-                                            : t('calculator.chape_title', 'Chape')}
-                                    </h1>
-                                    <p className="text-slate-500 text-sm sm:text-base">
-                                        {t('calculator.choose_service_sub', 'La chape et l’isolation étant exécutées à des dates différentes, choisissez la prestation pour ce devis.')}
-                                    </p>
-                                </div>
-
-                                {/* Apple HIG Segmented Control (segmented-controls.md: equal-width text segments, no redundant introductory label) */}
-                                <div
-                                    role="tablist"
-                                    aria-label={t('calculator.service_type_label', 'Prestation')}
-                                    className="grid grid-cols-2 p-1 bg-slate-200/75 rounded-full border border-slate-200/80 shadow-inner"
+                {/* ── 5-STEP PROGRESS BAR ── */}
+                <nav aria-label="Progression" className="grid grid-cols-5 max-w-[680px] mx-auto mb-5 sm:mb-6 relative">
+                    <div className="absolute left-[10%] right-[10%] top-[13px] h-[2px] bg-[#e1e4e8] z-0" />
+                    <div
+                        className="absolute left-[10%] top-[13px] h-[2px] bg-[#eeb900] z-0 transition-all duration-300"
+                        style={{ width: `${((step - 1) / (TOTAL_STEPS - 1)) * 80}%` }}
+                    />
+                    {stepLabels.map((label, idx) => {
+                        const s = idx + 1;
+                        const isDone = s < step;
+                        const isActive = s === step;
+                        return (
+                            <div
+                                key={s}
+                                className={`relative z-10 text-center text-[8.5px] sm:text-[10px] font-extrabold uppercase tracking-[0.04em] sm:tracking-[0.07em] ${
+                                    isActive ? 'text-[#171b28]' : isDone ? 'text-[#b18a00]' : 'text-[#b0b6bf]'
+                                }`}
+                            >
+                                <span
+                                    className={`w-[26px] h-[26px] sm:w-[27px] sm:h-[27px] mx-auto mb-1.5 rounded-full border-2 flex items-center justify-center text-[11px] sm:text-[12px] font-extrabold transition-all tabular-nums ${
+                                        isDone || isActive
+                                            ? 'border-[#eeb900] bg-[#eeb900] text-[#171b28]'
+                                            : 'border-[#e1e4e8] bg-white text-[#b0b6bf]'
+                                    }`}
                                 >
-                                    <button
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={formData.service_category !== 'isolation'}
-                                        onClick={() => {
-                                            setError('');
-                                            setErrorField('');
-                                            setFormData(p => ({ ...p, service_category: 'chape', needs_isolation: false }));
-                                        }}
-                                        className={`py-2.5 px-4 rounded-full text-sm font-semibold transition-all ${
-                                            formData.service_category !== 'isolation'
-                                                ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.10)]'
-                                                : 'text-slate-600 hover:text-slate-900'
-                                        }`}
-                                    >
-                                        {t('calculator.chape_title', 'Chape')}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={formData.service_category === 'isolation'}
-                                        onClick={() => {
-                                            setError('');
-                                            setErrorField('');
-                                            setFormData(p => ({
-                                                ...p,
-                                                service_category: 'isolation',
-                                                needs_isolation: true,
-                                                isolations: p.isolations?.length > 0
-                                                    ? p.isolations
-                                                    : [{ id: Date.now().toString(), type: 'pur', surface: '', thickness: '', isolation_pur_aspiration: false, isolation_pur_niveller: false, isolation_pur_poncage: false, isolation_pur_protection: false }]
-                                            }));
-                                        }}
-                                        className={`py-2.5 px-4 rounded-full text-sm font-semibold transition-all ${
-                                            formData.service_category === 'isolation'
-                                                ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.10)]'
-                                                : 'text-slate-600 hover:text-slate-900'
-                                        }`}
-                                    >
-                                        {t('calculator.isolation_title', 'Isolation (PUR / EPS)')}
-                                    </button>
-                                </div>
+                                    {isDone ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : s}
+                                </span>
+                                <span className="block truncate px-0.5">{label}</span>
+                            </div>
+                        );
+                    })}
+                </nav>
 
-                                {/* Type de travail — Apple HIG Segmented Control (identique à Chape / Isolation) */}
-                                <div>
-                                    <label className="block text-[11px] font-bold text-slate-500 mb-2 uppercase tracking-wider">
-                                        {t('calculator.workType', 'Type de travail')}
+                {/* ── WHITE PANEL CARD ── */}
+                <div className="w-full bg-white border border-[#edf0f3] rounded-[20px] p-4 sm:p-6 shadow-[0_12px_35px_rgba(26,43,68,0.06)]">
+                    <form onSubmit={handleSubmit} noValidate>
+                        {/* Honeypot */}
+                        <input
+                            type="text"
+                            name="b_name"
+                            value={formData.b_name || ''}
+                            onChange={e => setFormData(p => ({ ...p, b_name: e.target.value }))}
+                            style={{ display: 'none' }}
+                            tabIndex="-1"
+                            autoComplete="off"
+                        />
+
+                        {/* ═════════════════════════════════════════════════════════════ */}
+                        {/* ÉTAPE 1A — CHOIX DES PRESTATIONS (CHAPE, ISOLATION OU DEUX)   */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
+                        {step === 1 && step1Phase === 'select' && (
+                            <div className="animate-in fade-in duration-200">
+                                <p className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#7a8494] mb-1.5">
+                                    {t('calculator.eyebrow_step1', 'Étape 1 · Votre projet')}
+                                </p>
+                                <h1 className="text-[21px] sm:text-[26px] font-extrabold leading-[1.2] tracking-[-0.03em] text-[#171b28] mb-1.5">
+                                    {t('calculator.hero_title', 'Quels travaux souhaitez-vous réaliser ?')}
+                                </h1>
+                                <p className="text-[13.5px] sm:text-[14.5px] text-[#737b88] mb-4 sm:mb-5">
+                                    {t('calculator.hero_intro_short', 'Sélectionnez une ou les deux prestations.')}
+                                </p>
+
+                                {/* Service Choice Photo Cards (Multi-Select) */}
+                                <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
+                                    {/* CHAPE CARD */}
+                                    <label
+                                        className={`relative flex flex-col items-center text-center rounded-[14px] cursor-pointer transition-all min-w-0 select-none ${
+                                            formData.include_chape
+                                                ? 'border-2 border-[#eeb900] bg-[#fffaf0] p-2.5 sm:p-[13.5px] pb-3 sm:pb-[15.5px]'
+                                                : 'border-[1.5px] border-[#e5e7eb] bg-white hover:border-[#eeb900] p-[10.5px] sm:p-[14px] pb-[12.5px] sm:pb-[16px]'
+                                        }`}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={formData.include_chape}
+                                            onChange={e => {
+                                                setError('');
+                                                setErrorField('');
+                                                setFormData(p => ({ ...p, include_chape: e.target.checked }));
+                                            }}
+                                            className="sr-only"
+                                        />
+                                        <span
+                                            className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 w-[22px] h-[22px] rounded-[6px] border-[1.5px] flex items-center justify-center transition-colors ${
+                                                formData.include_chape
+                                                    ? 'bg-[#eeb900] border-[#eeb900] text-[#171b28]'
+                                                    : 'bg-white/90 border-[#b8c1cc] text-transparent'
+                                            }`}
+                                        >
+                                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                        </span>
+                                        <img
+                                            src={PHOTOS.chape}
+                                            alt={t('calculator.chape_title', 'Chape')}
+                                            className="w-full h-[108px] sm:h-[155px] object-cover object-center rounded-[10px] mb-2 sm:mb-2.5"
+                                        />
+                                        <strong className="inline-flex items-center justify-center gap-1.5 text-[16px] sm:text-[18px] font-extrabold text-[#171b28] leading-tight">
+                                            <Layers className="w-4 h-4 text-[#d5a500] shrink-0" />
+                                            <span>{t('calculator.chape_title', 'Chape')}</span>
+                                        </strong>
+                                        <small className="block text-[11.5px] sm:text-[12px] text-[#737b88] mt-0.5 sm:mt-1 leading-snug">
+                                            {t('calculator.card_chape_desc', 'Chape ciment ou liquide')}
+                                        </small>
                                     </label>
-                                    <div
-                                        role="tablist"
-                                        aria-label={t('calculator.workType', 'Type de travail')}
-                                        className="grid grid-cols-2 p-1 bg-slate-200/75 rounded-full border border-slate-200/80 shadow-inner"
+
+                                    {/* ISOLATION CARD */}
+                                    <label
+                                        className={`relative flex flex-col items-center text-center rounded-[14px] cursor-pointer transition-all min-w-0 select-none ${
+                                            formData.include_isolation
+                                                ? 'border-2 border-[#eeb900] bg-[#fffaf0] p-2.5 sm:p-[13.5px] pb-3 sm:pb-[15.5px]'
+                                                : 'border-[1.5px] border-[#e5e7eb] bg-white hover:border-[#eeb900] p-[10.5px] sm:p-[14px] pb-[12.5px] sm:pb-[16px]'
+                                        }`}
                                     >
-                                        <button
-                                            type="button"
-                                            role="tab"
-                                            aria-selected={formData.work_type === 'new'}
-                                            onClick={() => setFormData({ ...formData, work_type: 'new' })}
-                                            className={`py-2.5 px-3 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${
-                                                formData.work_type === 'new'
-                                                    ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.10)]'
-                                                    : 'text-slate-600 hover:text-slate-900'
+                                        <input
+                                            type="checkbox"
+                                            checked={formData.include_isolation}
+                                            onChange={e => {
+                                                setError('');
+                                                setErrorField('');
+                                                setFormData(p => ({ ...p, include_isolation: e.target.checked }));
+                                            }}
+                                            className="sr-only"
+                                        />
+                                        <span
+                                            className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 w-[22px] h-[22px] rounded-[6px] border-[1.5px] flex items-center justify-center transition-colors ${
+                                                formData.include_isolation
+                                                    ? 'bg-[#eeb900] border-[#eeb900] text-[#171b28]'
+                                                    : 'bg-white/90 border-[#b8c1cc] text-transparent'
                                             }`}
                                         >
-                                            <Home className={`w-4 h-4 shrink-0 ${formData.work_type === 'new' ? 'text-yellow-500' : 'text-slate-400'}`} />
-                                            <span className="truncate">{t('calculator.newBuild', 'Nouvelle Construction')}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            role="tab"
-                                            aria-selected={formData.work_type === 'repair'}
-                                            onClick={() => setFormData({ ...formData, work_type: 'repair' })}
-                                            className={`py-2.5 px-3 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 sm:gap-2 ${
-                                                formData.work_type === 'repair'
-                                                    ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.10)]'
-                                                    : 'text-slate-600 hover:text-slate-900'
-                                            }`}
-                                        >
-                                            <HardHat className={`w-4 h-4 shrink-0 ${formData.work_type === 'repair' ? 'text-yellow-500' : 'text-slate-400'}`} />
-                                            <span className="truncate">{t('calculator.renovation', 'Rénovation')}</span>
-                                        </button>
-                                    </div>
+                                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                        </span>
+                                        <img
+                                            src={PHOTOS.isolation}
+                                            alt={t('calculator.isolation_title', 'Isolation')}
+                                            className="w-full h-[108px] sm:h-[155px] object-cover object-center rounded-[10px] mb-2 sm:mb-2.5"
+                                        />
+                                        <strong className="inline-flex items-center justify-center gap-1.5 text-[16px] sm:text-[18px] font-extrabold text-[#171b28] leading-tight">
+                                            <Thermometer className="w-4 h-4 text-[#d5a500] shrink-0" />
+                                            <span>{t('calculator.isolation_title', 'Isolation')}</span>
+                                        </strong>
+                                        <small className="block text-[11.5px] sm:text-[12px] text-[#737b88] mt-0.5 sm:mt-1 leading-snug">
+                                            {t('calculator.card_iso_desc', 'PUR ou EPS liquide')}
+                                        </small>
+                                    </label>
                                 </div>
 
-                                {/* ── BRANCH A: CHAPE ONLY ── */}
-                                {formData.service_category !== 'isolation' && (
-                                    <>
-                                        {/* Surfaces List */}
-                                        <div className="space-y-4">
-                                            {(formData.surfaces || []).map((s, index) => (
-                                                <div key={s.id || index} className="p-3 border border-slate-200 rounded-xl bg-slate-50/50">
-                                                    {formData.surfaces.length > 1 && (
-                                                        <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-200/60">
-                                                            <span className="text-[11px] font-extrabold uppercase tracking-wide text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-md">
-                                                                {t('calculator.chape_n', 'Chape {{n}}', { n: index + 1 })}
-                                                            </span>
-                                                        </div>
-                                                    )}
-                                                    <div className="flex items-end gap-3">
-                                                        <div className="flex-1">
-                                                            <label className={`block text-[10px] font-bold mb-1 uppercase tracking-wider ${errorField === `surface_${index}` ? 'text-red-500' : 'text-slate-500'}`}>{t('calculator.surface', 'Surface (m²)')}</label>
-                                                            <input type="number" min="1" placeholder="120"
-                                                                value={s.surface} onChange={e => {
-                                                                    const newSurfaces = [...formData.surfaces];
-                                                                    newSurfaces[index].surface = e.target.value;
-                                                                    setFormData({ ...formData, surfaces: newSurfaces });
-                                                                    if (errorField === `surface_${index}`) { setErrorField(''); setError(''); }
-                                                                }}
-                                                                className={`w-full bg-white border-2 rounded-xl px-3 py-2 text-sm focus:outline-none focus:bg-white transition-all ${errorField === `surface_${index}` ? 'border-red-400 text-red-600 focus:border-red-500 bg-red-50/30' : 'border-slate-100 focus:border-yellow-400'}`} />
-                                                        </div>
-                                                        <div className="flex-1">
-                                                            <label className={`block text-[10px] font-bold mb-1 uppercase tracking-wider ${errorField === `thickness_${index}` ? 'text-red-500' : 'text-slate-500'}`}>{t('calculator.thickness', 'Épaisseur (cm)')}</label>
-                                                            <input type="number" min="5" step="0.5" placeholder="5"
-                                                                value={s.thickness} onChange={e => {
-                                                                    const newSurfaces = [...formData.surfaces];
-                                                                    newSurfaces[index].thickness = e.target.value;
-                                                                    setFormData({ ...formData, surfaces: newSurfaces });
-                                                                    if (errorField === `thickness_${index}`) { setErrorField(''); setError(''); }
-                                                                }}
-                                                                className={`w-full bg-white border-2 rounded-xl px-3 py-2 text-sm focus:outline-none focus:bg-white transition-all ${errorField === `thickness_${index}` ? 'border-red-400 text-red-600 focus:border-red-500 bg-red-50/30' : 'border-slate-100 focus:border-yellow-400'}`} />
-                                                        </div>
+                                {error && (
+                                    <div className="mt-4 px-3.5 py-2.5 rounded-[9px] bg-[#fff1f0] border border-[#ffd1ce] text-[#b42318] text-[13px] font-medium">
+                                        {error}
+                                    </div>
+                                )}
+
+                                <div className="mt-5 flex justify-end">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (!formData.include_chape && !formData.include_isolation) {
+                                                setError(t('calculator.err_select_service', 'Veuillez sélectionner Chape, Isolation ou les deux.'));
+                                                return;
+                                            }
+                                            setError('');
+                                            setErrorField('');
+                                            setStep1Phase('config');
+                                        }}
+                                        className="w-full sm:w-auto min-w-[165px] px-6 py-3 rounded-[28px] bg-[#eeb900] hover:bg-[#d5a500] text-[#171b28] text-[14.5px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <span>{t('calculator.continue', 'Continuer')}</span>
+                                        <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* ═════════════════════════════════════════════════════════════ */}
+                        {/* ÉTAPE 1B — SURFACES & OPTIONS DES PRESTATIONS SÉLECTIONNÉES   */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
+                        {step === 1 && step1Phase === 'config' && (
+                            <div className="animate-in fade-in duration-200">
+                                <p className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#7a8494] mb-1">
+                                    {t('calculator.eyebrow_step1', 'Étape 1 · Votre projet')}
+                                </p>
+                                <h1 className="text-[21px] sm:text-[26px] font-extrabold leading-[1.2] tracking-[-0.03em] text-[#171b28] mb-1">
+                                    {formData.include_chape && formData.include_isolation
+                                        ? t('calculator.config_both_title', 'Surfaces & options')
+                                        : formData.include_chape
+                                            ? t('calculator.config_chape_title', 'Configuration – Chape')
+                                            : t('calculator.config_iso_title', 'Configuration – Isolation')}
+                                </h1>
+
+                                {/* ── CONFIGURATION – CHAPE ── */}
+                                {formData.include_chape && (
+                                    <section className="mt-3 border border-[#e5e7eb] rounded-[14px] p-3 sm:p-4 space-y-3 animate-in fade-in duration-200">
+                                        {formData.include_isolation && (
+                                            <div className="flex items-center justify-between gap-2.5">
+                                                <h2 className="text-[17px] sm:text-[18px] font-extrabold text-[#171b28] m-0">
+                                                    {t('calculator.config_chape_title', 'Configuration – Chape')}
+                                                </h2>
+                                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#8a6900] bg-[#fff5cc] px-2.5 py-1 rounded-[20px] shrink-0">
+                                                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                                                    <span>{t('calculator.chape_title', 'Chape')}</span>
+                                                </span>
+                                            </div>
+                                        )}
+
+                                        {renderProjectTypeSelector()}
+
+                                        {/* Multiple Chape Surfaces */}
+                                        <div className="space-y-2">
+                                            {(formData.surfaces || []).map((s, idx) => (
+                                                <div key={s.id || idx} className="border border-[#edf0f3] rounded-[11px] p-2.5 sm:p-3 bg-white">
+                                                    <div className="flex items-center justify-between mb-1.5">
+                                                        <span className="font-bold text-[12.5px] text-[#171b28]">
+                                                            {t('calculator.surface_n', 'Surface {{n}}', { n: idx + 1 })}
+                                                        </span>
                                                         {formData.surfaces.length > 1 && (
-                                                            <button type="button" onClick={() => {
-                                                                const newSurfaces = formData.surfaces.filter((_, i) => i !== index);
-                                                                setFormData({ ...formData, surfaces: newSurfaces });
-                                                            }} className="h-[40px] px-3 bg-red-50 text-red-500 hover:text-white hover:bg-red-500 rounded-xl transition-colors border border-red-100 flex items-center justify-center">
-                                                                <Trash2 className="w-4 h-4" />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setFormData(p => {
+                                                                        const oldT = sumAreas(p.surfaces);
+                                                                        const nextS = p.surfaces.filter((_, i) => i !== idx);
+                                                                        const newT = sumAreas(nextS);
+                                                                        return {
+                                                                            ...p,
+                                                                            surfaces: nextS,
+                                                                            ...syncOptionSurfaces(p, CHAPE_OPT_KEYS, oldT, newT),
+                                                                        };
+                                                                    });
+                                                                }}
+                                                                className="inline-flex items-center gap-1 bg-[#f6f6f7] hover:bg-rose-50 text-[#69717e] hover:text-rose-600 rounded-[8px] px-2 py-0.5 text-xs font-semibold transition-colors cursor-pointer"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                                <span>{t('calculator.remove_surface', 'Supprimer')}</span>
                                                             </button>
                                                         )}
                                                     </div>
+                                                    <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                                                        <div className="min-w-0">
+                                                            <label className={`block text-[11px] font-extrabold uppercase tracking-[0.055em] mb-1.5 ${errorField === `surface_${idx}` ? 'text-[#b42318]' : 'text-[#6d7889]'}`}>
+                                                                {t('calculator.surface', 'Surface (m²)')} *
+                                                            </label>
+                                                            <input
+                                                                type="number"
+                                                                min="1"
+                                                                step="0.1"
+                                                                placeholder="Ex. 120"
+                                                                value={s.surface}
+                                                                onChange={e => {
+                                                                    const val = e.target.value;
+                                                                    setFormData(p => {
+                                                                        const oldT = sumAreas(p.surfaces);
+                                                                        const next = p.surfaces.map((item, i) =>
+                                                                            i === idx ? { ...item, surface: val } : item
+                                                                        );
+                                                                        const newT = sumAreas(next);
+                                                                        return {
+                                                                            ...p,
+                                                                            surfaces: next,
+                                                                            ...syncOptionSurfaces(p, CHAPE_OPT_KEYS, oldT, newT),
+                                                                        };
+                                                                    });
+                                                                    if (errorField === `surface_${idx}`) { setErrorField(''); setError(''); }
+                                                                }}
+                                                                className={`w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900] transition-all tabular-nums ${
+                                                                    errorField === `surface_${idx}` ? 'border-[#b42318] bg-[#fff1f0]/40' : 'border-[#e5e7eb]'
+                                                                }`}
+                                                            />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <label className={`block text-[11px] font-extrabold uppercase tracking-[0.055em] mb-1.5 ${errorField === `thickness_${idx}` ? 'text-[#b42318]' : 'text-[#6d7889]'}`}>
+                                                                {t('calculator.thickness', 'Épaisseur (cm)')} *
+                                                            </label>
+                                                            <input
+                                                                type="number"
+                                                                min="5"
+                                                                step="0.5"
+                                                                placeholder="Ex. 6"
+                                                                value={s.thickness}
+                                                                onChange={e => {
+                                                                    const next = formData.surfaces.map((item, i) =>
+                                                                        i === idx ? { ...item, thickness: e.target.value } : item
+                                                                    );
+                                                                    setFormData(p => ({ ...p, surfaces: next }));
+                                                                    if (errorField === `thickness_${idx}`) { setErrorField(''); setError(''); }
+                                                                }}
+                                                                className={`w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900] transition-all tabular-nums ${
+                                                                    errorField === `thickness_${idx}` ? 'border-[#b42318] bg-[#fff1f0]/40' : 'border-[#e5e7eb]'
+                                                                }`}
+                                                            />
+                                                        </div>
+                                                    </div>
                                                 </div>
                                             ))}
-                                            
-                                            <button type="button" onClick={() => {
-                                                setFormData({
-                                                    ...formData,
-                                                    surfaces: [...formData.surfaces, { id: Date.now().toString(), label: '', surface: '', thickness: '', has_foil: formData.has_foil, has_mesh: formData.has_mesh, has_duramint: true }]
-                                                });
-                                            }} className="w-full border-2 border-dashed border-slate-200 text-slate-500 hover:text-yellow-600 hover:border-yellow-400 hover:bg-yellow-50 py-3 rounded-xl font-bold transition-all text-sm flex items-center justify-center gap-2">
+
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setFormData(p => ({
+                                                        ...p,
+                                                        surfaces: [
+                                                            ...p.surfaces,
+                                                            { id: String(Date.now()), label: '', surface: '', thickness: '', has_foil: p.has_foil, has_mesh: p.has_mesh, has_duramint: true },
+                                                        ],
+                                                    }));
+                                                }}
+                                                className="w-full border border-dashed border-[#cbd1d9] hover:border-[#eeb900] hover:bg-[#fffaf0] bg-white rounded-[10px] py-2.5 px-3 text-[13.5px] font-bold text-[#586474] hover:text-[#171b28] transition-colors cursor-pointer"
+                                            >
                                                 + {t('calculator.add_surface', 'Ajouter une autre surface')}
                                             </button>
                                         </div>
 
-                                        {/* Global Options */}
-                                        <div className="space-y-2 mt-4 p-4 border border-slate-200 rounded-xl bg-slate-50/50">
-                                            <label className="block text-[11px] font-bold text-slate-500 mb-1 uppercase tracking-wider">{t('calculator.options', 'Options')}</label>
-                                            <label className={`flex items-center justify-between p-3 rounded-xl border-2 cursor-pointer transition-all ${formData.has_foil ? 'border-yellow-400 bg-yellow-50/50' : 'border-slate-100 bg-white hover:border-yellow-200'}`}>
-                                                <div className="flex items-center gap-3">
-                                                    <Layers className={`w-5 h-5 ${formData.has_foil ? 'text-yellow-600' : 'text-slate-400'}`} />
-                                                    <span className="font-bold text-sm text-slate-900">{t('calculator.foil', 'Film plastique')}</span>
-                                                </div>
-                                                <input type="checkbox" checked={formData.has_foil} onChange={e => {
-                                                    const checked = e.target.checked;
-                                                    setFormData(p => ({
-                                                        ...p,
-                                                        has_foil: checked,
-                                                        surfaces: (p.surfaces || []).map(s => ({ ...s, has_foil: checked }))
-                                                    }));
-                                                }} className="w-4 h-4 accent-yellow-400" />
-                                            </label>
-                                            <label className={`flex items-center justify-between p-3 rounded-xl border-2 cursor-pointer transition-all ${formData.has_mesh ? 'border-yellow-400 bg-yellow-50/50' : 'border-slate-100 bg-white hover:border-yellow-200'}`}>
-                                                <div className="flex items-center gap-3">
-                                                    <Grid3x3 className={`w-5 h-5 ${formData.has_mesh ? 'text-yellow-600' : 'text-slate-400'}`} />
-                                                    <span className="font-bold text-sm text-slate-900">{t('calculator.mesh', 'Treillis')}</span>
-                                                </div>
-                                                <input type="checkbox" checked={formData.has_mesh} onChange={e => {
-                                                    const checked = e.target.checked;
-                                                    setFormData(p => ({
-                                                        ...p,
-                                                        has_mesh: checked,
-                                                        surfaces: (p.surfaces || []).map(s => ({ ...s, has_mesh: checked }))
-                                                    }));
-                                                }} className="w-4 h-4 accent-yellow-400" />
-                                            </label>
-                                            <label className={`flex items-center justify-between p-3 rounded-xl border-2 transition-all border-yellow-400 bg-yellow-50/50 opacity-80 cursor-not-allowed`} title={t('calculator.duramint_always_included', 'Toujours inclus')}>
-                                                <div className="flex items-center gap-3">
-                                                    <Layers className={`w-5 h-5 text-yellow-600`} />
-                                                    <div className="flex flex-col">
-                                                        <span className="font-bold text-sm text-slate-900">{t('calculator.duramint', 'Fibre')}</span>
-                                                        <span className="text-[10px] text-yellow-700">{t('calculator.always_included', 'Toujours inclus')}</span>
+                                        {/* Chape Options — All 3 on 1 clean row on desktop (with adjustable partial m² <= totalChapeSurface) */}
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5">
+                                            {[
+                                                { key: 'has_foil', surfKey: 'foil_surface', label: t('calculator.foil', 'Film plastique'), Icon: Layers },
+                                                { key: 'has_mesh', surfKey: 'mesh_surface', label: t('calculator.mesh_full', 'Treillis métallique'), Icon: Grid3x3 },
+                                            ].map(opt => {
+                                                const checked = Boolean(formData[opt.key]);
+                                                const OptIcon = opt.Icon;
+                                                return (
+                                                    <div
+                                                        key={opt.key}
+                                                        className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-[9px] border text-[12.5px] transition-colors min-w-0 ${
+                                                            checked ? 'bg-[#fffaf0] border-[#eeb900] text-[#171b28] font-semibold' : 'bg-white border-[#e5e7eb] text-[#3e4959] hover:border-[#eeb900]/70'
+                                                        }`}
+                                                    >
+                                                        <label className="flex items-center gap-1.5 cursor-pointer flex-1 min-w-0">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={checked}
+                                                                onChange={e => {
+                                                                    const nextChecked = e.target.checked;
+                                                                    setFormData(p => {
+                                                                        const tot = sumAreas(p.surfaces);
+                                                                        return {
+                                                                            ...p,
+                                                                            [opt.key]: nextChecked,
+                                                                            [opt.surfKey]: nextChecked ? (tot > 0 ? String(Number(tot.toFixed(2))) : '') : '',
+                                                                            surfaces: p.surfaces.map(s => ({ ...s, [opt.key]: nextChecked })),
+                                                                        };
+                                                                    });
+                                                                }}
+                                                                className="w-4 h-4 accent-[#eeb900] shrink-0"
+                                                            />
+                                                            <OptIcon className={`w-3.5 h-3.5 shrink-0 ${checked ? 'text-[#c99700]' : 'text-[#8a94a2]'}`} />
+                                                            <span className="truncate">{opt.label}</span>
+                                                        </label>
+                                                        {checked && (
+                                                            <div className="flex items-center gap-1 shrink-0">
+                                                                <input
+                                                                    type="number"
+                                                                    min="0"
+                                                                    max={totalChapeSurface || undefined}
+                                                                    step="0.5"
+                                                                    value={formData[opt.surfKey]}
+                                                                    onChange={e => {
+                                                                        let v = e.target.value;
+                                                                        if (v !== '' && totalChapeSurface > 0 && parseFloat(v) > totalChapeSurface) {
+                                                                            v = String(Number(totalChapeSurface.toFixed(2)));
+                                                                        }
+                                                                        if (v !== '' && parseFloat(v) < 0) v = '0';
+                                                                        setFormData(p => ({ ...p, [opt.surfKey]: v }));
+                                                                    }}
+                                                                    placeholder={totalChapeSurface > 0 ? String(Number(totalChapeSurface.toFixed(2))) : 'm²'}
+                                                                    aria-label={`${opt.label} (m²)`}
+                                                                    title={`Max ${totalChapeSurface || 0} m²`}
+                                                                    className="w-[58px] h-7 px-1.5 text-base sm:text-[12.5px] font-bold text-right bg-white border border-[#e5c54d] rounded-[7px] text-[#171b28] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900] tabular-nums"
+                                                                />
+                                                                <span className="text-[10.5px] font-bold text-[#737b88]">m²</span>
+                                                            </div>
+                                                        )}
                                                     </div>
-                                                </div>
-                                                <input type="checkbox" checked={true} readOnly className="w-4 h-4 accent-yellow-400 cursor-not-allowed" />
+                                                );
+                                            })}
+
+                                            <label className="flex items-center gap-1.5 px-2.5 py-2 rounded-[9px] border border-[#f0cf59] bg-[#fff9e6] text-[12.5px] font-semibold text-[#171b28] cursor-not-allowed min-w-0">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={true}
+                                                    disabled
+                                                    readOnly
+                                                    className="w-4 h-4 accent-[#eeb900] shrink-0"
+                                                />
+                                                <ShieldCheck className="w-3.5 h-3.5 text-[#c99700] shrink-0" />
+                                                <span className="truncate">{t('calculator.fibres_included_label', 'Fibres – toujours inclus')}</span>
                                             </label>
                                         </div>
-
-                                        <button type="button" onClick={() => {
-                                            let hasError = false;
-                                            for (let i = 0; i < formData.surfaces.length; i++) {
-                                                const s = formData.surfaces[i];
-                                                if (!s.surface || parseFloat(s.surface) <= 0) {
-                                                    setErrorField(`surface_${i}`);
-                                                    setError(t('errors.surface_required', 'La surface est obligatoire.'));
-                                                    hasError = true;
-                                                    break;
-                                                }
-                                                if (!s.thickness || parseFloat(s.thickness) < 5) {
-                                                    setErrorField(`thickness_${i}`);
-                                                    setError(t('errors.thickness_min', "L'épaisseur minimale est de 5 cm."));
-                                                    hasError = true;
-                                                    break;
-                                                }
-                                            }
-                                            if (hasError) return;
-                                            
-                                            setFormData(p => ({
-                                                ...p,
-                                                needs_isolation: false,
-                                                surface: p.surfaces[0]?.surface,
-                                                thickness: p.surfaces[0]?.thickness,
-                                                has_foil: p.has_foil,
-                                                has_mesh: p.has_mesh,
-                                                has_duramint: true
-                                            }));
-                                            
-                                            setError(''); setStep(2);
-                                        }} className="w-full bg-yellow-400 hover:bg-yellow-500 text-slate-900 py-3 sm:py-4 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 shadow-sm">
-                                            {t('calculator.continue', 'Continuer')} <ChevronRight className="w-5 h-5" />
-                                        </button>
-                                    </>
+                                    </section>
                                 )}
 
-                                {/* ── BRANCH B: ISOLATION ONLY (PUR / EPS) ── */}
-                                {formData.service_category === 'isolation' && (
-                                    <div className="space-y-4">
-                                        {(formData.isolations || []).map((iso, index) => (
-                                            <div key={iso.id || index} className="p-4 border border-slate-200 rounded-xl bg-slate-50/50 space-y-4 relative">
-                                                {formData.isolations.length > 1 && (
-                                                    <div className="flex items-center justify-between pb-1.5 border-b border-slate-200/60 pr-10">
-                                                        <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 bg-blue-100/90 px-2 py-0.5 rounded-md">
-                                                            {t('calculator.isolation_n', 'Isolation {{n}}', { n: index + 1 })}
-                                                        </span>
-                                                    </div>
-                                                )}
-                                                {formData.isolations.length > 1 && (
-                                                    <button type="button" onClick={() => {
-                                                        const newIsolations = formData.isolations.filter((_, i) => i !== index);
-                                                        setFormData({ ...formData, isolations: newIsolations });
-                                                    }} className="absolute top-3 right-3 text-red-400 hover:text-red-600 p-1 bg-white rounded-md shadow-sm border border-red-100">
-                                                        <Trash2 className="w-4 h-4" />
-                                                    </button>
-                                                )}
-
-                                                <div>
-                                                    <label className="block text-[11px] font-bold text-slate-500 mb-2 uppercase tracking-wider">{t('calculator.isolation_choose', "Type d'isolation")}</label>
-                                                    <div className="grid grid-cols-2 gap-3">
-                                                        <button type="button" onClick={() => {
-                                                            const newIsolations = [...formData.isolations];
-                                                            newIsolations[index].type = 'pur';
-                                                            if (parseFloat(newIsolations[index].thickness) > 20) {
-                                                                newIsolations[index].thickness = '20';
-                                                            }
-                                                            setFormData({ ...formData, isolations: newIsolations });
-                                                        }} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center gap-2 ${
-                                                            iso.type === 'pur'
-                                                                ? 'border-indigo-500 bg-indigo-50 text-indigo-900 shadow-sm'
-                                                                : 'border-slate-200 bg-white text-slate-500 hover:border-indigo-300'
-                                                        }`}>
-                                                            <Wind className={`w-5 h-5 ${iso.type === 'pur' ? 'text-indigo-600' : 'text-slate-400'}`} />
-                                                            <span className="font-bold text-sm">Isolation PUR</span>
-                                                        </button>
-                                                        <button type="button" onClick={() => {
-                                                            const newIsolations = [...formData.isolations];
-                                                            newIsolations[index].type = 'eps';
-                                                            setFormData({ ...formData, isolations: newIsolations });
-                                                        }} className={`p-3 rounded-xl border-2 transition-all flex items-center justify-center gap-2 ${
-                                                            iso.type === 'eps'
-                                                                ? 'border-emerald-500 bg-emerald-50 text-emerald-900 shadow-sm'
-                                                                : 'border-slate-200 bg-white text-slate-500 hover:border-emerald-300'
-                                                        }`}>
-                                                            <Thermometer className={`w-5 h-5 ${iso.type === 'eps' ? 'text-emerald-600' : 'text-slate-400'}`} />
-                                                            <span className="font-bold text-sm">Isolation EPS</span>
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                <div className="grid grid-cols-2 gap-4">
-                                                    <div>
-                                                        <label className={`block text-[11px] font-bold mb-1.5 uppercase tracking-wider ${errorField === `iso_surface_${index}` ? 'text-red-500' : 'text-slate-500'}`}>{t('calculator.surface', 'Surface (m²)')}</label>
-                                                        <input type="number" min="1" placeholder="120"
-                                                            value={iso.surface} onChange={e => {
-                                                                const newIsolations = [...formData.isolations];
-                                                                newIsolations[index].surface = e.target.value;
-                                                                setFormData({ ...formData, isolations: newIsolations });
-                                                                if (errorField === `iso_surface_${index}`) { setErrorField(''); setError(''); }
-                                                            }}
-                                                            className={`w-full bg-white border-2 rounded-xl px-3 py-2.5 text-base focus:outline-none transition-all ${errorField === `iso_surface_${index}` ? 'border-red-400 text-red-600' : iso.type === 'pur' ? 'border-slate-100 focus:border-indigo-400' : 'border-slate-100 focus:border-emerald-400'}`} />
-                                                    </div>
-                                                    <div>
-                                                        <label className={`block text-[11px] font-bold mb-1.5 uppercase tracking-wider ${errorField === `iso_thickness_${index}` ? 'text-red-500' : 'text-slate-500'}`}>
-                                                            {t('calculator.thickness', 'Épaisseur (cm)')}
-                                                            {iso.type === 'pur' && <span className="ml-1 normal-case font-semibold text-indigo-500">(max 20 cm)</span>}
-                                                        </label>
-                                                        <input type="number" min="1" max={iso.type === 'pur' ? 20 : undefined} step="0.5" placeholder="5"
-                                                            value={iso.thickness} onChange={e => {
-                                                                let rawVal = e.target.value;
-                                                                const parsed = parseFloat(rawVal);
-                                                                const newIsolations = [...formData.isolations];
-                                                                if (iso.type === 'pur' && !isNaN(parsed) && parsed > 20) {
-                                                                    rawVal = '20';
-                                                                    setErrorField(`iso_thickness_${index}`);
-                                                                    setError(t('errors.pur_max_thickness', "L'épaisseur maximale pour l'isolation PUR est de 20 cm."));
-                                                                } else if (errorField === `iso_thickness_${index}`) {
-                                                                    setErrorField('');
-                                                                    setError('');
-                                                                }
-                                                                newIsolations[index].thickness = rawVal;
-                                                                setFormData({ ...formData, isolations: newIsolations });
-                                                            }}
-                                                            className={`w-full bg-white border-2 rounded-xl px-3 py-2.5 text-base focus:outline-none transition-all ${errorField === `iso_thickness_${index}` ? 'border-red-400 text-red-600' : iso.type === 'pur' ? 'border-slate-100 focus:border-indigo-400' : 'border-slate-100 focus:border-emerald-400'}`} />
-                                                    </div>
-                                                </div>
-
-                                                {iso.type === 'pur' && (
-                                                    <div className="space-y-2">
-                                                        <label className="block text-[11px] font-bold text-slate-500 mb-1 uppercase tracking-wider">{t('calculator.options', 'Options')}</label>
-                                                        {[
-                                                            { key: 'isolation_pur_aspiration', label: t('calculator.pur_aspiration', 'Aspiration'), icon: Wind, mandatory: config?.pricing?.is_pur_aspiration_mandatory },
-                                                            { key: 'isolation_pur_niveller', label: t('calculator.pur_niveller', 'Nivellement au laser'), icon: Ruler, mandatory: config?.pricing?.is_pur_niveller_mandatory },
-                                                            { key: 'isolation_pur_poncage', label: t('calculator.pur_poncage', 'Ponçage de la mousse'), sublabel: t('calculator.pur_poncage_sub', 'obligatoire pour chauffage au sol'), icon: Paintbrush, mandatory: config?.pricing?.is_pur_poncage_mandatory },
-                                                            { key: 'isolation_pur_protection', label: t('calculator.pur_protection', 'Protection au-dessus 1M'), icon: Shield, mandatory: config?.pricing?.is_pur_protection_mandatory },
-                                                        ].map(opt => (
-                                                            <label key={opt.key} className={`flex items-center justify-between p-3 rounded-xl border-2 transition-all ${opt.mandatory ? 'border-indigo-400 bg-indigo-50/50 opacity-80 cursor-not-allowed' : iso[opt.key] ? 'border-indigo-400 bg-indigo-50/50 cursor-pointer' : 'border-slate-100 bg-white hover:border-indigo-200 cursor-pointer'}`}>
-                                                                <div className="flex items-center gap-3">
-                                                                    <opt.icon className={`w-5 h-5 ${(iso[opt.key] || opt.mandatory) ? 'text-indigo-600' : 'text-slate-400'}`} />
-                                                                    <div className="flex flex-col">
-                                                                        <span className="font-bold text-sm text-slate-900">{opt.label}</span>
-                                                                        {opt.sublabel && <span className="text-[10px] text-amber-600 italic">{opt.sublabel}</span>}
-                                                                        {opt.mandatory && <span className="text-[10px] text-indigo-700">{t('calculator.always_included', 'Toujours inclus')}</span>}
-                                                                    </div>
-                                                                </div>
-                                                                <input type="checkbox" checked={opt.mandatory || iso[opt.key]} disabled={opt.mandatory}
-                                                                    onChange={e => {
-                                                                        if (!opt.mandatory) {
-                                                                            const newIsolations = [...formData.isolations];
-                                                                            newIsolations[index][opt.key] = e.target.checked;
-                                                                            setFormData({ ...formData, isolations: newIsolations });
-                                                                        }
-                                                                    }}
-                                                                    className="w-4 h-4 accent-indigo-500" />
-                                                            </label>
-                                                        ))}
-                                                    </div>
-                                                )}
+                                {/* ── CONFIGURATION – ISOLATION ── */}
+                                {formData.include_isolation && (
+                                    <section className="mt-3 border border-[#e5e7eb] rounded-[14px] p-3 sm:p-4 space-y-3 animate-in fade-in duration-200">
+                                        {formData.include_chape && (
+                                            <div className="flex items-center justify-between gap-2.5">
+                                                <h2 className="text-[17px] sm:text-[18px] font-extrabold text-[#171b28] m-0">
+                                                    {t('calculator.config_iso_title', 'Configuration – Isolation')}
+                                                </h2>
+                                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#8a6900] bg-[#fff5cc] px-2.5 py-1 rounded-[20px] shrink-0">
+                                                    <Thermometer className="w-3.5 h-3.5 shrink-0" />
+                                                    <span>{t('calculator.isolation_title', 'Isolation')}</span>
+                                                </span>
                                             </div>
-                                        ))}
+                                        )}
 
-                                        <button type="button" onClick={() => {
-                                            setFormData({
-                                                ...formData,
-                                                isolations: [...formData.isolations, { id: Date.now().toString(), type: 'pur', surface: '', thickness: '', isolation_pur_aspiration: false, isolation_pur_niveller: false, isolation_pur_poncage: false, isolation_pur_protection: false }]
-                                            });
-                                        }} className="w-full border-2 border-dashed border-slate-200 text-slate-500 hover:text-blue-600 hover:border-blue-400 hover:bg-blue-50 py-3 rounded-xl font-bold transition-all text-sm flex items-center justify-center gap-2">
-                                            + {t('calculator.add_isolation', 'Ajouter une autre isolation')}
-                                        </button>
+                                        {/* When Isolation-only (no Chape), still let client pick Nouvelle construction vs Rénovation for 21% vs 6% VAT */}
+                                        {!formData.include_chape && renderProjectTypeSelector()}
 
-                                        <button type="button" onClick={() => {
-                                            let hasError = false;
-                                            for (let i = 0; i < formData.isolations.length; i++) {
-                                                const iso = formData.isolations[i];
-                                                if (!iso.type) {
-                                                    setError(t('errors.isolation_type_required', "Veuillez choisir un type d'isolation."));
-                                                    hasError = true;
-                                                    break;
-                                                }
-                                                if (!iso.surface || parseFloat(iso.surface) <= 0) {
-                                                    setErrorField(`iso_surface_${i}`);
-                                                    setError(t('errors.surface_required', 'La surface est obligatoire.'));
-                                                    hasError = true;
-                                                    break;
-                                                }
-                                                if (!iso.thickness || parseFloat(iso.thickness) <= 0) {
-                                                    setErrorField(`iso_thickness_${i}`);
-                                                    setError(t('errors.thickness_min', "L'épaisseur est obligatoire."));
-                                                    hasError = true;
-                                                    break;
-                                                }
-                                                if (iso.type === 'pur' && parseFloat(iso.thickness) > 20) {
-                                                    setErrorField(`iso_thickness_${i}`);
-                                                    setError(t('errors.pur_max_thickness', "L'épaisseur maximale pour l'isolation PUR est de 20 cm."));
-                                                    hasError = true;
-                                                    break;
-                                                }
-                                            }
-                                            if (hasError) return;
+                                        {/* Type d'isolation — PUR vs EPS liquide (Photo Cards) */}
+                                        <div>
+                                            <label className={`block text-[11px] font-extrabold uppercase tracking-[0.055em] mb-2 ${errorField === 'iso_type' ? 'text-[#b42318]' : 'text-[#6d7889]'}`}>
+                                                {t('calculator.isolation_choose', "Type d'isolation")} *
+                                            </label>
+                                            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                                                {/* PUR */}
+                                                <label
+                                                    className={`relative flex flex-col items-center text-center rounded-[14px] cursor-pointer transition-all min-w-0 select-none ${
+                                                        formData.iso_type === 'pur'
+                                                            ? 'border-2 border-[#eeb900] bg-[#fffaf0] p-2.5 sm:p-3'
+                                                            : 'border-[1.5px] border-[#e5e7eb] bg-white hover:border-[#eeb900] p-[10.5px] sm:p-[12.5px]'
+                                                    }`}
+                                                >
+                                                    <input
+                                                        type="radio"
+                                                        name="isoType"
+                                                        value="pur"
+                                                        checked={formData.iso_type === 'pur'}
+                                                        onChange={() => {
+                                                            setError('');
+                                                            setErrorField('');
+                                                            setFormData(p => ({
+                                                                ...p,
+                                                                iso_type: 'pur',
+                                                                isolations: p.isolations.map(item => ({
+                                                                    ...item,
+                                                                    thickness: parseFloat(item.thickness) > 20 ? '20' : item.thickness,
+                                                                })),
+                                                            }));
+                                                        }}
+                                                        className="sr-only"
+                                                    />
+                                                    <span
+                                                        className={`absolute top-2.5 right-2.5 w-[21px] h-[21px] rounded-[6px] border-[1.5px] flex items-center justify-center transition-colors ${
+                                                            formData.iso_type === 'pur'
+                                                                ? 'bg-[#eeb900] border-[#eeb900] text-[#171b28]'
+                                                                : 'bg-white/90 border-[#b8c1cc] text-transparent'
+                                                        }`}
+                                                    >
+                                                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                                    </span>
+                                                    <img
+                                                        src={PHOTOS.pur}
+                                                        alt={t('calculator.pur_card_title', 'Isolation PUR')}
+                                                        className="w-full h-[96px] sm:h-[120px] object-cover object-center rounded-[9px] mb-2"
+                                                    />
+                                                    <strong className="block text-[14.5px] sm:text-[16px] font-extrabold text-[#171b28] leading-tight">
+                                                        {t('calculator.pur_card_title', 'Isolation PUR')}
+                                                    </strong>
+                                                    <small className="block text-[11px] sm:text-[11.5px] text-[#737b88] mt-0.5 leading-snug">
+                                                        {t('calculator.pur_card_desc', 'Mousse polyuréthane projetée')}
+                                                    </small>
+                                                </label>
 
-                                            setFormData(p => ({
-                                                ...p,
-                                                needs_isolation: true,
-                                                isolation_type: p.isolations[0]?.type || 'pur',
-                                                isolation_surface: p.isolations[0]?.surface || '',
-                                                isolation_thickness: p.isolations[0]?.thickness || '',
-                                                isolation_pur_aspiration: p.isolations[0]?.isolation_pur_aspiration || false,
-                                                isolation_pur_niveller: p.isolations[0]?.isolation_pur_niveller || false,
-                                                isolation_pur_poncage: p.isolations[0]?.isolation_pur_poncage || false,
-                                                isolation_pur_protection: p.isolations[0]?.isolation_pur_protection || false,
-                                            }));
+                                                {/* EPS LIQUIDE */}
+                                                <label
+                                                    className={`relative flex flex-col items-center text-center rounded-[14px] cursor-pointer transition-all min-w-0 select-none ${
+                                                        formData.iso_type === 'eps'
+                                                            ? 'border-2 border-[#eeb900] bg-[#fffaf0] p-2.5 sm:p-3'
+                                                            : 'border-[1.5px] border-[#e5e7eb] bg-white hover:border-[#eeb900] p-[10.5px] sm:p-[12.5px]'
+                                                    }`}
+                                                >
+                                                    <input
+                                                        type="radio"
+                                                        name="isoType"
+                                                        value="eps"
+                                                        checked={formData.iso_type === 'eps'}
+                                                        onChange={() => {
+                                                            setError('');
+                                                            setErrorField('');
+                                                            setFormData(p => ({ ...p, iso_type: 'eps' }));
+                                                        }}
+                                                        className="sr-only"
+                                                    />
+                                                    <span
+                                                        className={`absolute top-2.5 right-2.5 w-[21px] h-[21px] rounded-[6px] border-[1.5px] flex items-center justify-center transition-colors ${
+                                                            formData.iso_type === 'eps'
+                                                                ? 'bg-[#eeb900] border-[#eeb900] text-[#171b28]'
+                                                                : 'bg-white/90 border-[#b8c1cc] text-transparent'
+                                                        }`}
+                                                    >
+                                                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                                    </span>
+                                                    <img
+                                                        src={PHOTOS.eps}
+                                                        alt={t('calculator.eps_liquide_title', 'Isolation EPS liquide')}
+                                                        className="w-full h-[96px] sm:h-[120px] object-cover object-center rounded-[9px] mb-2"
+                                                    />
+                                                    <strong className="block text-[14.5px] sm:text-[16px] font-extrabold text-[#171b28] leading-tight">
+                                                        {t('calculator.eps_liquide_title', 'Isolation EPS liquide')}
+                                                    </strong>
+                                                    <small className="block text-[11px] sm:text-[11.5px] text-[#737b88] mt-0.5 leading-snug">
+                                                        {t('calculator.eps_liquide_desc', 'Isolation légère coulée avec billes EPS')}
+                                                    </small>
+                                                </label>
+                                            </div>
+                                        </div>
 
-                                            setError(''); setStep(2);
-                                        }} className="w-full bg-yellow-400 hover:bg-yellow-500 text-slate-900 py-3 sm:py-4 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 shadow-sm">
-                                            {t('calculator.continue', 'Continuer')} <ChevronRight className="w-5 h-5" />
-                                        </button>
+                                        {/* Multiple Isolation Surfaces */}
+                                        <div className="space-y-2">
+                                            {(formData.isolations || []).map((iso, idx) => (
+                                                <div key={iso.id || idx} className="border border-[#edf0f3] rounded-[11px] p-2.5 sm:p-3 bg-white">
+                                                    <div className="flex items-center justify-between mb-1.5">
+                                                        <span className="font-bold text-[12.5px] text-[#171b28]">
+                                                            {t('calculator.surface_n', 'Surface {{n}}', { n: idx + 1 })}
+                                                        </span>
+                                                        {formData.isolations.length > 1 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setFormData(p => {
+                                                                        const oldT = sumAreas(p.isolations);
+                                                                        const nextIso = p.isolations.filter((_, i) => i !== idx);
+                                                                        const newT = sumAreas(nextIso);
+                                                                        return {
+                                                                            ...p,
+                                                                            isolations: nextIso,
+                                                                            ...syncOptionSurfaces(p, PUR_OPT_KEYS, oldT, newT),
+                                                                        };
+                                                                    });
+                                                                }}
+                                                                className="inline-flex items-center gap-1 bg-[#f6f6f7] hover:bg-rose-50 text-[#69717e] hover:text-rose-600 rounded-[8px] px-2 py-0.5 text-xs font-semibold transition-colors cursor-pointer"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                                <span>{t('calculator.remove_surface', 'Supprimer')}</span>
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                    <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                                                        <div className="min-w-0">
+                                                            <label className={`block text-[11px] font-extrabold uppercase tracking-[0.055em] mb-1.5 ${errorField === `iso_surface_${idx}` ? 'text-[#b42318]' : 'text-[#6d7889]'}`}>
+                                                                {t('calculator.surface', 'Surface (m²)')} *
+                                                            </label>
+                                                            <input
+                                                                type="number"
+                                                                min="1"
+                                                                step="0.1"
+                                                                placeholder="Ex. 120"
+                                                                value={iso.surface}
+                                                                onChange={e => {
+                                                                    const val = e.target.value;
+                                                                    setFormData(p => {
+                                                                        const oldT = sumAreas(p.isolations);
+                                                                        const next = p.isolations.map((item, i) =>
+                                                                            i === idx ? { ...item, surface: val } : item
+                                                                        );
+                                                                        const newT = sumAreas(next);
+                                                                        return {
+                                                                            ...p,
+                                                                            isolations: next,
+                                                                            ...syncOptionSurfaces(p, PUR_OPT_KEYS, oldT, newT),
+                                                                        };
+                                                                    });
+                                                                    if (errorField === `iso_surface_${idx}`) { setErrorField(''); setError(''); }
+                                                                }}
+                                                                className={`w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900] transition-all tabular-nums ${
+                                                                    errorField === `iso_surface_${idx}` ? 'border-[#b42318] bg-[#fff1f0]/40' : 'border-[#e5e7eb]'
+                                                                }`}
+                                                            />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <label className={`block text-[11px] font-extrabold uppercase tracking-[0.055em] mb-1.5 ${errorField === `iso_thickness_${idx}` ? 'text-[#b42318]' : 'text-[#6d7889]'}`}>
+                                                                {t('calculator.thickness', 'Épaisseur (cm)')} *
+                                                                {formData.iso_type === 'pur' && (
+                                                                    <span className="ml-1 normal-case font-semibold text-[#8a6900]">(max 20 cm)</span>
+                                                                )}
+                                                            </label>
+                                                            <input
+                                                                type="number"
+                                                                min="1"
+                                                                max={formData.iso_type === 'pur' ? 20 : undefined}
+                                                                step="0.5"
+                                                                placeholder="Ex. 8"
+                                                                value={iso.thickness}
+                                                                onChange={e => {
+                                                                    let rawVal = e.target.value;
+                                                                    const parsed = parseFloat(rawVal);
+                                                                    if (formData.iso_type === 'pur' && !isNaN(parsed) && parsed > 20) {
+                                                                        rawVal = '20';
+                                                                        setErrorField(`iso_thickness_${idx}`);
+                                                                        setError(t('errors.pur_max_thickness', "L'épaisseur maximale pour l'isolation PUR est de 20 cm."));
+                                                                    } else if (errorField === `iso_thickness_${idx}`) {
+                                                                        setErrorField('');
+                                                                        setError('');
+                                                                    }
+                                                                    const next = formData.isolations.map((item, i) =>
+                                                                        i === idx ? { ...item, thickness: rawVal } : item
+                                                                    );
+                                                                    setFormData(p => ({ ...p, isolations: next }));
+                                                                }}
+                                                                className={`w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900] transition-all tabular-nums ${
+                                                                    errorField === `iso_thickness_${idx}` ? 'border-[#b42318] bg-[#fff1f0]/40' : 'border-[#e5e7eb]'
+                                                                }`}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            ))}
+
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setFormData(p => ({
+                                                        ...p,
+                                                        isolations: [...p.isolations, { id: `iso-${Date.now()}`, surface: '', thickness: '' }],
+                                                    }));
+                                                }}
+                                                className="w-full border border-dashed border-[#cbd1d9] hover:border-[#eeb900] hover:bg-[#fffaf0] bg-white rounded-[10px] py-2.5 px-3 text-[13.5px] font-bold text-[#586474] hover:text-[#171b28] transition-colors cursor-pointer"
+                                            >
+                                                + {t('calculator.add_surface', 'Ajouter une autre surface')}
+                                            </button>
+                                        </div>
+
+                                        {/* PUR Options — shown for PUR (with adjustable partial m² <= totalIsoSurface; hidden for EPS liquide) */}
+                                        {formData.iso_type !== 'eps' && (
+                                            <div className="pt-1">
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                    {[
+                                                        { key: 'isolation_pur_aspiration', surfKey: 'pur_aspiration_surface', label: t('calculator.pur_aspiration', 'Aspiration'), mandatory: config?.pricing?.is_pur_aspiration_mandatory, Icon: Wind },
+                                                        { key: 'isolation_pur_niveller', surfKey: 'pur_niveller_surface', label: t('calculator.pur_niveller', 'Nivellement au laser'), mandatory: config?.pricing?.is_pur_niveller_mandatory, Icon: Ruler },
+                                                        { key: 'isolation_pur_poncage', surfKey: 'pur_poncage_surface', label: t('calculator.pur_poncage', 'Ponçage de la mousse'), mandatory: config?.pricing?.is_pur_poncage_mandatory, Icon: Paintbrush },
+                                                        { key: 'isolation_pur_protection', surfKey: 'pur_protection_surface', label: t('calculator.pur_protection', 'Protection au-dessus 1M'), mandatory: config?.pricing?.is_pur_protection_mandatory, Icon: Shield },
+                                                    ].map(opt => {
+                                                        const checked = Boolean(opt.mandatory || formData[opt.key]);
+                                                        const PurIcon = opt.Icon;
+                                                        return (
+                                                            <div
+                                                                key={opt.key}
+                                                                className={`flex items-center justify-between gap-2 p-2.5 rounded-[9px] border text-[13px] transition-colors ${
+                                                                    opt.mandatory
+                                                                        ? 'bg-[#fff9e6] border-[#f0cf59] text-[#171b28] font-semibold'
+                                                                        : checked
+                                                                            ? 'bg-[#fffaf0] border-[#eeb900] text-[#171b28] font-semibold'
+                                                                            : 'bg-white border-[#e5e7eb] text-[#3e4959] hover:border-[#eeb900]/70'
+                                                                }`}
+                                                            >
+                                                                <label className={`flex items-center gap-2 flex-1 min-w-0 ${opt.mandatory ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={checked}
+                                                                        disabled={Boolean(opt.mandatory)}
+                                                                        onChange={e => {
+                                                                            if (!opt.mandatory) {
+                                                                                const nextChecked = e.target.checked;
+                                                                                setFormData(p => {
+                                                                                    const tot = sumAreas(p.isolations);
+                                                                                    return {
+                                                                                        ...p,
+                                                                                        [opt.key]: nextChecked,
+                                                                                        [opt.surfKey]: nextChecked ? (tot > 0 ? String(Number(tot.toFixed(2))) : '') : '',
+                                                                                    };
+                                                                                });
+                                                                            }
+                                                                        }}
+                                                                        className="w-4 h-4 accent-[#eeb900] shrink-0"
+                                                                    />
+                                                                    <PurIcon className={`w-3.5 h-3.5 shrink-0 ${checked ? 'text-[#c99700]' : 'text-[#8a94a2]'}`} />
+                                                                    <span className="min-w-0 leading-snug">
+                                                                        {opt.label}
+                                                                        {opt.mandatory && (
+                                                                            <span className="ml-1 text-[11px] font-bold text-[#8a6900]">
+                                                                                ({t('calculator.always_included', 'Toujours inclus')})
+                                                                            </span>
+                                                                        )}
+                                                                    </span>
+                                                                </label>
+                                                                {checked && !opt.mandatory && (
+                                                                    <div className="flex items-center gap-1 shrink-0">
+                                                                        <input
+                                                                            type="number"
+                                                                            min="0"
+                                                                            max={totalIsoSurface || undefined}
+                                                                            step="0.5"
+                                                                            value={formData[opt.surfKey]}
+                                                                            onChange={e => {
+                                                                                let v = e.target.value;
+                                                                                if (v !== '' && totalIsoSurface > 0 && parseFloat(v) > totalIsoSurface) {
+                                                                                    v = String(Number(totalIsoSurface.toFixed(2)));
+                                                                                }
+                                                                                if (v !== '' && parseFloat(v) < 0) v = '0';
+                                                                                setFormData(p => ({ ...p, [opt.surfKey]: v }));
+                                                                            }}
+                                                                            placeholder={totalIsoSurface > 0 ? String(Number(totalIsoSurface.toFixed(2))) : 'm²'}
+                                                                            aria-label={`${opt.label} (m²)`}
+                                                                            title={`Max ${totalIsoSurface || 0} m²`}
+                                                                            className="w-[70px] h-8 px-2 text-base sm:text-[13px] font-bold text-right bg-white border border-[#e5c54d] rounded-[8px] text-[#171b28] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900] tabular-nums"
+                                                                        />
+                                                                        <span className="text-[11px] font-bold text-[#737b88]">m²</span>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                                <p className="text-[12px] text-[#8a94a2] mt-2.5">
+                                                    {t('calculator.iso_poncage_note', 'Le ponçage peut être nécessaire selon le système de chauffage et les conditions du chantier.')}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </section>
+                                )}
+
+                                {error && (
+                                    <div className="mt-4 px-3.5 py-2.5 rounded-[9px] bg-[#fff1f0] border border-[#ffd1ce] text-[#b42318] text-[13px] font-medium">
+                                        {error}
                                     </div>
                                 )}
+
+                                <div className="mt-6 flex items-center justify-between gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => { setError(''); setErrorField(''); setStep1Phase('select'); }}
+                                        className="px-5 py-3 rounded-[28px] bg-[#f0f2f4] hover:bg-[#e5e8eb] text-[#485363] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                                        <span>{t('calculator.back', 'Retour')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (validateStep1()) setStep(2);
+                                        }}
+                                        className="flex-1 sm:flex-none min-w-[155px] px-6 py-3 rounded-[28px] bg-[#eeb900] hover:bg-[#d5a500] text-[#171b28] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <span>{t('calculator.continue', 'Continuer')}</span>
+                                        <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                                    </button>
+                                </div>
                             </div>
                         )}
 
-                        {/* ═══════════════════════════════════ */}
-                        {/* ÉTAPE 2 — ADRESSE DU CHANTIER      */}
-                        {/* ═══════════════════════════════════ */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
+                        {/* ÉTAPE 2 — ADRESSE DU CHANTIER                                 */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
                         {step === 2 && (
-                            <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-5 pb-6">
-                                <div>
-                                    <h1 className="text-2xl sm:text-3xl font-extrabold mb-1 text-slate-900 tracking-tight">
-                                        {t('calculator.site_address', 'Adresse du chantier')}
-                                    </h1>
-                                    <p className="text-slate-500 text-sm sm:text-base">
-                                        {t('calculator.addressSub', "Veuillez saisir l'adresse complète du chantier.")}
-                                    </p>
+                            <div className="animate-in fade-in duration-200">
+                                <p className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#7a8494] mb-2">
+                                    {t('calculator.eyebrow_step2', 'Étape 2 · Adresse')}
+                                </p>
+                                <h1 className="text-[22px] sm:text-[27px] font-extrabold leading-[1.2] tracking-[-0.03em] text-[#171b28] mb-2">
+                                    {t('calculator.site_address', 'Adresse du chantier')}
+                                </h1>
+                                <p className="text-[14px] sm:text-[15px] text-[#737b88] mb-5">
+                                    {t('calculator.addressSub', "Veuillez saisir l'adresse complète du chantier.")}
+                                </p>
+
+                                <div className="space-y-3">
+                                    <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889]">
+                                        {t('workorders.site_address', 'Adresse complète du chantier')} *
+                                    </label>
+                                    <AddressAutocomplete
+                                        value={formData.site_address}
+                                        onChange={(val) => {
+                                            setFormData(p => ({ ...p, site_address: val }));
+                                            if (errorField === 'site_address') { setErrorField(''); setError(''); }
+                                        }}
+                                        onSelect={(addrObj) => {
+                                            setFormData(p => ({ ...p, site_address: addrObj.address }));
+                                            if (errorField === 'site_address') { setErrorField(''); setError(''); }
+                                        }}
+                                        placeholder={t('workorders.site_address', 'Adresse complète du chantier')}
+                                        className={`w-full min-h-[46px] rounded-[10px] px-3.5 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900] transition-all ${
+                                            errorField === 'site_address' ? 'border-[#b42318] bg-[#fff1f0]/40' : 'border-[#e5e7eb]'
+                                        }`}
+                                        required
+                                    />
                                 </div>
 
-                                <AddressAutocomplete
-                                    value={formData.site_address}
-                                    onChange={(val) => setFormData({ ...formData, site_address: val })}
-                                    onSelect={(addrObj) => setFormData({ ...formData, site_address: addrObj.address })}
-                                    placeholder={t('workorders.site_address', 'Adresse complète du chantier')}
-                                    className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-3 py-2.5 sm:py-3 text-base focus:outline-none focus:bg-white focus:border-yellow-400 transition-all"
-                                    required
-                                />
+                                <div className="mt-4 px-3.5 py-3 rounded-[11px] bg-[#f7f8fa] text-[#626d7a] text-[13px]">
+                                    {t('calculator.address_info_note', 'L’adresse nous permet de localiser le chantier et de préparer votre devis.')}
+                                </div>
 
-                                <div className="flex gap-3">
-                                    <button type="button" onClick={() => setStep(1)}
-                                        className="w-1/3 bg-slate-100 hover:bg-slate-200 text-slate-700 py-3 rounded-xl font-bold transition-colors">
-                                        {t('calculator.back', 'Retour')}
+                                {error && (
+                                    <div className="mt-4 px-3.5 py-2.5 rounded-[9px] bg-[#fff1f0] border border-[#ffd1ce] text-[#b42318] text-[13px] font-medium">
+                                        {error}
+                                    </div>
+                                )}
+
+                                <div className="mt-6 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => { setError(''); setStep1Phase('config'); setStep(1); }}
+                                        className="w-full sm:w-auto min-w-[140px] px-6 py-3 rounded-[28px] bg-[#f0f2f4] hover:bg-[#e5e8eb] text-[#485363] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                                        <span>{t('calculator.back', 'Retour')}</span>
                                     </button>
-                                    <button type="button" onClick={() => {
-                                        if (!formData.site_address) {
-                                            setErrorField('site_address');
-                                        setError(t('errors.address_required', "L'adresse du chantier est obligatoire."));
-                                            return;
-                                        }
-                                        setError(''); setStep(3);
-                                    }} className="w-2/3 bg-yellow-400 hover:bg-yellow-500 text-slate-900 py-3 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 shadow-sm">
-                                        {t('calculator.continue', 'Continuer')} <ChevronRight className="w-5 h-5" />
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (!formData.site_address?.trim()) {
+                                                setErrorField('site_address');
+                                                setError(t('errors.address_required', "L'adresse du chantier est obligatoire."));
+                                                return;
+                                            }
+                                            setError('');
+                                            setStep(3);
+                                        }}
+                                        className="w-full sm:w-auto min-w-[155px] px-6 py-3 rounded-[28px] bg-[#eeb900] hover:bg-[#d5a500] text-[#171b28] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <span>{t('calculator.continue', 'Continuer')}</span>
+                                        <ChevronRight className="w-4 h-4 stroke-[2.5]" />
                                     </button>
                                 </div>
                             </div>
                         )}
 
-                        {/* ═══════════════════════════════════ */}
-                        {/* ÉTAPE 3 — DATE D'INTERVENTION      */}
-                        {/* ═══════════════════════════════════ */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
+                        {/* ÉTAPE 3 — DATE D'INTERVENTION                                 */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
                         {step === 3 && (
-                            <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-5">
-                                <div>
-                                    <h1 className="text-2xl sm:text-3xl font-extrabold mb-1 text-slate-900 tracking-tight">
-                                        {t('calculator.desired_date_title', "Date proposée d'intervention (à confirmer)")}
-                                    </h1>
-                                    <p className="text-slate-500 text-sm sm:text-base">
-                                        {t('calculator.dateSub', 'Sélectionnez une date souhaitée ou passez cette étape.')}
-                                    </p>
-                                </div>
+                            <div className="animate-in fade-in duration-200">
+                                <p className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#7a8494] mb-2">
+                                    {t('calculator.eyebrow_step3', 'Étape 3 · Date')}
+                                </p>
+                                <h1 className="text-[22px] sm:text-[27px] font-extrabold leading-[1.2] tracking-[-0.03em] text-[#171b28] mb-2">
+                                    {t('calculator.desired_date_title', "Date proposée d'intervention (à confirmer)")}
+                                </h1>
+                                <p className="text-[14px] sm:text-[15px] text-[#737b88] mb-5">
+                                    {t('calculator.dateSub', 'Sélectionnez une date souhaitée ou passez cette étape.')}
+                                </p>
 
                                 {renderCalendar()}
 
                                 {formData.approximate_date && (
-                                    <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-700 font-medium">
+                                    <div className="mt-4 flex items-center gap-2 p-3 bg-[#effaf5] border border-[#bde8cf] rounded-[11px] text-[13.5px] text-[#18724c] font-semibold">
                                         <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                        <span>{new Date(formData.approximate_date + 'T12:00:00').toLocaleDateString(i18n.language, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
-                                        <button type="button" onClick={() => setFormData({ ...formData, approximate_date: '' })}
-                                            className="ml-auto text-emerald-500 hover:text-emerald-700 text-xs font-bold underline">
+                                        <span className="capitalize">
+                                            {new Date(formData.approximate_date + 'T12:00:00').toLocaleDateString(i18n.language, {
+                                                weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+                                            })}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormData(p => ({ ...p, approximate_date: '' }))}
+                                            className="ml-auto text-[#18724c] hover:underline text-xs font-bold cursor-pointer"
+                                        >
                                             {t('calculator.changeDate', 'Changer')}
                                         </button>
                                     </div>
                                 )}
 
-                                <div className="flex gap-3">
-                                    <button type="button" onClick={() => setStep(2)}
-                                        className="w-1/3 bg-slate-100 hover:bg-slate-200 text-slate-700 py-3 rounded-xl font-bold transition-colors">
-                                        {t('calculator.back', 'Retour')}
+                                <div className="mt-4 px-3.5 py-3 rounded-[11px] bg-[#f7f8fa] text-[#626d7a] text-[13px]">
+                                    {t('calculator.date_info_note', 'La date choisie est une préférence et ne constitue pas une confirmation de rendez-vous.')}
+                                </div>
+
+                                <div className="mt-6 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => { setError(''); setStep(2); }}
+                                        className="w-full sm:w-auto min-w-[140px] px-6 py-3 rounded-[28px] bg-[#f0f2f4] hover:bg-[#e5e8eb] text-[#485363] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                                        <span>{t('calculator.back', 'Retour')}</span>
                                     </button>
-                                    <button type="button" onClick={() => { setError(''); setStep(4); }}
-                                        className="w-2/3 bg-yellow-400 hover:bg-yellow-500 text-slate-900 py-3 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 shadow-sm">
-                                        {formData.approximate_date ? t('calculator.continue', 'Continuer') : t('calculator.skip', 'Passer cette étape')}
-                                        <ChevronRight className="w-5 h-5" />
-                                    </button>
+                                    <div className="flex flex-col-reverse sm:flex-row gap-2.5 w-full sm:w-auto">
+                                        {!formData.approximate_date && (
+                                            <button
+                                                type="button"
+                                                onClick={() => { setError(''); setStep(4); }}
+                                                className="w-full sm:w-auto px-5 py-3 rounded-[28px] bg-[#f0f2f4] hover:bg-[#e5e8eb] text-[#485363] text-[14px] font-extrabold transition-colors cursor-pointer"
+                                            >
+                                                {t('calculator.skip', 'Passer cette étape')}
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => { setError(''); setStep(4); }}
+                                            className="w-full sm:w-auto min-w-[155px] px-6 py-3 rounded-[28px] bg-[#eeb900] hover:bg-[#d5a500] text-[#171b28] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                        >
+                                            <span>{t('calculator.continue', 'Continuer')}</span>
+                                            <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         )}
 
-                        {/* ═══════════════════════════════════ */}
-                        {/* ÉTAPE 4 — VOS COORDONNÉES          */}
-                        {/* ═══════════════════════════════════ */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
+                        {/* ÉTAPE 4 — VOS COORDONNÉES                                     */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
                         {step === 4 && (
-                            <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-4">
-                                <div>
-                                    <h1 className="text-2xl sm:text-3xl font-extrabold mb-1 text-slate-900 tracking-tight">
-                                        {t('clients.client_details', 'Vos coordonnées')}
-                                    </h1>
-                                    <p className="text-slate-500 text-sm sm:text-base">
-                                        {t('calculator.contactSub', 'Particulier ou entreprise — indiquez vos informations.')}
-                                    </p>
-                                </div>
+                            <div className="animate-in fade-in duration-200">
+                                <p className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#7a8494] mb-2">
+                                    {t('calculator.eyebrow_step4', 'Étape 4 · Contact')}
+                                </p>
+                                <h1 className="text-[22px] sm:text-[27px] font-extrabold leading-[1.2] tracking-[-0.03em] text-[#171b28] mb-2">
+                                    {t('clients.client_details', 'Vos coordonnées')}
+                                </h1>
+                                <p className="text-[14px] sm:text-[15px] text-[#737b88] mb-4">
+                                    {t('calculator.contactSub', 'Particulier ou entreprise — indiquez vos informations.')}
+                                </p>
 
-                                {/* Apple HIG Segmented Control: Particulier / Entreprise */}
-                                <div role="tablist" className="grid grid-cols-2 p-1 bg-slate-200/75 rounded-full border border-slate-200/80 shadow-inner">
-                                    <button type="button" role="tab" aria-selected={formData.client_type === 'fizica'} onClick={() => setFormData({ ...formData, client_type: 'fizica' })}
-                                        className={`py-2.5 text-sm font-semibold rounded-full transition-all flex items-center justify-center gap-2 ${formData.client_type === 'fizica' ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.10)]' : 'text-slate-600 hover:text-slate-900'}`}>
+                                {/* Particulier / Entreprise Segmented Control */}
+                                <div role="tablist" className="flex bg-[#f0f2f4] rounded-[28px] p-1 gap-1 mb-4">
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={formData.client_type === 'fizica'}
+                                        onClick={() => setFormData(p => ({ ...p, client_type: 'fizica' }))}
+                                        className={`flex-1 py-2.5 px-3 rounded-[24px] text-[13.5px] font-bold transition-all cursor-pointer ${
+                                            formData.client_type === 'fizica'
+                                                ? 'bg-white text-[#171b28] shadow-[0_1px_5px_rgba(0,0,0,0.08)]'
+                                                : 'text-[#626d7a] hover:text-[#171b28]'
+                                        }`}
+                                    >
                                         {t('clients.type_physical', 'Particulier')}
                                     </button>
-                                    <button type="button" role="tab" aria-selected={formData.client_type === 'juridica'} onClick={() => setFormData({ ...formData, client_type: 'juridica' })}
-                                        className={`py-2.5 text-sm font-semibold rounded-full transition-all flex items-center justify-center gap-2 ${formData.client_type === 'juridica' ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.10)]' : 'text-slate-600 hover:text-slate-900'}`}>
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={formData.client_type === 'juridica'}
+                                        onClick={() => setFormData(p => ({ ...p, client_type: 'juridica' }))}
+                                        className={`flex-1 py-2.5 px-3 rounded-[24px] text-[13.5px] font-bold transition-all cursor-pointer ${
+                                            formData.client_type === 'juridica'
+                                                ? 'bg-white text-[#171b28] shadow-[0_1px_5px_rgba(0,0,0,0.08)]'
+                                                : 'text-[#626d7a] hover:text-[#171b28]'
+                                        }`}
+                                    >
                                         {t('clients.type_legal', 'Entreprise')}
                                     </button>
                                 </div>
 
-                                {/* Champs Entreprise (juridica) */}
-                                {formData.client_type === 'juridica' && (
-                                    <div className="space-y-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
-                                        <div>
-                                            <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">
-                                                {t('clients.cui', 'Numéro de TVA')}{' '}
-                                                <span className="normal-case font-normal text-slate-400">({t('common.optional', 'optionnel')})</span>
-                                            </label>
-                                            <div className="flex gap-2">
-                                                <input type="text" value={formData.client_company_vat}
-                                                    onChange={e => {
-                                                        setFormData({ ...formData, client_company_vat: e.target.value });
-                                                        setViesLookupNotice('');
-                                                        if (errorField === 'client_company_vat') { setErrorField(''); setError(''); }
-                                                    }}
-                                                    onBlur={handleViesSearch}
-                                                    placeholder="BE0123456789"
-                                                    className="flex-1 bg-white border-2 border-slate-200 focus:border-yellow-400 rounded-xl px-3 py-2.5 text-base focus:bg-white outline-none transition-all" />
-                                                <button type="button" onClick={handleViesSearch} disabled={isSearchingVies}
-                                                    className="bg-slate-800 text-white w-14 rounded-xl font-bold hover:bg-slate-700 disabled:opacity-50 transition-colors flex items-center justify-center">
-                                                    {isSearchingVies ? <Loader2 className="w-5 h-5 animate-spin" /> : <Search className="w-5 h-5" />}
-                                                </button>
+                                <div className="space-y-3.5">
+                                    {/* Entreprise VAT + BCE Lookup */}
+                                    {formData.client_type === 'juridica' && (
+                                        <div className="p-4 rounded-[14px] bg-[#f7f8fa] border border-[#e5e7eb] space-y-3">
+                                            <div>
+                                                <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889] mb-1.5">
+                                                    {t('clients.cui', 'Numéro de TVA')}{' '}
+                                                    <span className="normal-case font-normal text-[#8a94a2]">({t('common.optional', 'optionnel')})</span>
+                                                </label>
+                                                <div className="flex gap-2">
+                                                    <input
+                                                        type="text"
+                                                        value={formData.client_company_vat}
+                                                        onChange={e => {
+                                                            setFormData(p => ({ ...p, client_company_vat: e.target.value }));
+                                                            setViesLookupNotice('');
+                                                            if (errorField === 'client_company_vat') { setErrorField(''); setError(''); }
+                                                        }}
+                                                        onBlur={handleViesSearch}
+                                                        placeholder="BE0123456789"
+                                                        className="flex-1 min-w-0 min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border border-[#e5e7eb] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900]"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleViesSearch}
+                                                        disabled={isSearchingVies}
+                                                        aria-label={t('clients.vies_hint', 'Rechercher BCE')}
+                                                        className="w-12 min-h-[44px] rounded-[10px] bg-[#171b28] hover:bg-[#2a3145] text-white flex items-center justify-center disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                                                    >
+                                                        {isSearchingVies ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                                                    </button>
+                                                </div>
+                                                {viesLookupNotice ? (
+                                                    <p className="text-xs text-[#8a6900] font-medium mt-1.5">{viesLookupNotice}</p>
+                                                ) : (
+                                                    <p className="text-xs text-[#8a94a2] mt-1.5">
+                                                        {t('clients.vies_hint', 'Entrez le numéro pour remplir automatiquement via la BCE.')}
+                                                    </p>
+                                                )}
                                             </div>
-                                            {viesLookupNotice ? (
-                                                <p className="text-xs text-amber-600 font-medium mt-1">{viesLookupNotice}</p>
-                                            ) : (
-                                                <p className="text-xs text-slate-400 mt-1">{t('clients.vies_hint', 'Entrez le numéro pour remplir automatiquement via la BCE.')}</p>
-                                            )}
+                                            <div>
+                                                <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889] mb-1.5">
+                                                    {t('clients.company_name', "Nom de l'entreprise")} *
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    required
+                                                    value={formData.client_company_name}
+                                                    onChange={e => setFormData(p => ({ ...p, client_company_name: e.target.value }))}
+                                                    placeholder={t('clients.company_name', "Nom de l'entreprise")}
+                                                    className="w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border border-[#e5e7eb] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900]"
+                                                />
+                                            </div>
                                         </div>
-                                        <div>
-                                            <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.company_name', "Nom de l'entreprise")}</label>
-                                            <input type="text" required value={formData.client_company_name}
-                                                onChange={e => setFormData({ ...formData, client_company_name: e.target.value })}
-                                                className="w-full bg-white border-2 border-slate-200 rounded-xl px-3 py-2.5 text-base focus:bg-white focus:border-yellow-400 outline-none transition-all" />
+                                    )}
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                        <div className="min-w-0">
+                                            <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889] mb-1.5">
+                                                {t('clients.first_name', 'Prénom')} *
+                                            </label>
+                                            <input
+                                                type="text"
+                                                required
+                                                autoComplete="given-name"
+                                                value={formData.client_first_name}
+                                                onChange={e => setFormData(p => ({ ...p, client_first_name: e.target.value }))}
+                                                placeholder={t('clients.first_name', 'Prénom')}
+                                                className="w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border border-[#e5e7eb] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900]"
+                                            />
                                         </div>
+                                        <div className="min-w-0">
+                                            <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889] mb-1.5">
+                                                {t('clients.last_name', 'Nom')} *
+                                            </label>
+                                            <input
+                                                type="text"
+                                                required
+                                                autoComplete="family-name"
+                                                value={formData.client_last_name}
+                                                onChange={e => setFormData(p => ({ ...p, client_last_name: e.target.value }))}
+                                                placeholder={t('clients.last_name', 'Nom')}
+                                                className="w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border border-[#e5e7eb] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900]"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889] mb-1.5">
+                                            {t('clients.phone', 'Téléphone')} *
+                                        </label>
+                                        <input
+                                            type="tel"
+                                            required
+                                            autoComplete="tel"
+                                            placeholder="+32 ..."
+                                            value={formData.client_phone}
+                                            onChange={e => setFormData(p => ({ ...p, client_phone: e.target.value }))}
+                                            className="w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border border-[#e5e7eb] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900]"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889] mb-1.5">
+                                            {t('clients.email', 'Email')} *
+                                        </label>
+                                        <input
+                                            type="email"
+                                            required
+                                            autoComplete="email"
+                                            placeholder="nom@exemple.com"
+                                            value={formData.client_email}
+                                            onChange={e => setFormData(p => ({ ...p, client_email: e.target.value }))}
+                                            pattern="[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"
+                                            title={t('clients.email_invalid', 'Veuillez entrer une adresse email valide (ex: contact@domaine.com)')}
+                                            className="w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border border-[#e5e7eb] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900]"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-[11px] font-extrabold uppercase tracking-[0.055em] text-[#6d7889] mb-1.5">
+                                            {t('clients.billing_address', 'Adresse de facturation')}{' '}
+                                            <span className="normal-case font-normal text-[#8a94a2]">({t('common.optional', 'optionnel')})</span>
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={formData.client_address}
+                                            onChange={e => setFormData(p => ({ ...p, client_address: e.target.value }))}
+                                            className="w-full min-h-[44px] rounded-[10px] px-3 py-2.5 text-base sm:text-[15px] text-[#171b28] bg-white border border-[#e5e7eb] focus:outline-none focus:ring-2 focus:ring-[#eeb900]/40 focus:border-[#eeb900]"
+                                        />
+                                    </div>
+                                </div>
+
+                                {error && (
+                                    <div className="mt-4 px-3.5 py-2.5 rounded-[9px] bg-[#fff1f0] border border-[#ffd1ce] text-[#b42318] text-[13px] font-medium">
+                                        {error}
                                     </div>
                                 )}
 
-                                {/* Prénom & Nom */}
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.first_name', 'Prénom')}</label>
-                                        <input type="text" required value={formData.client_first_name}
-                                            onChange={e => setFormData({ ...formData, client_first_name: e.target.value })}
-                                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-3 py-2.5 text-base focus:bg-white focus:border-yellow-400 outline-none transition-all" />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.last_name', 'Nom')}</label>
-                                        <input type="text" required value={formData.client_last_name}
-                                            onChange={e => setFormData({ ...formData, client_last_name: e.target.value })}
-                                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-3 py-2.5 text-base focus:bg-white focus:border-yellow-400 outline-none transition-all" />
-                                    </div>
-                                </div>
-                                <div>
-                                    <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.phone', 'Téléphone')}</label>
-                                    <input type="tel" required value={formData.client_phone}
-                                        onChange={e => setFormData({ ...formData, client_phone: e.target.value })}
-                                        className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-3 py-2.5 text-base focus:bg-white focus:border-yellow-400 outline-none transition-all" />
-                                </div>
-                                <div>
-                                    <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.email', 'Email')}</label>
-                                    <input type="email" required value={formData.client_email}
-                                        onChange={e => setFormData({ ...formData, client_email: e.target.value })}
-                                        pattern="[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"
-                                        title={t('clients.email_invalid', 'Veuillez entrer une adresse email valide (ex: contact@domaine.com)')}
-                                        className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-3 py-2.5 text-base focus:bg-white focus:border-yellow-400 outline-none transition-all focus:invalid:border-red-400 focus:invalid:ring-red-100" />
-                                </div>
-                                <div>
-                                    <label className="block text-[11px] font-bold text-slate-500 mb-1.5 uppercase">{t('clients.billing_address', 'Adresse de facturation')} <span className="normal-case font-normal text-slate-400">({t('common.optional', 'optionnel')})</span></label>
-                                    <input type="text" value={formData.client_address}
-                                        onChange={e => setFormData({ ...formData, client_address: e.target.value })}
-                                        className="w-full bg-slate-50 border-2 border-slate-100 rounded-xl px-3 py-2.5 text-base focus:bg-white focus:border-yellow-400 outline-none transition-all" />
-                                </div>
-
-                                <div className="flex gap-3 pt-1">
-                                    <button type="button" onClick={() => setStep(3)}
-                                        className="w-1/3 bg-slate-100 hover:bg-slate-200 text-slate-700 py-3 rounded-xl font-bold transition-colors">
-                                        {t('calculator.back', 'Retour')}
+                                <div className="mt-6 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => { setError(''); setStep(3); }}
+                                        className="w-full sm:w-auto min-w-[140px] px-6 py-3 rounded-[28px] bg-[#f0f2f4] hover:bg-[#e5e8eb] text-[#485363] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                                        <span>{t('calculator.back', 'Retour')}</span>
                                     </button>
-                                    <button type="button" onClick={(e) => {
-                                        const form = e.target.closest('form');
-                                        if (!form.checkValidity()) { form.reportValidity(); return; }
-                                        setStep(5);
-                                    }} className="w-2/3 bg-yellow-400 hover:bg-yellow-500 text-slate-900 py-3 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 shadow-sm">
-                                        {t('calculator.continue', 'Continuer')} <ChevronRight className="w-5 h-5" />
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            setError('');
+                                            const formEl = e.currentTarget.closest('form');
+                                            if (formEl && !formEl.checkValidity()) {
+                                                formEl.reportValidity();
+                                                return;
+                                            }
+                                            setStep(5);
+                                        }}
+                                        className="w-full sm:w-auto min-w-[155px] px-6 py-3 rounded-[28px] bg-[#eeb900] hover:bg-[#d5a500] text-[#171b28] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <span>{t('calculator.continue', 'Continuer')}</span>
+                                        <ChevronRight className="w-4 h-4 stroke-[2.5]" />
                                     </button>
                                 </div>
                             </div>
                         )}
 
-                        {/* ═══════════════════════════════════ */}
-                        {/* ÉTAPE 5 — PHOTOS (optionnel)       */}
-                        {/* ═══════════════════════════════════ */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
+                        {/* ÉTAPE 5 — PHOTOS & RÉCAPITULATIF                              */}
+                        {/* ═════════════════════════════════════════════════════════════ */}
                         {step === 5 && (
-                            <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-5">
-                                <div>
-                                    <h1 className="text-2xl sm:text-3xl font-extrabold mb-1 text-slate-900 tracking-tight">
-                                        {t('calculator.photosTitle', 'Photos du chantier')}
-                                    </h1>
-                                    <p className="text-slate-500 text-sm sm:text-base">
-                                        {t('calculator.photosSub', 'Ajoutez des photos pour obtenir un devis encore plus précis.')}
-                                    </p>
-                                </div>
+                            <div className="animate-in fade-in duration-200">
+                                <p className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#7a8494] mb-2">
+                                    {t('calculator.eyebrow_step5', 'Étape 5 · Photos et récapitulatif')}
+                                </p>
+                                <h1 className="text-[22px] sm:text-[27px] font-extrabold leading-[1.2] tracking-[-0.03em] text-[#171b28] mb-2">
+                                    {t('calculator.photosTitle', 'Photos du chantier')}
+                                </h1>
+                                <p className="text-[14px] sm:text-[15px] text-[#737b88] mb-4">
+                                    {t('calculator.photosSub', 'Ajoutez des photos pour obtenir un devis encore plus précis.')}
+                                </p>
 
-                                {/* Tip */}
-                                <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-700 font-medium">
-                                    <Camera className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                                {/* Photo tip */}
+                                <div className="mb-4 flex items-start gap-2.5 px-3.5 py-2.5 rounded-[11px] bg-[#fff8df] text-[#65541c] text-[12.5px] font-medium">
+                                    <Camera className="w-4 h-4 shrink-0 mt-0.5 text-[#b18a00]" />
                                     <span>{t('calculator.photosTip', "Conseil : photographiez l'espace global, le sol existant et tout obstacle potentiel.")}</span>
                                 </div>
 
-                                {/* Drop zone */}
-                                <div className="border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center hover:bg-slate-50 transition-colors cursor-pointer relative">
-                                    <input type="file" multiple accept="image/*"
-                                        onChange={e => setPhotos([...photos, ...Array.from(e.target.files)])}
-                                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                                    <div className="flex flex-col items-center gap-2 text-slate-500 pointer-events-none">
-                                        <div className="w-12 h-12 bg-yellow-50 text-yellow-500 rounded-full flex items-center justify-center">
+                                {/* Upload Zone */}
+                                <div className="border-[1.5px] border-dashed border-[#cbd1d9] hover:border-[#eeb900] rounded-[13px] p-6 text-center bg-[#fafbfc] hover:bg-[#fffaf0]/40 transition-colors cursor-pointer relative">
+                                    <input
+                                        type="file"
+                                        multiple
+                                        accept="image/*"
+                                        onChange={e => {
+                                            if (e.target.files?.length) {
+                                                setPhotos(prev => [...prev, ...Array.from(e.target.files)]);
+                                            }
+                                        }}
+                                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                    />
+                                    <div className="flex flex-col items-center gap-2 text-[#586474] pointer-events-none">
+                                        <div className="w-12 h-12 rounded-full bg-[#fff5cc] text-[#8a6900] flex items-center justify-center">
                                             <Camera className="w-6 h-6" />
                                         </div>
-                                        <span className="font-bold text-sm">{t('calculator.photosClick', 'Cliquez pour sélectionner des photos')}</span>
-                                        <span className="text-xs text-slate-400">{t('calculator.photosDrag', 'ou glissez-déposez ici')}</span>
+                                        <span className="font-extrabold text-[14px] text-[#171b28]">
+                                            {t('calculator.photosClick', 'Cliquez pour sélectionner des photos')}
+                                        </span>
+                                        <span className="text-[12px] text-[#8a94a2]">
+                                            {t('calculator.photosDrag', 'ou glissez-déposez ici')}
+                                        </span>
                                     </div>
                                 </div>
 
                                 {photos.length > 0 && (
-                                    <div className="grid grid-cols-3 gap-2">
+                                    <div className="flex flex-wrap gap-2.5 mt-3.5">
                                         {photos.map((p, i) => (
-                                            <div key={i} className="relative group rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-50 flex items-center justify-center">
+                                            <div key={i} className="relative group w-[88px] h-[75px] rounded-[8px] overflow-hidden border border-[#e5e7eb] bg-[#f6f7f8] flex items-center justify-center">
                                                 {p.type?.startsWith('image/') ? (
                                                     <img src={URL.createObjectURL(p)} alt={p.name} className="w-full h-full object-cover" />
                                                 ) : (
-                                                    <div className="flex flex-col items-center gap-1 text-slate-400 p-2 text-center">
-                                                        <FileText className="w-6 h-6" />
-                                                        <span className="text-[10px] break-all">{p.name}</span>
-                                                    </div>
+                                                    <FileText className="w-6 h-6 text-[#8a94a2]" />
                                                 )}
-                                                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                                    <button type="button" onClick={e => { e.preventDefault(); e.stopPropagation(); setPhotos(photos.filter((_, idx) => idx !== i)); }}
-                                                        className="bg-red-500 text-white p-2 rounded-full hover:bg-red-600 transition-all shadow-lg">
-                                                        <Trash2 className="w-4 h-4" />
-                                                    </button>
-                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={e => {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        setPhotos(prev => prev.filter((_, idx) => idx !== i));
+                                                    }}
+                                                    aria-label={t('calculator.remove_surface', 'Supprimer')}
+                                                    className="absolute top-1 right-1 w-6 h-6 rounded-full bg-[#171b28]/75 hover:bg-rose-600 text-white flex items-center justify-center transition-colors cursor-pointer"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
                                             </div>
                                         ))}
                                     </div>
                                 )}
 
-                                <div className="flex gap-3 pt-1">
-                                    <button type="button" onClick={() => setStep(4)}
-                                        className="w-1/3 bg-slate-100 hover:bg-slate-200 text-slate-700 py-3 rounded-xl font-bold transition-colors">
-                                        {t('calculator.back', 'Retour')}
+                                {/* Live Récapitulatif */}
+                                <div className="mt-4 bg-[#fafafa] border border-[#e5e7eb] rounded-[12px] p-4 space-y-1.5 text-[13px] text-[#596474]">
+                                    <h3 className="text-[15px] font-extrabold text-[#171b28] mb-2">
+                                        {t('calculator.summary_title', 'Récapitulatif de votre demande')}
+                                    </h3>
+
+                                    {formData.include_chape && (
+                                        <>
+                                            <p className="m-0">
+                                                <b className="text-[#171b28]">{t('calculator.summary_chape', 'Chape')} :</b>{' '}
+                                                <span className="tabular-nums">
+                                                    {formData.surfaces
+                                                        .filter(s => parseFloat(s.surface) > 0)
+                                                        .map(s => `${s.surface} m² · ${s.thickness} cm`)
+                                                        .join('; ')}
+                                                </span>
+                                                {' · '}
+                                                {formData.work_type === 'repair'
+                                                    ? t('calculator.renovation', 'Rénovation')
+                                                    : t('calculator.newBuild', 'Nouvelle construction')}
+                                            </p>
+                                            <p className="m-0">
+                                                <b className="text-[#171b28]">{t('calculator.summary_chape_opts', 'Options chape')} :</b>{' '}
+                                                {chapeOptionsSummary}
+                                            </p>
+                                        </>
+                                    )}
+
+                                    {formData.include_isolation && (
+                                        <>
+                                            <p className="m-0">
+                                                <b className="text-[#171b28]">{t('calculator.summary_iso', 'Isolation')} :</b>{' '}
+                                                {formData.iso_type === 'eps'
+                                                    ? t('calculator.eps_liquide_title', 'Isolation EPS liquide')
+                                                    : t('calculator.pur_card_title', 'Isolation PUR')}
+                                                {' – '}
+                                                <span className="tabular-nums">
+                                                    {formData.isolations
+                                                        .filter(iso => parseFloat(iso.surface) > 0)
+                                                        .map(iso => `${iso.surface} m² · ${iso.thickness} cm`)
+                                                        .join('; ')}
+                                                </span>
+                                            </p>
+                                            {formData.iso_type === 'pur' && (
+                                                <p className="m-0">
+                                                    <b className="text-[#171b28]">{t('calculator.summary_iso_opts', 'Options isolation')} :</b>{' '}
+                                                    {isoOptionsSummary || t('calculator.summary_none', 'Aucune')}
+                                                </p>
+                                            )}
+                                        </>
+                                    )}
+
+                                    <p className="m-0">
+                                        <b className="text-[#171b28]">{t('calculator.summary_site', 'Chantier')} :</b>{' '}
+                                        {formData.site_address}
+                                    </p>
+                                    <p className="m-0">
+                                        <b className="text-[#171b28]">{t('calculator.summary_date', 'Date souhaitée')} :</b>{' '}
+                                        {formData.approximate_date
+                                            ? new Date(formData.approximate_date + 'T12:00:00').toLocaleDateString(i18n.language, { day: '2-digit', month: '2-digit', year: 'numeric' })
+                                            : t('calculator.summary_date_none', 'Non précisée')}
+                                    </p>
+                                    <p className="m-0">
+                                        <b className="text-[#171b28]">{t('calculator.summary_contact', 'Contact')} :</b>{' '}
+                                        {formData.client_type === 'juridica'
+                                            ? `${formData.client_company_name || t('clients.type_legal', 'Entreprise')} (${formData.client_first_name} ${formData.client_last_name})`
+                                            : `${formData.client_first_name} ${formData.client_last_name}`}
+                                        {formData.client_phone ? `, ${formData.client_phone}` : ''}
+                                        {formData.client_email ? `, ${formData.client_email}` : ''}
+                                    </p>
+                                </div>
+
+                                {error && (
+                                    <div className="mt-4 px-3.5 py-2.5 rounded-[9px] bg-[#fff1f0] border border-[#ffd1ce] text-[#b42318] text-[13px] font-medium">
+                                        {error}
+                                    </div>
+                                )}
+
+                                <div className="mt-6 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => { setError(''); setStep(4); }}
+                                        className="w-full sm:w-auto min-w-[140px] px-6 py-3 rounded-[28px] bg-[#f0f2f4] hover:bg-[#e5e8eb] text-[#485363] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                                        <span>{t('calculator.back', 'Retour')}</span>
                                     </button>
-                                    <button type="submit" disabled={submitting}
-                                        className="w-2/3 bg-yellow-400 hover:bg-yellow-500 disabled:bg-yellow-200 text-slate-900 py-3 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 shadow-lg shadow-yellow-400/30">
-                                        {submitting
-                                            ? <Loader2 className="w-5 h-5 animate-spin" />
-                                            : photos.length > 0
-                                                ? t('calculator.get_quote_with_photos', `Recevoir le devis (${photos.length} photo${photos.length > 1 ? 's' : ''})`)
-                                                : t('calculator.get_quote', 'Recevoir le devis')
-                                        }
-                                        {!submitting && <ChevronRight className="w-5 h-5" />}
+                                    <button
+                                        type="submit"
+                                        disabled={submitting}
+                                        className="w-full sm:w-auto min-w-[185px] px-7 py-3 rounded-[28px] bg-[#eeb900] hover:bg-[#d5a500] disabled:opacity-60 text-[#171b28] text-[14px] font-extrabold transition-colors inline-flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(238,185,0,0.35)] cursor-pointer"
+                                    >
+                                        {submitting ? (
+                                            <Loader2 className="w-5 h-5 animate-spin" />
+                                        ) : (
+                                            <>
+                                                <span>
+                                                    {photos.length > 0
+                                                        ? `${t('calculator.get_quote', 'Recevoir le devis')} (${photos.length})`
+                                                        : t('calculator.get_quote', 'Recevoir le devis')}
+                                                </span>
+                                                <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                                            </>
+                                        )}
                                     </button>
                                 </div>
 
-                                <div className="flex justify-center">
-                                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 bg-slate-50 px-3 py-1.5 rounded-full border border-slate-100">
+                                <div className="mt-4 flex justify-center">
+                                    <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#8a94a2] bg-[#f7f8fa] px-3 py-1.5 rounded-full border border-[#edf0f3]">
                                         <ShieldCheck className="w-3.5 h-3.5" />
-                                        {t('calculator.secureData', 'Données sécurisées et confidentielles.')}
+                                        <span>{t('calculator.secureData', 'Données sécurisées et confidentielles.')}</span>
                                     </div>
                                 </div>
                             </div>
                         )}
-
                     </form>
                 </div>
             </main>

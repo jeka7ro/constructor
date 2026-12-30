@@ -29,6 +29,7 @@ import AddressAutocomplete from '../../components/AddressAutocomplete'
 import SearchableSelect from '../../components/SearchableSelect'
 import { useTenantStore } from '../../store/tenantStore'
 import { useUIStore } from '../../store/uiStore'
+import { prunePlanningCaches, readPendingQuotesCache, writePendingQuotesCache } from '../../utils/planningCache'
 
 const API_BASE = import.meta.env.VITE_API_URL?.replace('/api', '') || ''
 
@@ -148,11 +149,18 @@ export default function AdminOverview() {
             quoteGestureRef.current = { id: null, quote: null, startX: 0, startY: 0, mode: null, dx: 0 };
             setSwipingQuote({ id: null, dx: 0 });
         };
+        const handleWindowBlur = () => {
+            if (!quoteGestureRef.current.id) return;
+            quoteGestureRef.current = { id: null, quote: null, startX: 0, startY: 0, mode: null, dx: 0 };
+            setSwipingQuote({ id: null, dx: 0 });
+        };
         window.addEventListener('mousemove', handleWindowMouseMove);
         window.addEventListener('mouseup', handleWindowMouseUp);
+        window.addEventListener('blur', handleWindowBlur);
         return () => {
             window.removeEventListener('mousemove', handleWindowMouseMove);
             window.removeEventListener('mouseup', handleWindowMouseUp);
+            window.removeEventListener('blur', handleWindowBlur);
         };
     }, [])
 
@@ -379,14 +387,21 @@ export default function AdminOverview() {
 
     const handleConfirmDeleteQuote = async () => {
         if (!quoteToDelete) return;
+        const deletedId = quoteToDelete.id;
         setIsDeletingQuote(true);
         try {
-            await api.delete(`/admin/work-orders/${quoteToDelete.id}`);
-            setPendingQuotes(prev => prev.filter(q => String(q.id) !== String(quoteToDelete.id)));
-            setAllWorkOrders(prev => prev.filter(w => String(w.id) !== String(quoteToDelete.id)));
+            await api.delete(`/admin/work-orders/${deletedId}`);
+            prunePlanningCaches(deletedId);
+            setPendingQuotes(prev => {
+                const next = prev.filter(q => String(q.id) !== String(deletedId));
+                writePendingQuotesCache(next);
+                return next;
+            });
+            setAllWorkOrders(prev => prev.filter(w => String(w.id) !== String(deletedId)));
+            setRecentWorkOrders(prev => prev.filter(w => String(w.id) !== String(deletedId)));
             showToast(t('quotes.delete_success', 'Le devis a été supprimé avec succès !'), 'success');
             setQuoteToDelete(null);
-            fetchWorkOrdersStats();
+            fetchWorkOrdersStats({ force: true });
         } catch (err) {
             console.error('Error deleting pending quote:', err);
             showToast(t('quotes.err_delete', 'Erreur lors de la suppression du devis.'), 'error');
@@ -460,7 +475,7 @@ export default function AdminOverview() {
     }, [quickCreateForm.latitude, quickCreateForm.longitude, quickCreateStep])
 
     const [clients, setClients] = useState([])
-    const [pendingQuotes, setPendingQuotes] = useState([])
+    const [pendingQuotes, setPendingQuotes] = useState(() => readPendingQuotesCache())
     const [showPendingQuotesModal, setShowPendingQuotesModal] = useState(false)
     const [rightRailSlim, setRightRailSlim] = useState(() => {
         if (typeof window === 'undefined') return false
@@ -516,6 +531,7 @@ export default function AdminOverview() {
                 setNewQuotesAlert(prev => [...prev, ...newlyFound])
             }
             setPendingQuotes(validQuotes)
+            writePendingQuotesCache(validQuotes)
         } catch (e) { console.error('fetchPendingQuotes', e) }
     }
 
@@ -562,9 +578,11 @@ export default function AdminOverview() {
 
     useEffect(() => {
         const loadAll = async () => {
-            // FIRE CALENDAR FIRST (Top Priority)
+            // FIRE CALENDAR + PENDING QUOTES FIRST (Top Priority — eliminates empty-to-full flash in right sidebar)
             if (isShortTerm) {
-                await fetchWorkOrdersStats();
+                await Promise.all([fetchWorkOrdersStats(), fetchPendingQuotes()]);
+            } else {
+                fetchPendingQuotes();
             }
             
             // Le rulăm secvențial pe cele importante pentru a NU sufoca pool-ul de conexiuni la DB (QueuePool Overflow)
@@ -575,7 +593,6 @@ export default function AdminOverview() {
             // Restul (statistici mici) pot rula în paralel
             fetchActiveWorkers();
             fetchStats();
-            fetchPendingQuotes();
             fetchFleetAlerts();
             fetchChartData();
             fetchComplaints();
@@ -720,7 +737,7 @@ export default function AdminOverview() {
         void fetchMonthWindow(dateObj, false)
     }, [fetchMonthWindow])
 
-    const fetchWorkOrdersStats = async ({ backgroundTodayOnly = false } = {}) => {
+    const fetchWorkOrdersStats = async ({ backgroundTodayOnly = false, force = false } = {}) => {
         try {
             // Background polling: fetch ONLY current day + next 7 days (a few KB instead of 18 months / 2.85 MB!)
             if (backgroundTodayOnly) {
@@ -728,7 +745,7 @@ export default function AdminOverview() {
                 const startStr = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString().split('T')[0]
                 const endStr = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7).toISOString().split('T')[0]
                 const res = await api.get(`/admin/work-orders${getTodayWindowParams()}`)
-                if (Date.now() - lastMutationTime.current < 5000) return
+                if (!force && Date.now() - lastMutationTime.current < 5000) return
                 const incoming = res.data?.items || res.data || []
                 if (Array.isArray(incoming)) {
                     let newlyFoundReschedules = []
@@ -755,8 +772,8 @@ export default function AdminOverview() {
             const { startStr: fastStartStr, endStr: fastEndStr } = getFastDateBounds()
             const res = await api.get(`/admin/work-orders${getFastDateParams()}`)
             
-            // Daca s-a facut o mutare/editare in ultimele 5 secunde, ignoram polling-ul pentru a nu suprascrie UI-ul cu date vechi
-            if (Date.now() - lastMutationTime.current < 5000) {
+            // Daca s-a facut o mutare/editare in ultimele 5 secunde, ignoram polling-ul pentru a nu suprascrie UI-ul cu date vechi (dar NU ignoram refresh-ul explicit dupa stergere/revert)
+            if (!force && Date.now() - lastMutationTime.current < 5000) {
                 return;
             }
             
@@ -799,6 +816,8 @@ export default function AdminOverview() {
                 // If user is currently viewing another month outside the default window, keep that month fresh too
                 const viewedDate = activeCalendarDateRef.current
                 if (viewedDate) {
+                    const nowDate = new Date()
+                    const currentMonthKey = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`
                     const viewedKey = `${viewedDate.getFullYear()}-${String(viewedDate.getMonth() + 1).padStart(2, '0')}`
                     if (viewedKey !== currentMonthKey) {
                         void fetchMonthWindow(viewedDate, true)
@@ -1254,12 +1273,29 @@ export default function AdminOverview() {
     };
 
     const handleOrderRescheduled = async (woId, newDate, newTime, revert = false, durationDays = undefined, updatedWo = null) => {
+        if (woId && updatedWo?._deleted) {
+            prunePlanningCaches(woId);
+            setAllWorkOrders(prev => prev.filter(wo => String(wo.id) !== String(woId)));
+            setRecentWorkOrders(prev => prev.filter(wo => String(wo.id) !== String(woId)));
+            setPendingQuotes(prev => {
+                const next = prev.filter(q => String(q.id) !== String(woId));
+                writePendingQuotesCache(next);
+                return next;
+            });
+            fetchWorkOrdersStats({ force: true });
+            fetchPendingQuotes();
+            return;
+        }
         if (woId) {
             const quoteInPending = pendingQuotes.find(q => String(q.id) === String(woId));
             
             if (quoteInPending) {
                 // Dacă a fost tras un Devis din așteptare, îl mutăm vizual instant în calendar
-                setPendingQuotes(prev => prev.filter(q => String(q.id) !== String(woId)));
+                setPendingQuotes(prev => {
+                    const next = prev.filter(q => String(q.id) !== String(woId));
+                    writePendingQuotesCache(next);
+                    return next;
+                });
                 setAllWorkOrders(prev => {
                     // Prevent duplicates: check if WO already exists
                     const exists = prev.some(w => String(w.id) === String(woId));
@@ -1308,7 +1344,7 @@ export default function AdminOverview() {
         }
         
         if (revert || !woId) {
-            fetchWorkOrdersStats();
+            fetchWorkOrdersStats({ force: true });
             fetchPendingQuotes();
         }
         // Eliminat api.get imediat pentru a preveni race-conditions in care DB-ul returneaza data veche. 
@@ -1576,9 +1612,13 @@ export default function AdminOverview() {
                                                     if (woInCalendar) {
                                                         setPendingQuotes(pq => {
                                                             if (pq.some(q => String(q.id) === String(woId))) return pq;
-                                                            return [...pq, { ...woInCalendar, status: 'pending', scheduled_date: null }];
+                                                            const nextPq = [...pq, { ...woInCalendar, status: 'pending', scheduled_date: null }];
+                                                            writePendingQuotesCache(nextPq);
+                                                            return nextPq;
                                                         });
-                                                        return prev.filter(w => String(w.id) !== String(woId));
+                                                        const nextOrders = prev.filter(w => String(w.id) !== String(woId));
+                                                        if (typeof window !== 'undefined') window.__adminPlanningOrdersCache = nextOrders;
+                                                        return nextOrders;
                                                     }
                                                     return prev;
                                                 });
@@ -1704,9 +1744,13 @@ export default function AdminOverview() {
                                                         if (woInCalendar) {
                                                             setPendingQuotes(pq => {
                                                                 if (pq.some(q => String(q.id) === String(woId))) return pq;
-                                                                return [...pq, { ...woInCalendar, status: 'pending', scheduled_date: null }];
+                                                                const nextPq = [...pq, { ...woInCalendar, status: 'pending', scheduled_date: null }];
+                                                                writePendingQuotesCache(nextPq);
+                                                                return nextPq;
                                                             });
-                                                            return prev.filter(w => String(w.id) !== String(woId));
+                                                            const nextOrders = prev.filter(w => String(w.id) !== String(woId));
+                                                            if (typeof window !== 'undefined') window.__adminPlanningOrdersCache = nextOrders;
+                                                            return nextOrders;
                                                         }
                                                         return prev;
                                                     });
@@ -1759,7 +1803,7 @@ export default function AdminOverview() {
                                     </div>
                                 </div>
                                 
-                                <div className="flex-1 overflow-y-auto p-1.5 space-y-1.5 custom-scrollbar apple-scroll-container min-h-0 bg-slate-50/50 dark:bg-slate-950/30">
+                                <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] p-1.5 space-y-1.5 custom-scrollbar apple-scroll-container min-h-0 bg-slate-50/50 dark:bg-slate-950/30">
                                     {pendingQuotes.length === 0 && (
                                         <p className="text-xs text-slate-400 p-4 text-center italic">{t('overview.no_pending_quotes', 'Aucun devis en attente')}</p>
                                     )}
@@ -1908,10 +1952,10 @@ export default function AdminOverview() {
                                                         }
                                                     }}
                                                     onDoubleClick={() => navigate(`/admin/work-orders/${quote.id}`)}
-                                                    style={{
-                                                        transform: isSwipingThis ? `translateX(${swipingQuote.dx}px)` : 'translateX(0px)',
-                                                        transition: isSwipingThis ? 'none' : 'transform 180ms ease-out',
-                                                    }}
+                                                    style={isSwipingThis ? {
+                                                        transform: `translateX(${swipingQuote.dx}px)`,
+                                                        transition: 'none',
+                                                    } : undefined}
                                                     className={`apple-craft-card border rounded-lg px-2.5 py-1.5 cursor-grab active:cursor-grabbing relative group ${
                                                         isStarred
                                                             ? 'border-amber-300 dark:border-amber-600/70 ring-1 ring-amber-200/60 dark:ring-amber-800/40'

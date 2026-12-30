@@ -12,6 +12,7 @@ import api from '../lib/api';
 import WeatherWidget from './WeatherWidget';
 import DateMismatchGuardModal, { getReminderDateMismatch, parseFlexDate } from './DateMismatchGuardModal';
 import { evaluateTeamDaySchedule, estimateSingleOrderDuration, DEFAULT_TRUCK_SCHEDULE, formatEstimatedEndClock, parseHHMMToMinutes } from '../utils/workDurationEstimator';
+import { prunePlanningCaches } from '../utils/planningCache';
 
 const PUBLIC_HOLIDAYS_BE = [
     { date: '2025-01-01', name: 'Nieuwjaar' },
@@ -2857,7 +2858,8 @@ export default function ShortWorksCalendar({
                                     setOrderToDelete(null);
                                     try {
                                         await apiClient.delete(`${apiBasePath}/${idToDelete}`);
-                                        if (onOrderRescheduled) onOrderRescheduled();
+                                        prunePlanningCaches(idToDelete);
+                                        if (onOrderRescheduled) onOrderRescheduled(idToDelete, undefined, undefined, false, undefined, { _deleted: true });
                                         else window.location.reload();
                                     } catch (e) {
                                         console.error("Eroare la stergere:", e);
