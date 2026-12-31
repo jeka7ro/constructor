@@ -826,6 +826,7 @@ def _build_extraction_prompt(
     admin_name: str = "Iulian",
     time_greeting: str = "Bună ziua",
     chat_memory: Optional[dict] = None,
+    suppress_greeting: bool = False,
 ) -> str:
     ctx = org_context or {}
     teams_line = (
@@ -842,14 +843,19 @@ def _build_extraction_prompt(
                 f"- Ultimul deviz/lucrare discutată chiar acum: {chat_memory.get('last_quote_number') or '—'} "
                 f"(Client: {chat_memory.get('last_client_name') or '—'})"
             )
+        if chat_memory.get("last_checked_date"):
+            mem_lines.append(f"- Ultima dată de Planning verificată chiar acum: {chat_memory['last_checked_date']}")
+        if chat_memory.get("pending_route_plan"):
+            rp = chat_memory["pending_route_plan"]
+            mem_lines.append(f"- Tocmai ai propus o ordine optimă de traseu pentru data {rp.get('date')} ({len(rp.get('updates') or [])} lucrări) — dacă adminul zice „aranjează-le așa” / „ok” / „pune-le așa”, setează intent='apply_route_order'!")
         for t in (chat_memory.get("turns") or [])[-6:]:
             role_lbl = "Admin" if t.get("role") == "user" else "Asistent"
             mem_lines.append(f"- [{role_lbl}]: {str(t.get('text') or '')[:220]}")
         if mem_lines:
             memory_block = (
                 "\nMEMORIE CONVERSAȚIE RECENTĂ (folosește acest context ca să NU o iei de la capăt! "
-                "Dacă adminul zice „mută-l pe data de...”, „trimite-mi PDF-ul”, „schimbă echipa” fără să repete numărul, "
-                "se referă la ultimul deviz discutat de mai jos — completează automat quote_number și client_name din memorie!):\n"
+                "Dacă adminul zice „mută-l pe data de...”, „trimite-mi PDF-ul”, „care e ordinea optimă?”, „aranjează-le așa” "
+                "fără să repete numărul sau data, preia automat din memoria de mai jos!):\n"
                 + "\n".join(mem_lines)
                 + "\n"
             )
@@ -891,18 +897,23 @@ STARE CURENTĂ: TOCMAI S-A CREAT UN DEVIZ CU PDF ȘI AȘTEAPTĂ EVENTUAL TRIMITE
 - Dacă pune orice întrebare de planning / client / preț / nisip / deviz => folosește intentul respectiv.
 - Dacă dictează un client/deviz/comandă nouă => intent="create_quote" sau "create_order", is_new_quote=true.
 """
+    greeting_rule = (
+        f"CONVERSAȚIE ÎN DESFĂȘURARE: Ai salutat deja mai devreme! ESTE STRICT INTERZIS să mai scrii „Bună dimineața”, „Bună ziua”, „Bună seara” sau „Salut” — răspunde DIRECT la subiect, concis și natural ca într-un chat inteligent de pe web!"
+        if suppress_greeting
+        else f"Primul mesaj al conversației: poți folosi o singură dată „{time_greeting}, {admin_name}!” (NICIODATĂ „Salut” sau „DavideChape”)."
+    )
     return f"""Ești cel mai inteligent asistent intern de dispecerat și devize al firmei Davide Chape din Belgia (turnare șapă / chape + izolație PUR pulverizată + izolație EPS lichidă).
-Data de azi în Belgia este: {today_iso}. Formula de salut potrivită pentru ora curentă este: „{time_greeting}”.
+Data de azi în Belgia este: {today_iso}.
 Administratorul cu care vorbești se numește {admin_name} (conduce 90% din timp și îți dă comenzi vocale sau scurte mesaje text în ROMÂNĂ, uneori cu nume/străzi belgiene în FR/NL).
-IMPORTANT TON: NU folosi NICIODATĂ cuvântul „Salut”! Folosește exclusiv „{time_greeting}, {admin_name}!” când saluți, sau replici politicoase directe („Da, {admin_name}, adăugăm imediat!”, „Sigur, {admin_name}, verific imediat!”). Adresează-te MEREU cu „{admin_name}” (niciodată „DavideChape”).
+IMPORTANT TON: {greeting_rule}
 {teams_line}
 {pricing_line}
 
 Înțelege PERFECT SENSUL real al mesajului (sute de formulări naturale posibile!) și returnează STRICT JSON valid (fără markdown):
 {{
-  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "help" | "assistant_chat" | "ignore",
-  "reply_intro": "o replică caldă, politicoasă și scurtă în română adresată lui {admin_name} (ex: '{time_greeting}, {admin_name}! Adăugăm imediat!', 'Da, {admin_name}, pregătesc imediat!', 'Sigur, {admin_name}, am actualizat!'), FĂRĂ 'Salut', sau null",
-  "reply_text": "dacă intent='assistant_chat', răspunsul tău complet, concis și politicos în română adresat lui {admin_name} (cu '{time_greeting}, {admin_name}!' dacă e un salut, FĂRĂ 'Salut'!) folosind regulile Davide Chape de mai sus; altfel null",
+  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "help" | "assistant_chat" | "ignore",
+  "reply_intro": "o replică scurtă, naturală, directă în română (FĂRĂ salut repetat dacă conversația e deja în desfășurare!), sau null",
+  "reply_text": "dacă intent='assistant_chat', răspunsul tău complet, concis și inteligent în română folosind regulile Davide Chape (FĂRĂ salut repetat dacă conversația e deja în desfășurare!); altfel null",
   "is_quote_request": true/false,
   "is_new_quote": true/false,
   "check_date": "YYYY-MM-DD (pentru check_date / check_week / check_free_teams, rezolvată relativ la {today_iso}) sau null",
@@ -964,11 +975,13 @@ Ghid complet de intenții (alege EXACT intenția potrivită):
 8. `check_sand_stations`: „unde e cea mai apropiată stație de nisip lângă Gent?”, „stație de nisip lângă mine / lângă Bruxelles” (pune site_address sau use_current_location=true).
 9. `check_work_order`: „în ce stadiu e DEV2027-0005?”, „ce e cu lucrarea lui Scaringi?” (pune quote_number și/sau client_name).
 10. `get_quote_pdf`: „trimite-mi PDF-ul lui Jean Dupont”, „dă-mi PDF-ul de la DEV2027-0005” (pune quote_number și/sau client_name).
-11. `modify_existing_order`: „mută-l pe Scaringi pe 20 februarie la Petrea”, „schimbă echipa la DEV2027-0005 pe Vitiok”, „programează DEV2027-0005 marți la Badea” (pune quote_number / client_name + approximate_date + team_name + start_time).
-12. `help`: „ce știi să faci?”, „ajutor”, „cum te folosesc?”.
-13. `assistant_chat`: orice altă întrebare legată de activitatea Davide Chape (ex: „Badea poate duce 240 m² de 8 cm singur fără grue?”, „care e TVA-ul la renovare?”, „de la câți km se plătește transport?”) sau dacă se adresează direct asistentului („salut, ești acolo?”) => răspunde cald și precis în `reply_text`!
-14. `create_quote` / `create_order` / `edit_draft`: creare/modificare deviz sau comandă (inclusiv când scrie un mesaj scurt DOAR cu numele clientului: „client nou Jean Dupont”, „Andrei Chiperi”, „Vasile Popescu” => intent="create_quote" sau "edit_draft", is_quote_request=true, force_new_client=true dacă a scris „client nou”).
-15. `ignore`: doar conversație banală între colegi fără legătură cu afacerea sau fără să se adreseze asistentului.
+11. `modify_existing_order`: „mută-l pe Scaringi pe 20 februarie la Petrea”, „mută pe data de 2.01 devizul ăsta”, „schimbă echipa la DEV2027-0005 pe Vitiok”, „programează DEV2027-0005 marți la Badea” (pune quote_number / client_name + approximate_date + team_name + start_time).
+12. `optimize_day_route`: DOAR când ÎNTREABĂ consultativ fără să ceară salvarea („care ar fi ordinea optimă de executare a lucrărilor?”, „care ar fi primul, al doilea, al treilea după adresă/distanță?”) — pune check_date (din mesaj sau din MEMORIE) + team_name dacă a zis o echipă.
+13. `apply_route_order`: când CERE ACȚIUNE de aranjare/atribuire în Planning pe o zi! Exemple: „pe data de 11.01 toate cele 3 lucrări atribuie-le echipei Badea și stabilește ordinea în planning conform celei mai optime rute”, „atribuie toate lucrările de pe 11 ianuarie la Badea și aranjează-le optim”, „aranjează-le pentru mine așa”, „pune-le în ordinea asta în planning”. Pune OBLIGATORIU check_date (YYYY-MM-DD) și team_name (dacă cere să le atribuie unei echipe, ex. 'Echipa Badea')! NU confunda asta cu `check_date`!
+14. `help`: „ce știi să faci?”, „ajutor”, „cum te folosesc?”.
+15. `assistant_chat`: orice altă întrebare legată de activitatea Davide Chape (ex: „Badea poate duce 240 m² de 8 cm singur fără grue?”, „care e TVA-ul la renovare?”, „de la câți km se plătește transport?”) sau dacă se adresează direct asistentului => răspunde natural și precis în `reply_text`!
+16. `create_quote` / `create_order` / `edit_draft`: creare/modificare deviz sau comandă (inclusiv când scrie un mesaj scurt DOAR cu numele clientului: „client nou Jean Dupont”, „Andrei Chiperi”, „Vasile Popescu” => intent="create_quote" sau "edit_draft", is_quote_request=true, force_new_client=true dacă a scris „client nou”).
+17. `ignore`: doar conversație banală între colegi fără legătură cu afacerea sau fără să se adreseze asistentului.
 
 Reguli tehnice:
 - Pentru șapă: grosimea implicită este 6 cm dacă nu se menționează; "has_duramint" (fibre) este mereu true.
@@ -1009,6 +1022,7 @@ def extract_quote_from_message(
     org_context: Optional[dict] = None,
     admin_name: str = "Iulian",
     chat_memory: Optional[dict] = None,
+    suppress_greeting: bool = False,
 ) -> Optional[dict]:
     """Extracts structured intent & quote JSON from audio bytes and/or text using Gemini Flash (with OpenAI fallback)."""
     from app.services.voice_assistant_skills import get_time_greeting_ro
@@ -1022,6 +1036,7 @@ def extract_quote_from_message(
         admin_name=admin_name,
         time_greeting=get_time_greeting_ro(),
         chat_memory=chat_memory,
+        suppress_greeting=suppress_greeting,
     )
     gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
     openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
@@ -1496,8 +1511,12 @@ def _save_chat_memory(
     user_text: str,
     bot_text: str,
     wo: Optional[WorkOrder] = None,
+    checked_date: Optional[str] = None,
+    pending_route_plan: Optional[dict] = None,
+    clear_route_plan: bool = False,
+    mark_greeted: bool = False,
 ) -> None:
-    """Persists rolling 6-turn conversation memory + last discussed WorkOrder for natural follow-ups."""
+    """Persists rolling 6-turn conversation memory + last discussed WorkOrder/date/route + greeting timestamp."""
     try:
         mem = _get_chat_memory(db, group_id)
         turns = list(mem.get("turns") or [])
@@ -1510,6 +1529,14 @@ def _save_chat_memory(
             mem["last_wo_id"] = wo.id
             mem["last_quote_number"] = wo.quote_number
             mem["last_client_name"] = wo.client_name
+        if checked_date:
+            mem["last_checked_date"] = checked_date
+        if pending_route_plan is not None:
+            mem["pending_route_plan"] = pending_route_plan
+        elif clear_route_plan:
+            mem.pop("pending_route_plan", None)
+        if mark_greeted or not mem.get("last_greeted_at"):
+            mem["last_greeted_at"] = datetime.utcnow().isoformat()
         existing = db.execute(
             sqlt("SELECT id FROM saas_app.voice_quote_drafts WHERE group_id = :gid AND status = 'chat_memory' LIMIT 1"),
             {"gid": group_id},
@@ -1537,29 +1564,54 @@ def _save_chat_memory(
         logger.debug(f"[VoiceQuote] save_chat_memory skipped: {e}")
 
 
+def _is_greeting_suppressed(chat_memory: dict) -> bool:
+    """Returns True if we already greeted within the last 4 hours (or have active turns)."""
+    if chat_memory.get("turns"):
+        return True
+    lg = chat_memory.get("last_greeted_at")
+    if lg:
+        try:
+            dt_g = datetime.fromisoformat(str(lg).replace("Z", ""))
+            if (datetime.utcnow() - dt_g).total_seconds() < 4 * 3600:
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _get_latest_active_draft(db: Session, group_id: str) -> Optional[dict]:
-    row = db.execute(
+    rows = db.execute(
         sqlt(
             "SELECT id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, updated_at "
             "FROM saas_app.voice_quote_drafts "
             "WHERE group_id = :gid AND status IN ('pending_confirm', 'pending_modify', 'created_draft') "
             "  AND updated_at >= NOW() - INTERVAL '12 hours' "
-            "ORDER BY updated_at DESC LIMIT 1"
+            "ORDER BY updated_at DESC LIMIT 5"
         ),
         {"gid": group_id},
-    ).fetchone()
-    if not row:
-        return None
-    return {
-        "id": row.id,
-        "organization_id": row.organization_id,
-        "group_id": row.group_id,
-        "sender_phone": row.sender_phone,
-        "sender_name": row.sender_name,
-        "status": row.status,
-        "extracted_data": dict(row.extracted_data or {}) if isinstance(row.extracted_data, dict) else {},
-        "work_order_id": row.work_order_id,
-    }
+    ).fetchall()
+    for row in rows:
+        ed = dict(row.extracted_data or {}) if isinstance(row.extracted_data, dict) else {}
+        # Ignore zombie empty pending_confirm drafts (no client_name AND no surfaces/isolations)
+        if row.status == "pending_confirm":
+            has_c = bool((ed.get("client_name") or "").strip())
+            has_w = bool(
+                any(float(s.get("surface") or 0) > 0 for s in (ed.get("surfaces") or []))
+                or any(float(i.get("surface") or 0) > 0 for i in (ed.get("isolations") or []))
+            )
+            if not has_c and not has_w:
+                continue
+        return {
+            "id": row.id,
+            "organization_id": row.organization_id,
+            "group_id": row.group_id,
+            "sender_phone": row.sender_phone,
+            "sender_name": row.sender_name,
+            "status": row.status,
+            "extracted_data": ed,
+            "work_order_id": row.work_order_id,
+        }
+    return None
 
 
 def _find_org_for_voice_group(db: Session, group_id: str) -> Optional[Tuple[str, str]]:
@@ -1623,11 +1675,15 @@ async def handle_voice_quote_group_message(
         find_work_order_by_ref,
         format_work_order_status_ro,
         format_help_message_ro,
+        strip_repeated_greeting,
+        compute_optimal_day_route,
+        format_optimal_route_ro,
     )
 
     admin_name = resolve_admin_first_name(sender_name)
     active = _get_latest_active_draft(db, group_id)
     chat_memory = _get_chat_memory(db, group_id)
+    suppress_greeting = _is_greeting_suppressed(chat_memory)
     org_ctx = get_org_assistant_context(db, org_id)
     available_teams = org_ctx.get("team_names") or get_active_team_names(db, org_id)
 
@@ -1835,6 +1891,7 @@ async def handle_voice_quote_group_message(
                 org_context=org_ctx,
                 admin_name=admin_name,
                 chat_memory=chat_memory,
+                suppress_greeting=suppress_greeting,
             )
         if not extracted:
             return {"status": "ignored", "reason": "extraction_empty"}
@@ -1868,31 +1925,108 @@ async def handle_voice_quote_group_message(
             ai_intent = "modify_existing_order"
 
         # ── Smart Read-Only Dispatch & Operations Intents (Instant Answers, Zero DB Writes) ──
+        user_utterance = extracted.get("transcript") or body or ""
+
         if ai_intent == "help":
-            send_whatsapp_group_text(group_id, format_help_message_ro(admin_name))
+            help_msg = format_help_message_ro(admin_name)
+            if suppress_greeting:
+                help_msg = strip_repeated_greeting(help_msg)
+            send_whatsapp_group_text(group_id, help_msg)
+            _save_chat_memory(db, org_id, group_id, user_utterance, help_msg, mark_greeted=True)
             return {"status": "help_sent"}
 
         if ai_intent == "assistant_chat":
             reply_txt = (extracted.get("reply_text") or "").strip()
             if reply_txt:
+                if suppress_greeting:
+                    reply_txt = strip_repeated_greeting(reply_txt)
                 send_whatsapp_group_text(group_id, reply_txt)
-                _save_chat_memory(db, org_id, group_id, extracted.get("transcript") or body, reply_txt)
+                _save_chat_memory(db, org_id, group_id, user_utterance, reply_txt, mark_greeted=True)
                 return {"status": "assistant_replied"}
             return {"status": "ignored", "reason": "empty_assistant_reply"}
 
         if ai_intent == "check_date":
-            q_date = extracted.get("check_date") or extracted.get("approximate_date")
+            q_date = extracted.get("check_date") or extracted.get("approximate_date") or chat_memory.get("last_checked_date")
             date_plan = get_date_planning_summary(db, org_id, q_date)
             if not date_plan:
                 send_whatsapp_group_text(group_id, f"{admin_name}, nu am prins data exactă — spune-mi ex: *„ce avem pe 18 februarie”* sau *„ce e mâine”*.")
                 return {"status": "check_date_invalid"}
             filter_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
-            send_whatsapp_group_text(group_id, format_date_schedule_smart_ro(db, org_id, date_plan, admin_name, filter_team=filter_tm))
+            msg_date = format_date_schedule_smart_ro(db, org_id, date_plan, admin_name, filter_team=filter_tm)
+            send_whatsapp_group_text(group_id, msg_date)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_date, checked_date=date_plan["date"], mark_greeted=True)
             return {"status": "checked_date", "date": date_plan["date"], "jobs_count": date_plan["jobs_count"]}
+
+        if ai_intent == "optimize_day_route":
+            q_date = extracted.get("check_date") or extracted.get("approximate_date") or chat_memory.get("last_checked_date")
+            if not q_date:
+                send_whatsapp_group_text(group_id, f"Pentru ce dată vrei să optimizez ordinea șantierelor (ex: *„10 noiembrie”* sau *„mâine”*)?")
+                return {"status": "optimize_route_missing_date"}
+            filter_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
+            route_plan = compute_optimal_day_route(db, org_id, q_date, filter_team=filter_tm)
+            msg_route = format_optimal_route_ro(route_plan, admin_name)
+            send_whatsapp_group_text(group_id, msg_route)
+            _save_chat_memory(
+                db, org_id, group_id, user_utterance, msg_route,
+                checked_date=q_date,
+                pending_route_plan=route_plan if (route_plan and route_plan.get("updates")) else None,
+                mark_greeted=True,
+            )
+            return {"status": "optimized_route", "date": q_date}
+
+        if ai_intent == "apply_route_order":
+            q_date = extracted.get("check_date") or extracted.get("approximate_date")
+            assign_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
+            # Recompute fresh if user gave an explicit date or explicit team to assign all jobs to!
+            rp = None
+            if q_date or assign_tm:
+                eff_date = q_date or chat_memory.get("last_checked_date")
+                if eff_date:
+                    rp = compute_optimal_day_route(db, org_id, eff_date, assign_all_to_team=assign_tm)
+            if not rp or not rp.get("updates"):
+                rp = chat_memory.get("pending_route_plan")
+            if not rp or not rp.get("updates"):
+                eff_date = q_date or chat_memory.get("last_checked_date")
+                if eff_date:
+                    rp = compute_optimal_day_route(db, org_id, eff_date, assign_all_to_team=assign_tm)
+            if not rp or not rp.get("updates"):
+                send_whatsapp_group_text(group_id, f"Nu am găsit lucrări pe data cerută ca să le aranjez în Planning — spune-mi data exactă (ex: *„11 ianuarie”*).")
+                return {"status": "apply_route_missing"}
+
+            applied_cnt = 0
+            for u in rp["updates"]:
+                wo_r = db.query(WorkOrder).filter(WorkOrder.id == u["work_order_id"], WorkOrder.organization_id == org_id).first()
+                if wo_r:
+                    wo_r.start_time = u["start_time"]
+                    if u.get("assigned_team_id"):
+                        wo_r.assigned_team_id = u["assigned_team_id"]
+                    if wo_r.status in ("draft", "pending", "confirmed"):
+                        wo_r.status = "planning"
+                    applied_cnt += 1
+            db.commit()
+
+            team_note = f" și atribuite echipei *{rp['assigned_team_name']}*" if rp.get("assigned_team_name") else ""
+            lines_done = [
+                f"Gata, {admin_name}! ✅ Am aranjat în Planning cele *{applied_cnt} lucrări* de pe *{rp['date_display']} ({rp['weekday_ro']})*{team_note} în ordinea optimă de traseu:",
+                "",
+            ]
+            for grp in (rp.get("groups") or []):
+                lines_done.append(f"👷 *{grp['team_name']}:*")
+                for it in grp["items"]:
+                    km_s = f" · ~{it['leg_km']:g} km" if it.get("leg_km") is not None else ""
+                    m2_s = f" · {it['m2']:g} m²" if it["m2"] > 0 else ""
+                    lines_done.append(f"{it['pos']}. *{it['suggested_time']}* — *{it['client_name']}* ({it['address']}{km_s}{m2_s})")
+            lines_done.append("\n🔕 _Modificare internă în Planning — nu s-a trimis nimic clienților._")
+            done_r = "\n".join(lines_done)
+            send_whatsapp_group_text(group_id, done_r)
+            _save_chat_memory(db, org_id, group_id, user_utterance, done_r, checked_date=rp.get("date"), clear_route_plan=True, mark_greeted=True)
+            return {"status": "applied_route_order", "count": applied_cnt}
 
         if ai_intent == "check_week":
             q_date = extracted.get("check_date") or extracted.get("approximate_date")
-            send_whatsapp_group_text(group_id, handle_check_week(db, org_id, q_date, admin_name))
+            msg_w = handle_check_week(db, org_id, q_date, admin_name)
+            send_whatsapp_group_text(group_id, msg_w)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_w, mark_greeted=True)
             return {"status": "checked_week"}
 
         if ai_intent == "check_free_teams":
@@ -1900,23 +2034,33 @@ async def handle_voice_quote_group_message(
             surfs = extracted.get("surfaces") or []
             need_m2 = float(surfs[0].get("surface") or 0) if surfs else None
             need_th = float(surfs[0].get("thickness") or 6) if surfs else None
-            send_whatsapp_group_text(group_id, handle_check_free_teams(db, org_id, q_date, need_m2, need_th, admin_name))
+            msg_f = handle_check_free_teams(db, org_id, q_date, need_m2, need_th, admin_name)
+            send_whatsapp_group_text(group_id, msg_f)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_f, checked_date=q_date, mark_greeted=True)
             return {"status": "checked_free_teams"}
 
         if ai_intent == "check_client":
-            send_whatsapp_group_text(group_id, handle_check_client(db, org_id, extracted.get("client_name") or "", admin_name))
+            msg_c = handle_check_client(db, org_id, extracted.get("client_name") or "", admin_name)
+            send_whatsapp_group_text(group_id, msg_c)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_c, mark_greeted=True)
             return {"status": "checked_client"}
 
         if ai_intent == "check_pending_quotes":
-            send_whatsapp_group_text(group_id, handle_check_pending_quotes(db, org_id, admin_name))
+            msg_p = handle_check_pending_quotes(db, org_id, admin_name)
+            send_whatsapp_group_text(group_id, msg_p)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_p, mark_greeted=True)
             return {"status": "checked_pending_quotes"}
 
         if ai_intent == "quick_price_estimate":
-            send_whatsapp_group_text(group_id, handle_quick_price_estimate(db, org_id, extracted, admin_name))
+            msg_q = handle_quick_price_estimate(db, org_id, extracted, admin_name)
+            send_whatsapp_group_text(group_id, msg_q)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_q, mark_greeted=True)
             return {"status": "quick_price_sent"}
 
         if ai_intent == "check_month_stats":
-            send_whatsapp_group_text(group_id, handle_check_month_stats(db, org_id, extracted.get("target_month"), admin_name))
+            msg_m = handle_check_month_stats(db, org_id, extracted.get("target_month"), admin_name)
+            send_whatsapp_group_text(group_id, msg_m)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_m, mark_greeted=True)
             return {"status": "checked_month_stats"}
 
         if ai_intent == "check_sand_stations":
@@ -1927,7 +2071,9 @@ async def handle_voice_quote_group_message(
                 if gps_loc:
                     lat_s, lng_s = gps_loc["lat"], gps_loc["lng"]
                     loc_q = gps_loc.get("address") or "locația ta"
-            send_whatsapp_group_text(group_id, handle_check_sand_stations(db, org_id, loc_q, lat_s, lng_s, admin_name))
+            msg_s = handle_check_sand_stations(db, org_id, loc_q, lat_s, lng_s, admin_name)
+            send_whatsapp_group_text(group_id, msg_s)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_s, mark_greeted=True)
             return {"status": "checked_sand_stations"}
 
         if ai_intent == "check_work_order":
@@ -1997,55 +2143,45 @@ async def handle_voice_quote_group_message(
                 send_whatsapp_group_text(group_id, f"{admin_name}, spune-mi pe ce dată sau la ce echipă vrei să mutăm *{wo_found.quote_number or wo_found.client_name}*.")
                 return {"status": "modify_missing_fields"}
 
-            mod_payload = {
-                "work_order_id": wo_found.id,
-                "quote_number": wo_found.quote_number,
-                "client_name": wo_found.client_name,
-                "new_date": new_date,
-                "new_time": new_time,
-                "new_team_id": new_tm.id if new_tm else None,
-                "new_team_name": new_tm.name if new_tm else None,
-            }
-            db.execute(
-                sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'cancelled', updated_at = NOW() WHERE group_id = :gid AND status = 'pending_modify'"),
-                {"gid": group_id},
-            )
-            db.execute(
-                sqlt(
-                    "INSERT INTO saas_app.voice_quote_drafts "
-                    "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id) "
-                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_modify', CAST(:ed AS jsonb), :wid)"
-                ),
-                {
-                    "id": str(uuid.uuid4()),
-                    "oid": org_id,
-                    "gid": group_id,
-                    "sp": sender_phone[:60],
-                    "sn": sender_name[:160],
-                    "ed": json.dumps(mod_payload, ensure_ascii=False),
-                    "wid": wo_found.id,
-                },
-            )
+            # Reversible internal Planning move (ZERO email/WhatsApp to client) -> apply immediately!
+            old_date_s = wo_found.start_date.strftime("%d.%m.%Y") if wo_found.start_date else "neprogramat"
+            if new_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(new_date)):
+                wo_found.start_date = date.fromisoformat(str(new_date))
+                wo_found.approximate_date = str(new_date)
+                if wo_found.status in ("draft", "pending", "confirmed"):
+                    wo_found.status = "planning"
+                if not wo_found.start_time:
+                    wo_found.start_time = "08:00"
+            if new_time:
+                wo_found.start_time = str(new_time)
+            if new_tm:
+                wo_found.assigned_team_id = new_tm.id
             db.commit()
+            db.refresh(wo_found)
+
             changes = []
             if new_date:
                 dp_mod = get_date_planning_summary(db, org_id, new_date)
                 d_lbl = f"{dp_mod['date_display']} ({dp_mod['weekday_ro']})" if dp_mod else new_date
-                load_s = f" — deja {dp_mod['jobs_count']} lucr." if (dp_mod and dp_mod["jobs_count"] > 0) else " — zi liberă"
-                changes.append(f"📅 Dată nouă: *{d_lbl}*{load_s}")
-            if new_time:
-                changes.append(f"⏰ Oră nouă: *{new_time}*")
+                changes.append(f"📅 Mutat de pe {old_date_s} → *{d_lbl}* ({wo_found.start_time or '08:00'})")
+            elif new_time:
+                changes.append(f"⏰ Oră actualizată: *{new_time}*")
             if new_tm:
-                changes.append(f"👷 Echipă nouă: *{new_tm.name}*")
-            mod_msg = (
-                f"Da, {admin_name}, modific imediat! Confirmă te rog pentru *{wo_found.quote_number or ''} ({wo_found.client_name})*:\n\n"
+                changes.append(f"👷 Echipă: *{new_tm.name}*")
+
+            done_mod_msg = (
+                f"Gata, {admin_name}! ✅ Am actualizat *{wo_found.quote_number or ''} ({wo_found.client_name})* direct în Planning:\n"
                 + "\n".join(changes)
-                + "\n🔕 _Modificare internă — NU se trimite niciun email/WhatsApp clientului._"
-                + "\n\n👉 Răspunde cu *OK* ca să aplic modificarea sau *ANULEAZĂ*."
+                + "\n🔕 _Modificare internă — NU s-a trimis niciun email sau WhatsApp clientului._"
             )
-            send_whatsapp_group_text(group_id, mod_msg)
-            _save_chat_memory(db, org_id, group_id, extracted.get("transcript") or body, mod_msg, wo=wo_found)
-            return {"status": "pending_modify", "work_order_id": wo_found.id}
+            send_whatsapp_group_text(group_id, done_mod_msg)
+            _save_chat_memory(
+                db, org_id, group_id, user_utterance, done_mod_msg,
+                wo=wo_found,
+                checked_date=new_date if new_date else None,
+                mark_greeted=True,
+            )
+            return {"status": "applied_modify_immediate", "work_order_id": wo_found.id}
 
         # Route natural voice commands ("da e ok, pune la Badea", "trimite pe whatsapp", "anulează") into the exact command handlers below!
         if ai_intent in ("cancel", "accept", "accept_order", "accept_quote", "send_both", "send_whatsapp", "send_email"):
@@ -2063,6 +2199,28 @@ async def handle_voice_quote_group_message(
             send_whatsapp_group_text(group_id, f"Nicio problemă, {admin_name}, am anulat!")
             return {"status": "cancelled", "draft_id": active["id"]}
         return {"status": "ignored", "reason": "no_pending_draft_to_cancel"}
+
+    # ── Command: ACCEPT proposed optimal route order if no pending quote draft ──
+    if cmd == "accept" and (not active or active["status"] != "pending_confirm") and chat_memory.get("pending_route_plan"):
+        rp = chat_memory["pending_route_plan"]
+        applied_cnt = 0
+        for u in (rp.get("updates") or []):
+            wo_r = db.query(WorkOrder).filter(WorkOrder.id == u["work_order_id"], WorkOrder.organization_id == org_id).first()
+            if wo_r:
+                wo_r.start_time = u["start_time"]
+                if u.get("assigned_team_id"):
+                    wo_r.assigned_team_id = u["assigned_team_id"]
+                if wo_r.status in ("draft", "pending", "confirmed"):
+                    wo_r.status = "planning"
+                applied_cnt += 1
+        db.commit()
+        done_r = (
+            f"Gata, {admin_name}! ✅ Am aranjat în Planning orele celor *{applied_cnt} lucrări* de pe *{rp['date_display']}* în ordinea optimă de traseu.\n"
+            f"🔕 _Modificare internă — nu s-a trimis nimic clienților._"
+        )
+        send_whatsapp_group_text(group_id, done_r)
+        _save_chat_memory(db, org_id, group_id, body or "OK", done_r, checked_date=rp.get("date"), clear_route_plan=True, mark_greeted=True)
+        return {"status": "applied_route_order", "count": applied_cnt}
 
     # ── Command: ACCEPT existing-order reschedule/reassignment (pending_modify) ──
     if cmd in ("accept", "accept_order") and active and active["status"] == "pending_modify":
@@ -2587,6 +2745,9 @@ async def handle_voice_quote_group_message(
             "client_name": c_disp,
         }
 
+    raw_intro = extracted.get("reply_intro")
+    if raw_intro and suppress_greeting:
+        raw_intro = strip_repeated_greeting(raw_intro)
     preview_msg = format_romanian_preview(
         merged,
         matched_client,
@@ -2596,10 +2757,11 @@ async def handle_voice_quote_group_message(
         available_teams=available_teams,
         client_match_meta=client_match_meta,
         admin_name=admin_name,
-        reply_intro=extracted.get("reply_intro"),
+        reply_intro=raw_intro,
         is_update=is_updating_pending,
     )
     send_whatsapp_group_text(group_id, preview_msg)
+    _save_chat_memory(db, org_id, group_id, extracted.get("transcript") or body, preview_msg[:220], mark_greeted=True)
     return {
         "status": "pending_confirm",
         "draft_id": draft_id,

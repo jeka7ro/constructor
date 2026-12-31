@@ -1,5 +1,27 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 09:42 — Mutare instantă în Planning, optimizare traseu pe zi (`optimize_day_route` + `apply_route_order`), memorie completă pe date & salut o singură dată per conversație
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Mutare imediată în Planning (`modify_existing_order`):** mutarea unei lucrări existente pe o dată/oră/echipă nouă (operație internă reversibilă, zero email/WhatsApp la client) se aplică imediat în `work_orders`, iar ciornele goale „zombie” din `voice_quote_drafts` sunt ignorate automat ca să nu mai blocheze comenzile noi.
+  - **Optimizare traseu pe zi + atribuire echipă în Planning (`voice_assistant_skills.py`, `voice_quote_service.py`):** adăugat `compute_optimal_day_route` (cu `assign_all_to_team`) + `format_optimal_route_ro` + `apply_route_order` — suportă direct comanda *„pe data de 11.01 toate cele 3 lucrări atribuie-le echipei Badea și stabilește ordinea în planning conform celei mai optime rute”* (atribuie `assigned_team_id`, setează `start_time` optim 1→2→3 pornind de la bază, trece status în `planning`, fără să mai returneze „0 lucrări” când nu erau încă atribuite echipei!).
+  - **Memorie completă pe toate skill-urile:** `check_date`, `check_week`, `check_free_teams`, `check_client`, `check_pending_quotes`, `quick_price_estimate`, `optimize_day_route` salvează acum contextul (`last_checked_date`, `pending_route_plan`, `turns`) în `chat_memory` ca într-un chat continuu de pe web.
+  - **Fără „Bună dimineața” repetat la fiecare mesaj:** salutul pe oră apare doar la primul mesaj după >4 ore de pauză; în conversația curentă se suprimă atât în prompt, cât și determinist prin `strip_repeated_greeting`.
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste route optimizer pe `2026-11-10` + `strip_repeated_greeting` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 09:42 — Mutare instantă în Planning, optimizare traseu pe zi (`optimize_day_route` + `apply_route_order`), memorie completă pe date & salut o singură dată per conversație
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Mutare imediată în Planning (`modify_existing_order`):** mutarea unei lucrări existente pe o dată/oră/echipă nouă (operație internă reversibilă, zero email/WhatsApp la client) se aplică imediat în `work_orders`, iar ciornele goale „zombie” din `voice_quote_drafts` sunt ignorate automat ca să nu mai blocheze comenzile noi.
+  - **Optimizare traseu pe zi + atribuire echipă în Planning (`voice_assistant_skills.py`, `voice_quote_service.py`):** adăugat `compute_optimal_day_route` (cu `assign_all_to_team`) + `format_optimal_route_ro` + `apply_route_order` — suportă direct comanda *„pe data de 11.01 toate cele 3 lucrări atribuie-le echipei Badea și stabilește ordinea în planning conform celei mai optime rute”* (atribuie `assigned_team_id`, setează `start_time` optim 1→2→3 pornind de la bază, trece status în `planning`, fără să mai returneze „0 lucrări” când nu erau încă atribuite echipei!).
+  - **Memorie completă pe toate skill-urile:** `check_date`, `check_week`, `check_free_teams`, `check_client`, `check_pending_quotes`, `quick_price_estimate`, `optimize_day_route` salvează acum contextul (`last_checked_date`, `pending_route_plan`, `turns`) în `chat_memory` ca într-un chat continuu de pe web.
+  - **Fără „Bună dimineața” repetat la fiecare mesaj:** salutul pe oră apare doar la primul mesaj după >4 ore de pauză; în conversația curentă se suprimă atât în prompt, cât și determinist prin `strip_repeated_greeting`.
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste route optimizer pe `2026-11-10` + `strip_repeated_greeting` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 09:32 — Memorie conversațională activă (ultimul deviz + ultimele 6 replici) + căutare flexibilă număr DEV (`006` / `DEV006` / `6` → `DEV2027-0006`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

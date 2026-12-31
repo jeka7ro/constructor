@@ -7,6 +7,7 @@ WhatsApp Voice/Text Assistant (Carabet Iulian & authorized admins).
 Every number comes from the Single Source of Truth (PostgreSQL + pricing_engine.py
 + site_logistics_service.py + logistic_sand_stations). Zero hallucinated prices.
 """
+import itertools
 import math
 import re
 from datetime import date, timedelta
@@ -19,6 +20,7 @@ from app.models import (
     WorkOrder,
     PricingSetting,
     Team,
+    LogisticBase,
     LogisticSandStation,
 )
 from app.timezone import get_local_today, get_local_now
@@ -645,6 +647,202 @@ def format_work_order_status_ro(db: Session, wo: WorkOrder, admin_name: str) -> 
         f"📌 Status: *{wo.status}* · {conf_s}\n"
         f"🔗 https://davidechape.pontaj.app/admin/work-orders/{wo.id}"
     )
+
+
+def strip_repeated_greeting(text: str) -> str:
+    """Strips repeated 'Bună dimineața/ziua/seara, Name!' prefixes during an ongoing chat."""
+    if not text:
+        return text
+    cleaned = re.sub(
+        r"^(?:bun[aă]\s+(?:diminea[tț]a|ziua|seara)|salut)(?:,\s*[A-Za-zĂÂÎȘȚăâîșț]+)?[!.,:\s—-]+",
+        "",
+        text.strip(),
+        flags=re.IGNORECASE,
+    ).strip()
+    if cleaned:
+        return cleaned[0].upper() + cleaned[1:]
+    return text
+
+
+def compute_optimal_day_route(
+    db: Session,
+    org_id: str,
+    target_date_str: str,
+    filter_team: Optional[Team] = None,
+    assign_all_to_team: Optional[Team] = None,
+) -> Optional[dict]:
+    """
+    Computes an optimal geographic execution order per team for `target_date_str`
+    starting from the organization's primary LogisticBase (nearest-neighbor route).
+    - If `assign_all_to_team` is given, groups ALL active jobs on that day under that team
+      and includes `assigned_team_id` in `updates`.
+    - If `filter_team` is given and has 0 jobs already assigned, falls back to all unassigned jobs on that day.
+    """
+    if not target_date_str or not re.match(r"^\d{4}-\d{2}-\d{2}$", str(target_date_str)):
+        return None
+    try:
+        target_d = date.fromisoformat(str(target_date_str))
+    except ValueError:
+        return None
+
+    base_q = db.query(WorkOrder).filter(
+        WorkOrder.organization_id == org_id,
+        WorkOrder.start_date == target_d,
+        WorkOrder.status.notin_(["cancelled", "deleted"]),
+    )
+    if assign_all_to_team:
+        orders = base_q.all()
+    elif filter_team:
+        orders = base_q.filter(WorkOrder.assigned_team_id == filter_team.id).all()
+        if not orders:
+            # Fallback: include unassigned / all jobs on that day so we don't wrongly say "0 jobs"
+            orders = base_q.filter(WorkOrder.assigned_team_id == None).all() or base_q.all()
+            assign_all_to_team = filter_team
+    else:
+        orders = base_q.all()
+
+    if not orders:
+        return {
+            "date": target_d.isoformat(),
+            "date_display": target_d.strftime("%d.%m.%Y"),
+            "weekday_ro": WEEKDAYS_RO[target_d.weekday()],
+            "groups": [],
+            "updates": [],
+        }
+
+    # Primary base coordinates (fallback Gooik HQ: 50.793, 4.115)
+    base = db.query(LogisticBase).filter(
+        LogisticBase.organization_id == org_id,
+        LogisticBase.latitude.isnot(None),
+        LogisticBase.longitude.isnot(None),
+    ).first()
+    base_lat = float(base.latitude) if base and base.latitude is not None else 50.793
+    base_lng = float(base.longitude) if base and base.longitude is not None else 4.115
+    base_name = base.name if base and base.name else "Baza Davide Chape"
+
+    team_ids = list({w.assigned_team_id for w in orders if w.assigned_team_id})
+    teams_map = {}
+    if team_ids:
+        for t in db.query(Team).filter(Team.id.in_(team_ids)).all():
+            teams_map[t.id] = t.name
+
+    # Group orders by team (or all under `assign_all_to_team`)
+    by_team: Dict[str, List[WorkOrder]] = {}
+    if assign_all_to_team:
+        by_team[assign_all_to_team.name] = list(orders)
+    else:
+        for w in orders:
+            t_lbl = teams_map.get(w.assigned_team_id) or "Neatribuite"
+            by_team.setdefault(t_lbl, []).append(w)
+
+    groups_out = []
+    updates_out = []
+
+    for team_lbl, team_wos in sorted(by_team.items()):
+        # Exact shortest-route TSP (base -> stop1 -> ... -> stopN -> base) for <= 7 stops; nearest-neighbor fallback above
+        with_coords = [w for w in team_wos if w.site_latitude is not None and w.site_longitude is not None]
+        no_coords = [w for w in team_wos if w.site_latitude is None or w.site_longitude is None]
+        ordered = []
+
+        if 1 <= len(with_coords) <= 7:
+            best_perm = None
+            best_total = 1e12
+            for perm in itertools.permutations(with_coords):
+                tot = 0.0
+                c_la, c_lo = base_lat, base_lng
+                for w in perm:
+                    tot += _haversine_km(c_la, c_lo, float(w.site_latitude), float(w.site_longitude))
+                    c_la, c_lo = float(w.site_latitude), float(w.site_longitude)
+                # Prefer finishing closer to base too (closed loop minimizes total truck km)
+                tot += _haversine_km(c_la, c_lo, base_lat, base_lng)
+                if tot < best_total:
+                    best_total = tot
+                    best_perm = perm
+            c_la, c_lo = base_lat, base_lng
+            for w in best_perm:
+                d = _haversine_km(c_la, c_lo, float(w.site_latitude), float(w.site_longitude))
+                ordered.append((w, round(d * 1.25, 1)))
+                c_la, c_lo = float(w.site_latitude), float(w.site_longitude)
+        else:
+            remaining = list(with_coords)
+            c_la, c_lo = base_lat, base_lng
+            while remaining:
+                best_idx = min(
+                    range(len(remaining)),
+                    key=lambda idx: _haversine_km(c_la, c_lo, float(remaining[idx].site_latitude), float(remaining[idx].site_longitude)),
+                )
+                chosen = remaining.pop(best_idx)
+                d = _haversine_km(c_la, c_lo, float(chosen.site_latitude), float(chosen.site_longitude))
+                ordered.append((chosen, round(d * 1.25, 1)))
+                c_la, c_lo = float(chosen.site_latitude), float(chosen.site_longitude)
+
+        for w in no_coords:
+            ordered.append((w, None))
+
+        # Assign realistic staggered start times starting at 07:30 (based on travel + m² execution)
+        cur_minutes = 7 * 60 + 30  # 07:30
+        group_items = []
+        for pos, (w, leg_km) in enumerate(ordered, 1):
+            hh = min(18, cur_minutes // 60)
+            mm = (cur_minutes % 60) // 15 * 15
+            suggested_time = f"{hh:02d}:{mm:02d}"
+            vols = w.volumes if isinstance(w.volumes, list) else []
+            m2 = sum(float(v.get("quantity") or 0) for v in vols if isinstance(v, dict))
+            if m2 <= 0 and w.actual_surface_m2:
+                m2 = float(w.actual_surface_m2)
+            addr_short = re.sub(r",\s*(Belgi[eë]|Belgique|Belgium)\s*$", "", str(w.site_address or ""), flags=re.IGNORECASE).strip() or "—"
+            group_items.append({
+                "pos": pos,
+                "id": w.id,
+                "quote_number": w.quote_number,
+                "client_name": (w.client_name if w.client_name and w.client_name != "None" else (w.title or "Client")),
+                "address": addr_short,
+                "m2": round(m2, 1),
+                "leg_km": leg_km,
+                "old_time": w.start_time or "08:00",
+                "suggested_time": suggested_time,
+            })
+            upd_entry = {"work_order_id": w.id, "start_time": suggested_time}
+            if assign_all_to_team:
+                upd_entry["assigned_team_id"] = assign_all_to_team.id
+                upd_entry["assigned_team_name"] = assign_all_to_team.name
+            updates_out.append(upd_entry)
+            # Advance clock: ~35 min setup/cleanup + ~1.1 min/m² + travel
+            exec_min = max(60, int(35 + m2 * 1.1))
+            travel_min = int((leg_km or 25) * 1.1) if pos < len(ordered) else 0
+            cur_minutes += exec_min + travel_min
+
+        groups_out.append({"team_name": team_lbl, "items": group_items})
+
+    return {
+        "date": target_d.isoformat(),
+        "date_display": target_d.strftime("%d.%m.%Y"),
+        "weekday_ro": WEEKDAYS_RO[target_d.weekday()],
+        "base_name": base_name,
+        "assigned_team_name": assign_all_to_team.name if assign_all_to_team else None,
+        "groups": groups_out,
+        "updates": updates_out,
+    }
+
+
+def format_optimal_route_ro(route_plan: dict, admin_name: str) -> str:
+    if not route_plan or not route_plan.get("groups"):
+        return f"Nu am găsit lucrări programate pe *{route_plan['date_display'] if route_plan else 'această dată'}* ca să optimizez traseul."
+
+    lines = [
+        f"🗺️ *Ordinea optimă a lucrărilor pe {route_plan['date_display']} ({route_plan['weekday_ro']})* _(pornire de la {route_plan['base_name']})_:",
+        "",
+    ]
+    for grp in route_plan["groups"]:
+        lines.append(f"👷 *{grp['team_name']}:*")
+        for it in grp["items"]:
+            km_s = f" · ~{it['leg_km']:g} km" if it.get("leg_km") is not None else ""
+            m2_s = f" · {it['m2']:g} m²" if it["m2"] > 0 else ""
+            lines.append(f"{it['pos']}. *{it['suggested_time']}* — *{it['client_name']}* ({it['address']}{km_s}{m2_s})")
+        lines.append("")
+
+    lines.append("👉 Spune *„Aranjează-le așa”* sau *„OK”* dacă vrei să actualizez orele exact în această ordine în Planning.")
+    return "\n".join(lines)
 
 
 def format_help_message_ro(admin_name: str) -> str:
