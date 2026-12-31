@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown } from 'lucide-react'
+import { setPersistentUserLanguage } from '../i18n'
 
 // Inline SVG flags — no emoji, no external deps
 const FlagRO = () => (
@@ -68,8 +69,7 @@ export default function LanguageSelector({ variant = 'dark', className = '' }) {
     }, [])
 
     const change = (code) => {
-        i18n.changeLanguage(code)
-        localStorage.setItem('language', code)
+        setPersistentUserLanguage(code)
         setIsOpen(false)
     }
 

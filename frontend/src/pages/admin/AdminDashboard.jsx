@@ -5,6 +5,7 @@ import { useAdminStore } from '../../store/adminStore'
 import { useTenantStore } from '../../store/tenantStore'
 import api from '../../lib/api'
 import { useTranslation } from 'react-i18next'
+import { getSavedUserLanguage } from '../../i18n'
 import LanguageSelector from '../../components/LanguageSelector'
 import HeaderNotifications from '../../components/HeaderNotifications'
 import HeaderDynamicIsland from '../../components/HeaderDynamicIsland'
@@ -19,8 +20,10 @@ import HeaderWeatherPopover, {
 } from '../../components/HeaderWeatherPopover'
 import {
     LayoutDashboard, Users, Building2, FileText, Settings, LogOut,
-    ChevronLeft, Clock, Activity, Bell, ChevronRight, Camera, Sun, Moon, Truck, Package, Briefcase, Shield, HardHat, MessageSquareWarning, BedDouble, Wallet, PackageSearch, AlertTriangle, Megaphone, Globe, Navigation, ClipboardList, CalendarDays, Menu, BarChart3, Calculator, Radio, History, MessageSquare, Search, Mail, MapIcon, HardDrive, Handshake, Maximize2, Minimize2, Cloud, CloudSun, CloudRain, CloudSnow, CloudLightning, RefreshCw
+    ChevronLeft, Clock, Activity, Bell, ChevronRight, Camera, Sun, Moon, Truck, Package, Briefcase, Shield, HardHat, MessageSquareWarning, BedDouble, Wallet, PackageSearch, AlertTriangle, Megaphone, Globe, Navigation, ClipboardList, CalendarDays, Menu, BarChart3, Calculator, Radio, History, MessageSquare, Search, Mail, MapIcon, HardDrive, Handshake, Maximize2, Minimize2, Cloud, CloudSun, CloudRain, CloudSnow, CloudLightning, RefreshCw, Sparkles, X
 } from 'lucide-react'
+
+const LazyAdminAssistant = React.lazy(() => import('./AdminAssistant'))
 
 const API_BASE = import.meta.env.VITE_API_URL?.replace('/api', '') || ''
 
@@ -66,6 +69,42 @@ const HeaderClock = React.memo(function HeaderClock({ language, timezone }) {
     )
 })
 
+const DavideAiNavIcon = () => (
+    <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className="w-6 h-6 shrink-0"
+        aria-hidden="true"
+    >
+        {/* Crisp circular outline with open top-right corner for the AI sparkle */}
+        <path
+            d="M14.2 2.45A9.75 9.75 0 1 0 21.55 9.8"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+        />
+        {/* Centered monochrome DC monogram */}
+        <path
+            d="M6.4 8.75H8.55C10.55 8.75 11.9 10.1 11.9 12.1C11.9 14.1 10.55 15.45 8.55 15.45H6.4V8.75Z"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+        />
+        <path
+            d="M17.2 9.45C16.65 9 15.95 8.75 15.1 8.75C13.35 8.75 12.15 10.1 12.15 12.1C12.15 14.1 13.35 15.45 15.1 15.45C15.95 15.45 16.7 15.18 17.25 14.7"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+        />
+        {/* Crisp 4-point AI sparkle on top-right rim */}
+        <path
+            d="M19.5 1.8L20.25 4.25L22.7 5L20.25 5.75L19.5 8.2L18.75 5.75L16.3 5L18.75 4.25L19.5 1.8Z"
+            fill="currentColor"
+        />
+    </svg>
+)
+
 export default function AdminDashboard() {
     const { admin, logout, updateAdmin } = useAdminStore()
     const { tenant } = useTenantStore()
@@ -73,11 +112,20 @@ export default function AdminDashboard() {
     const location = useLocation()
     const { t, i18n } = useTranslation()
     const [isRefreshingPage, setIsRefreshingPage] = useState(false)
+    const [quickAiOpen, setQuickAiOpen] = useState(false)
     const [isMobileNavCompact, setIsMobileNavCompact] = useState(false)
     const lastScrollYRef = useRef(0)
     const mainWorkspaceRef = useRef(null)
     const touchStartYRef = useRef(null)
     const scrollPosMapRef = useRef(typeof WeakMap !== 'undefined' ? new WeakMap() : null)
+
+    // Keep the admin's explicitly chosen UI language locked across reloads and after viewing public/PDF pages
+    useEffect(() => {
+        const saved = getSavedUserLanguage()
+        if (saved && i18n.language !== saved) {
+            i18n.changeLanguage(saved)
+        }
+    }, [i18n, location.pathname])
 
     // Always restore bottom navigation bar AND reset main workspace scroll to top on every route change
     // (Fixes iPad PWA bug where returning from a scrolled WorkOrderDetail leaves Planning scrolled down, hiding the week-navigation bar)
@@ -602,6 +650,7 @@ export default function AdminDashboard() {
             label: t('nav.cat_general', 'Général'),
             items: [
                 { path: '/admin/planning', icon: LayoutDashboard, label: t('nav.planning', 'Planning') },
+                { path: '/admin/assistant', icon: DavideAiNavIcon, label: t('nav.assistant', 'Assistant IA') },
                 { path: '/admin/tracking', icon: Radio, label: t('admin_overview.live_tracking', 'Suivi en Direct') },
                 { path: '/admin/quotes', icon: FileText, label: t('nav.quotes', 'Devis / Offres') },
                 { path: '/admin/logistica', icon: Truck, label: t('nav.logistics', 'Logistique') },
@@ -872,6 +921,7 @@ export default function AdminDashboard() {
         if (p.match(/\/(invoices|work-orders)\/[a-zA-Z0-9_-]+/)) return null;
         
         if (p.includes('/planning') || p === '/admin') return t('nav.planning', 'Planning');
+        if (p.includes('/assistant')) return t('nav.assistant', 'Assistant IA');
         if (p.includes('/logistica')) return t('nav.logistics', 'Logistique');
         if (p.includes('/isoflex-history')) return t('nav.isoflex_history', 'Historique Isoflex');
         if (p.includes('/work-orders')) return t('nav.work_orders', 'Commandes');
@@ -904,6 +954,7 @@ export default function AdminDashboard() {
         if (p.includes('/invoicing') || p.includes('/invoices')) return null;
         if (p.includes('/quotes')) return null;
         if (p.includes('/planning') || p === '/admin') return t('nav.planning', 'Planning');
+        if (p.includes('/assistant')) return t('nav.assistant', 'Assistant IA');
         return null;
     })();
 
@@ -1381,7 +1432,11 @@ export default function AdminDashboard() {
                 <main
                     ref={mainWorkspaceRef}
                     onScroll={handleWorkspaceScroll}
-                    className={`tps-main-workspace flex-1 overflow-y-auto overflow-x-hidden relative custom-scrollbar transition-colors ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}
+                    className={`tps-main-workspace flex-1 overflow-x-hidden relative custom-scrollbar transition-colors ${
+                        location.pathname.startsWith('/admin/chats') || location.pathname.startsWith('/admin/assistant')
+                            ? 'overflow-y-auto md:overflow-hidden'
+                            : 'overflow-y-auto'
+                    } ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}
                 >
                     {/* Page Content with smooth fade transition */}
                     <div
@@ -1390,7 +1445,13 @@ export default function AdminDashboard() {
                             animation: 'pageFade 0.2s ease both'
                         }}
                     >
-                        <div className="tps-main-inner px-2.5 pt-2 pb-20 md:p-4 md:pt-0 md:pb-24 w-full">
+                        <div
+                            className={`tps-main-inner w-full ${
+                                location.pathname.startsWith('/admin/chats') || location.pathname.startsWith('/admin/assistant')
+                                    ? 'px-2.5 pt-2 pb-2 md:px-4 md:pt-0 md:pb-3'
+                                    : 'px-2.5 pt-2 pb-20 md:p-4 md:pt-0 md:pb-24'
+                            }`}
+                        >
                             <Suspense fallback={<div className="py-16 flex items-center justify-center"><div className="w-7 h-7 border-2 border-[color:var(--tenant-bg)] border-t-transparent rounded-full animate-spin" /></div>}>
                                 <Outlet />
                             </Suspense>
@@ -1530,6 +1591,66 @@ export default function AdminDashboard() {
                 onClose={() => setWeatherPopoverOpen(false)}
                 onRefreshGps={handleRefreshWeatherGps}
             />
+
+            {/* Floating Quick AI Assistant Launcher & Compact Drawer (bottom-right on all Admin pages except chat/assistant pages) */}
+            {!location.pathname.startsWith('/admin/assistant') &&
+                !location.pathname.startsWith('/admin/chats') &&
+                createPortal(
+                    <>
+                        {quickAiOpen && (
+                            <div
+                                className="fixed bottom-[142px] right-3 sm:right-5 lg:bottom-[84px] lg:right-6 z-[9995] w-[420px] max-w-[calc(100vw-24px)] h-[560px] max-h-[72dvh] rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.12] dark:border-white/[0.14] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.35)] overflow-hidden"
+                                style={{ overscrollBehavior: 'contain' }}
+                            >
+                                <Suspense
+                                    fallback={
+                                        <div className="w-full h-full flex items-center justify-center text-[13px] text-[#636366] dark:text-[#AEAEB2]">
+                                            {t('assistant.loading', 'Chargement de l’assistant...')}
+                                        </div>
+                                    }
+                                >
+                                    <LazyAdminAssistant
+                                        compact
+                                        onClose={() => setQuickAiOpen(false)}
+                                        onExpand={() => {
+                                            setQuickAiOpen(false)
+                                            navigate('/admin/assistant')
+                                        }}
+                                    />
+                                </Suspense>
+                            </div>
+                        )}
+                        <button
+                            type="button"
+                            onClick={() => setQuickAiOpen((v) => !v)}
+                            aria-label={t('nav.assistant', 'Assistant IA')}
+                            title={t('nav.assistant', 'Assistant IA')}
+                            style={
+                                quickAiOpen
+                                    ? {
+                                          backgroundColor: 'var(--tenant-bg, #18181B)',
+                                          color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                      }
+                                    : undefined
+                            }
+                            className="fixed bottom-[82px] right-4 lg:bottom-5 lg:right-6 z-[9996] w-[52px] h-[52px] rounded-full flex items-center justify-center shadow-[0_12px_30px_-6px_rgba(0,0,0,0.38)] ring-2 ring-white/90 dark:ring-[#1C1C1E] hover:scale-105 active:scale-95 transition-transform cursor-pointer touch-manipulation"
+                        >
+                            {quickAiOpen ? (
+                                <X className="w-5 h-5" />
+                            ) : (
+                                <img
+                                    src="/davide_ai_assistant.svg"
+                                    alt="Davide Chape AI"
+                                    className="w-full h-full rounded-full object-cover block"
+                                />
+                            )}
+                            {!quickAiOpen && (
+                                <span className="absolute top-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-[#1C1C1E]" />
+                            )}
+                        </button>
+                    </>,
+                    document.body
+                )}
         </div>
     )
 }

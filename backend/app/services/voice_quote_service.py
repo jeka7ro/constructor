@@ -41,6 +41,82 @@ _ACTIVE_CHANNEL_TRANSPORT: contextvars.ContextVar[Optional[dict]] = contextvars.
     "active_voice_channel_transport", default=None
 )
 
+# Frontier-first Gemini model preference (strictly Pro-first, never old 1.5 / flash-lite unless forced)
+PREFERRED_GEMINI_MODELS: Tuple[str, ...] = (
+    "gemini-3.1-pro-preview",
+    "gemini-3.1-pro",
+    "gemini-3-pro-preview",
+    "gemini-3.8-flash",
+    "gemini-3-flash-preview",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+)
+_GEMINI_MODEL_CACHE: Dict[str, Any] = {"ts": 0.0, "models": [], "last_used": None}
+
+
+def get_preferred_gemini_models(gemini_key: str) -> List[str]:
+    """
+    Returns ordered Frontier-first Gemini models enabled on `gemini_key` (cached 15 min).
+    Always prioritizes Pro / highest-generation models over legacy Flash.
+    """
+    import time as _t
+    now = _t.time()
+    if _GEMINI_MODEL_CACHE["models"] and (now - _GEMINI_MODEL_CACHE["ts"]) < 900:
+        return list(_GEMINI_MODEL_CACHE["models"])
+
+    discovered: List[str] = []
+    if gemini_key:
+        try:
+            r = httpx.get(
+                f"https://generativelanguage.googleapis.com/v1beta/models?key={gemini_key}&pageSize=100",
+                timeout=8.0,
+            )
+            if r.status_code == 200:
+                avail = set()
+                for m in (r.json().get("models") or []):
+                    name = str(m.get("name") or "").replace("models/", "").strip()
+                    methods = m.get("supportedGenerationMethods") or []
+                    if "generateContent" in methods and name:
+                        avail.add(name)
+                # 1. Add preferred frontier models that are confirmed active on this API key
+                for pm in PREFERRED_GEMINI_MODELS:
+                    if pm in avail and pm not in discovered:
+                        discovered.append(pm)
+                # 2. Also detect any newer clean gemini-3.x / gemini-4.x Pro text/audio model (strictly excluding image/tts/customtools/lite variants)
+                for nm in sorted(avail, reverse=True):
+                    if any(x in nm for x in ("tts", "embed", "image", "imagen", "veo", "lite", "live", "transcribe", "robotics", "computer", "customtools", "audio", "vision")):
+                        continue
+                    if re.match(r"^gemini-(?:[4-9]|3\.[2-9]).*pro(?:-preview)?$", nm) and nm not in discovered:
+                        discovered.insert(0, nm)
+        except Exception as e:
+            logger.debug(f"[VoiceQuote] Gemini model probe skipped: {e}")
+
+    final_chain = discovered if discovered else list(PREFERRED_GEMINI_MODELS)
+    _GEMINI_MODEL_CACHE["ts"] = now
+    _GEMINI_MODEL_CACHE["models"] = final_chain
+    return list(final_chain)
+
+
+def get_active_ai_model_info() -> dict:
+    """Returns verified active AI model metadata for the Admin Assistant UI."""
+    gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    chain = get_preferred_gemini_models(gemini_key) if gemini_key else []
+    active = _GEMINI_MODEL_CACHE.get("last_used") or (chain[0] if chain else "gemini-3.1-pro-preview")
+    pretty = (
+        active.replace("-preview", "")
+        .replace("gemini-", "Gemini ")
+        .replace("-", " ")
+        .title()
+        .replace("Pro", "Pro")
+        .replace("Flash", "Flash")
+    )
+    return {
+        "active_model": active,
+        "active_model_label": pretty,
+        "available_models": chain[:5],
+        "provider": "Google Gemini" if gemini_key else ("OpenAI" if os.getenv("OPENAI_API_KEY") else "Unconfigured"),
+    }
+
 import httpx
 from sqlalchemy import text as sqlt
 from sqlalchemy.orm import Session
@@ -52,32 +128,80 @@ from app.timezone import get_local_today
 logger = logging.getLogger(__name__)
 
 
-# ─── Additive DB bootstrap for voice_quote_drafts ────────────────────────────
+# ─── Additive DB bootstrap for voice_quote_drafts (Lock-Free Once-Per-Process) ───
+_VOICE_QUOTE_SCHEMA_ENSURED = False
+
+
 def ensure_voice_quote_schema(db: Session) -> None:
-    """Idempotently ensures voice_quote_drafts table & org columns exist."""
+    """
+    Idempotently ensures voice_quote_drafts table & org columns exist.
+    CRITICAL: Checks `information_schema` with a lock-free SELECT first and caches per process so
+    we NEVER run `ALTER TABLE saas_app.organizations` (which takes an ACCESS EXCLUSIVE table lock!)
+    on live webhook traffic.
+    """
+    global _VOICE_QUOTE_SCHEMA_ENSURED
+    if _VOICE_QUOTE_SCHEMA_ENSURED:
+        return
     try:
-        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_group_id VARCHAR(120)"))
-        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_allowed_phones TEXT"))
-        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_enabled BOOLEAN DEFAULT TRUE"))
-        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_enabled BOOLEAN DEFAULT FALSE"))
-        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_bot_token TEXT"))
-        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_chat_ids TEXT"))
-        db.execute(sqlt("""
-            CREATE TABLE IF NOT EXISTS saas_app.voice_quote_drafts (
-                id VARCHAR(36) PRIMARY KEY,
-                organization_id VARCHAR(36) NOT NULL,
-                group_id VARCHAR(120) NOT NULL,
-                sender_phone VARCHAR(60),
-                sender_name VARCHAR(160),
-                status VARCHAR(30) NOT NULL DEFAULT 'pending_confirm',
-                extracted_data JSONB NOT NULL DEFAULT '{}'::jsonb,
-                work_order_id VARCHAR(36),
-                created_at TIMESTAMP DEFAULT NOW(),
-                updated_at TIMESTAMP DEFAULT NOW()
-            )
-        """))
-        db.execute(sqlt("CREATE INDEX IF NOT EXISTS ix_vqd_group_status ON saas_app.voice_quote_drafts (group_id, status)"))
+        needed_cols = {
+            "voice_quote_group_id",
+            "voice_quote_allowed_phones",
+            "voice_quote_enabled",
+            "telegram_assistant_enabled",
+            "telegram_assistant_bot_token",
+            "telegram_assistant_chat_ids",
+        }
+        existing_cols = {
+            r[0]
+            for r in db.execute(
+                sqlt(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'saas_app' AND table_name = 'organizations'"
+                )
+            ).fetchall()
+        }
+        has_drafts_tbl = bool(
+            db.execute(
+                sqlt(
+                    "SELECT 1 FROM information_schema.tables "
+                    "WHERE table_schema = 'saas_app' AND table_name = 'voice_quote_drafts'"
+                )
+            ).fetchone()
+        )
+        if needed_cols.issubset(existing_cols) and has_drafts_tbl:
+            _VOICE_QUOTE_SCHEMA_ENSURED = True
+            return
+
+        if "voice_quote_group_id" not in existing_cols:
+            db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_group_id VARCHAR(120)"))
+        if "voice_quote_allowed_phones" not in existing_cols:
+            db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_allowed_phones TEXT"))
+        if "voice_quote_enabled" not in existing_cols:
+            db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_enabled BOOLEAN DEFAULT TRUE"))
+        if "telegram_assistant_enabled" not in existing_cols:
+            db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_enabled BOOLEAN DEFAULT FALSE"))
+        if "telegram_assistant_bot_token" not in existing_cols:
+            db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_bot_token TEXT"))
+        if "telegram_assistant_chat_ids" not in existing_cols:
+            db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_chat_ids TEXT"))
+        if not has_drafts_tbl:
+            db.execute(sqlt("""
+                CREATE TABLE IF NOT EXISTS saas_app.voice_quote_drafts (
+                    id VARCHAR(36) PRIMARY KEY,
+                    organization_id VARCHAR(36) NOT NULL,
+                    group_id VARCHAR(120) NOT NULL,
+                    sender_phone VARCHAR(60),
+                    sender_name VARCHAR(160),
+                    status VARCHAR(30) NOT NULL DEFAULT 'pending_confirm',
+                    extracted_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    work_order_id VARCHAR(36),
+                    created_at TIMESTAMP DEFAULT NOW(),
+                    updated_at TIMESTAMP DEFAULT NOW()
+                )
+            """))
+            db.execute(sqlt("CREATE INDEX IF NOT EXISTS ix_vqd_group_status ON saas_app.voice_quote_drafts (group_id, status)"))
         db.commit()
+        _VOICE_QUOTE_SCHEMA_ENSURED = True
     except Exception as e:
         try:
             db.rollback()
@@ -105,6 +229,141 @@ def send_whatsapp_group_text(group_id: str, body: str) -> bool:
     except Exception as e:
         logger.error(f"[VoiceQuote] Failed sending WhatsApp group text: {e}")
         return False
+
+
+def send_whatsapp_group_image(
+    group_id: str,
+    img_bytes: bytes,
+    mime_type: str,
+    filename: str,
+    caption: str,
+) -> bool:
+    """Sends a generated/branded image through the active channel (Web Assistant, Telegram sendPhoto, or WhatsApp UltraMsg)."""
+    tr = _ACTIVE_CHANNEL_TRANSPORT.get()
+    if tr and callable(tr.get("send_image")):
+        return bool(tr["send_image"](group_id, img_bytes, mime_type, filename, caption))
+    inst = (os.getenv("ULTRAMSG_INSTANCE_ID") or "").strip()
+    tok = (os.getenv("ULTRAMSG_API_TOKEN") or "").strip()
+    if not inst or not tok or not group_id or not img_bytes:
+        return False
+    try:
+        img_value = None
+        try:
+            from app.storage import upload_file
+            img_value = upload_file(img_bytes, f"assistant_images/{uuid.uuid4().hex}_{filename}", mime_type or "image/jpeg")
+        except Exception:
+            img_value = base64.b64encode(img_bytes).decode("utf-8")
+        r = httpx.post(
+            f"https://api.ultramsg.com/{inst}/messages/image",
+            data={"token": tok, "to": group_id, "image": img_value, "caption": caption[:1000]},
+            timeout=30.0,
+        )
+        return r.status_code == 200
+    except Exception as e:
+        logger.error(f"[VoiceQuote] Failed sending WhatsApp group image: {e}")
+        return False
+
+
+def generate_branded_image_with_gemini(
+    db: Session,
+    org_id: str,
+    image_prompt: str,
+    include_org_logo: bool = True,
+) -> Tuple[Optional[bytes], str, Optional[str]]:
+    """
+    Generates a studio-quality image via Gemini 3 Pro Image (`gemini-3-pro-image` / `gemini-3.1-flash-image-preview`),
+    automatically loading and rasterizing the active tenant's real logo (including `.svg` via PyMuPDF) so generated
+    greetings, holiday cards, and marketing visuals feature the authentic company brand.
+    Returns `(image_bytes, mime_type, model_used)`.
+    """
+    gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    if not gemini_key or not (image_prompt or "").strip():
+        return None, "image/jpeg", None
+
+    org_name = ""
+    org_logo_url = ""
+    org_color = ""
+    try:
+        row = db.execute(
+            sqlt("SELECT name, logo_url, primary_color FROM saas_app.organizations WHERE id = :oid"),
+            {"oid": org_id},
+        ).fetchone()
+        if row:
+            org_name = str(row.name or "").strip()
+            org_logo_url = str(row.logo_url or "").strip()
+            org_color = str(row.primary_color or "").strip()
+    except Exception:
+        pass
+
+    logo_png_bytes: Optional[bytes] = None
+    logo_mime = "image/png"
+    if include_org_logo and org_logo_url:
+        try:
+            r_logo = httpx.get(org_logo_url, timeout=10.0, follow_redirects=True)
+            if r_logo.status_code == 200 and r_logo.content:
+                ct_l = (r_logo.headers.get("content-type") or "").lower()
+                is_svg = org_logo_url.lower().endswith(".svg") or "svg" in ct_l or b"<svg" in r_logo.content[:400].lower()
+                if is_svg:
+                    import fitz
+                    doc_svg = fitz.open(stream=r_logo.content, filetype="svg")
+                    pix = doc_svg[0].get_pixmap(dpi=240, alpha=True)
+                    logo_png_bytes = pix.tobytes("png")
+                    logo_mime = "image/png"
+                else:
+                    logo_png_bytes = r_logo.content
+                    logo_mime = "image/png" if "png" in ct_l else "image/jpeg"
+        except Exception as le:
+            logger.warning(f"[VoiceQuote] Could not fetch/rasterize org logo ({org_logo_url}): {le}")
+
+    brand_hint = f"Company name: {org_name}." if org_name else ""
+    color_hint = f"Brand accent color: {org_color}." if org_color else ""
+    logo_instruction = (
+        "IMPORTANT: Place the exact attached company logo prominently, cleanly, and accurately without misspelling or distorting its letters or mark. "
+        if logo_png_bytes
+        else ""
+    )
+    full_prompt = (
+        f"Create a high-resolution, studio-grade luxury graphic design visual. {brand_hint} {color_hint} "
+        f"{logo_instruction}"
+        f"Ensure any text in the image has crisp, flawless typography with zero spelling mistakes. "
+        f"Request: {image_prompt.strip()}"
+    )
+
+    parts: List[dict] = [{"text": full_prompt}]
+    if logo_png_bytes:
+        parts.append({
+            "inline_data": {
+                "mime_type": logo_mime,
+                "data": base64.b64encode(logo_png_bytes).decode("utf-8"),
+            }
+        })
+
+    for img_model in ("gemini-3-pro-image", "gemini-3.1-flash-image-preview", "gemini-3-pro-image-preview"):
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{img_model}:generateContent?key={gemini_key}"
+            resp = httpx.post(
+                url,
+                json={
+                    "contents": [{"parts": parts}],
+                    "generationConfig": {"responseModalities": ["IMAGE", "TEXT"]},
+                },
+                timeout=55.0,
+            )
+            if resp.status_code != 200:
+                logger.warning(f"[VoiceQuote] Image gen {img_model} HTTP {resp.status_code}: {resp.text[:160]}")
+                continue
+            cands = resp.json().get("candidates") or []
+            c_parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+            for p in c_parts:
+                inl = p.get("inlineData") or p.get("inline_data")
+                if isinstance(inl, dict) and inl.get("data"):
+                    raw_img = base64.b64decode(inl["data"])
+                    mt = str(inl.get("mimeType") or inl.get("mime_type") or "image/jpeg")
+                    if len(raw_img) > 1000:
+                        return raw_img, mt, img_model
+        except Exception as ie:
+            logger.warning(f"[VoiceQuote] Image gen {img_model} failed: {ie}")
+    return None, "image/jpeg", None
 
 
 def send_whatsapp_group_document(group_id: str, pdf_path: str, filename: str, caption: str) -> bool:
@@ -1065,15 +1324,23 @@ IMPORTANT TON: {greeting_rule}
 
 Înțelege PERFECT SENSUL real al mesajului (sute de formulări naturale posibile!) și returnează STRICT JSON valid (fără markdown):
 {{
-  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_weather" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "help" | "assistant_chat" | "ignore",
+  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_weather" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "generate_image" | "help" | "assistant_chat" | "ignore",
+  "image_prompt": "dacă intent='generate_image': prompt detaliat de design grafic (compoziție, stil premium, textul EXACT care trebuie scris pe imagine în limba cerută — ex. franceză/română, culori festive/corporate); altfel null",
+  "include_org_logo": true/false (pentru generate_image: true dacă cere logo-ul firmei / branding Davide Chape sau o felicitare/poster pentru clienți),
+  "image_caption": "dacă intent='generate_image': un mesaj scurt de însoțire în română + textul de trimis clienților dacă e o felicitare/postare; altfel null",
   "reply_intro": "o replică scurtă, naturală, directă în română (FĂRĂ salut repetat dacă conversația e deja în desfășurare!), sau null",
   "reply_text": "dacă intent='assistant_chat', răspunsul tău complet, concis și inteligent în română folosind regulile Davide Chape (FĂRĂ salut repetat dacă conversația e deja în desfășurare!); altfel null",
   "is_quote_request": true/false,
   "is_new_quote": true/false,
   "check_date": "YYYY-MM-DD (pentru check_date / check_week / check_free_teams / check_weather, rezolvată relativ la {today_iso}) sau null",
+  "source_date": "YYYY-MM-DD (pentru modify_existing_order: data ACTUALĂ de pe care se mută lucrarea, ex: 'mută lucrarea de pe 1 ianuarie pe 2 ianuarie' -> source_date='2027-01-01', approximate_date='2027-01-02'; altfel null)",
   "weather_days": 1..7 (pentru check_weather: 2 pentru mâine+poimâine, 1 pentru o singură zi, 3 pentru 3 zile; altfel null),
   "target_month": "YYYY-MM (pentru check_month_stats, ex: '2026-11' pentru noiembrie, sau null pentru luna curentă)",
-  "quote_number": "număr deviz menționat (ex: DEV2027-0006, sau chiar dacă zice doar '006' / 'devizul 6' -> '0006') pentru check_work_order / get_quote_pdf / modify_existing_order / send_both / send_whatsapp / send_email; dacă se referă la devizul tocmai discutat din MEMORIE, preia-l de acolo; altfel null",
+  "quote_number": "număr deviz menționat (ex: DEV2027-0006, sau chiar dacă zice doar '006' / '017' / 'devizul 17' -> '0017') pentru check_work_order / get_quote_pdf / modify_existing_order / send_both / send_whatsapp / send_email; dacă se referă la devizul tocmai discutat din MEMORIE, preia-l de acolo; altfel null",
+  "discount_pct": null sau procent reducere (0..100, ex: 20 pentru 'discount 20%' / 'reducere de 20%' / 'remise 15%', sau 0 pentru 'scoate reducerea' / 'fără discount') aplicat pe deviz / Chape,
+  "pur_discount_pct": null sau procent reducere (0..100) cerut SPECIFIC doar pentru izolația PUR (altfel null),
+  "eps_discount_pct": null sau procent reducere (0..100) cerut SPECIFIC doar pentru izolația EPS (altfel null),
+  "return_pdf": false (pune true dacă cere să primească / vadă / genereze PDF-ul actualizat aici în chat, ex: 'generează PDF-ul nou', 'pune-mi-l aici', 'trimite-mi PDF-ul cu reducere'),
   "notify_client": false (pune true DOAR dacă adminul cere EXPLICIT în același mesaj să trimită confirmare / devizul clientului pe WhatsApp și/sau email! Altfel OBLIGATORIU false),
   "notify_channels": "both" | "whatsapp" | "email" | null (doar când notify_client=true),
   "distance_km": null sau număr km dacă adminul a spus explicit o distanță (ex: 'la 140 km' -> 140),
@@ -1133,11 +1400,15 @@ Ghid complet de intenții (alege EXACT intenția potrivită):
 9. `check_weather`: AI ACCES LIVE LA METEO BELGIA! Orice întrebare despre vreme / temperatură / ploaie / îngheț / prognoză (ex: „care este vremea mâine în Ternat și poimâine?”, „plouă joi la Gent?”, „îngheață mâine dimineață?”) => OBLIGATORIU `intent="check_weather"` + `site_address` (orașul cerut, ex. "Ternat") + `check_date` (prima zi cerută, ex. mâine) + `weather_days` (ex. 2 pentru mâine+poimâine). NU RĂSPUNDE NICIODATĂ că nu ai acces la date meteo!
 9. `check_work_order`: „în ce stadiu e DEV2027-0005?”, „ce e cu lucrarea lui Scaringi?” (pune quote_number și/sau client_name).
 10. `get_quote_pdf`: „trimite-mi PDF-ul lui Jean Dupont”, „dă-mi PDF-ul de la DEV2027-0005” (pune quote_number și/sau client_name).
-11. `modify_existing_order`: „mută-l pe Scaringi pe 20 februarie la Petrea”, „mută pe data de 2.01 devizul ăsta”, „mută șantierul Eugeniu Cazmal pe 7 ianuarie și trimite confirmare clientului pe WhatsApp și email” (pune quote_number / client_name + approximate_date + team_name + start_time; pune `notify_client: true` + `notify_channels` DOAR dacă a cerut explicit trimiterea către client!).
+11. `modify_existing_order`: ORICE modificare pe un deviz/lucrare DEJA EXISTENTĂ:
+   - Mutare dată / echipă / oră: „mută-l pe Scaringi pe 20 februarie la Petrea”, „mută pe data de 2.01 devizul ăsta”, „mută șantierul Eugeniu Cazmal pe 7 ianuarie și trimite confirmare clientului pe WhatsApp și email”.
+   - Aplicare sau scoatere DISCOUNT / REDUCERE / REMISE pe un deviz existent: „aplică discount de 20% la devizul 0017 și generează PDF-ul”, „fă 15% reducere pe devizul lui Iulian Carabet și pune-mi PDF-ul aici”, „scoate reducerea la 0017”, „aplică 10% la PUR pe 0017” => OBLIGATORIU `intent="modify_existing_order"` + `quote_number` (din mesaj sau MEMORIE) + `discount_pct` (și/sau `pur_discount_pct`/`eps_discount_pct`) + `return_pdf: true`! NU crea niciodată un deviz nou (`create_quote`) și NU răspunde textual în `assistant_chat` că „nu ai aplicat încă” sau „vrei să aplic?” — execută direct prin `modify_existing_order`!
+   - Pune `notify_client: true` + `notify_channels` DOAR dacă a cerut explicit trimiterea către client!
 12. `send_both` / `send_whatsapp` / `send_email`: când cere să trimită ORICE deviz către client („trimite-l clientului pe WhatsApp și email”, „trimite DEV2027-0010 clientului”, „trimite confirmarea pe WhatsApp”) — pune `quote_number` și/sau `client_name` din mesaj sau din MEMORIE!
 13. `optimize_day_route`: DOAR când ÎNTREABĂ consultativ fără să ceară salvarea („care ar fi ordinea optimă de executare a lucrărilor?”, „care ar fi primul, al doilea, al treilea după adresă/distanță?”) — pune check_date (din mesaj sau din MEMORIE) + team_name dacă a zis o echipă.
 14. `apply_route_order`: când CERE ACȚIUNE de aranjare/atribuire în Planning pe o zi! Exemple: „pe data de 11.01 toate cele 3 lucrări atribuie-le echipei Badea și stabilește ordinea în planning conform celei mai optime rute”, „atribuie toate lucrările de pe 11 ianuarie la Badea și aranjează-le optim”, „aranjează-le pentru mine așa”, „pune-le în ordinea asta în planning”. Pune OBLIGATORIU check_date (YYYY-MM-DD) și team_name (dacă cere să le atribuie unei echipe, ex. 'Echipa Badea')! NU confunda asta cu `check_date`!
-15. `help`: „ce știi să faci?”, „ajutor”, „cum te folosesc?”.
+15. `generate_image`: AI ACCES REAL LA GENERARE IMAGINI STUDIO (cu logo-ul real al firmei!). Orice cerere de a genera/crea o poză, felicitare, banner, poster, carte de vizită sau vizual grafic (ex: „generează-mi o poză frumoasă cu logo Davide Chape de Revelion în franceză”, „fă o felicitare de Crăciun / Paște pentru clienți”, „creează un banner cu șapă și izolație”) => OBLIGATORIU `intent="generate_image"`, `image_prompt` foarte detaliat, `include_org_logo=true`, `image_caption` scurt și util! NU SPUNE NICIODATĂ că nu poți genera imagini!
+16. `help`: „ce știi să faci?”, „ajutor”, „cum te folosesc?”.
 16. `assistant_chat`: orice altă întrebare legată de activitatea Davide Chape (ex: „Badea poate duce 240 m² de 8 cm singur fără grue?”, „care e TVA-ul la renovare?”, „de la câți km se plătește transport?”) sau dacă se adresează direct asistentului => răspunde natural și precis în `reply_text`!
 17. `create_quote` / `create_order` / `edit_draft`: creare/modificare deviz sau comandă (inclusiv când scrie un mesaj scurt DOAR cu numele clientului: „client nou Jean Dupont”, „Andrei Chiperi”, „Vasile Popescu” => intent="create_quote" sau "edit_draft", is_quote_request=true, force_new_client=true dacă a scris „client nou”).
 18. `ignore`: doar conversație banală între colegi fără legătură cu afacerea sau fără să se adreseze asistentului.
@@ -1165,10 +1436,40 @@ def _extract_dev_ref_from_text(text: Optional[str]) -> Optional[str]:
     m2 = re.search(r"\b(?:deviz(?:ul|ului)?|devis|num[aă]r(?:ul)?|nr\.?)\s*(?:nr\.?\s*)?#?(\d{1,5})\b", s, flags=re.IGNORECASE)
     if m2:
         return m2.group(1)
-    # Zero-padded 3-4 digit quote number like '0010' or '006' (distinct from dates/surfaces)
+    # Zero-padded 3-4 digit quote number like '0010' or '017' (distinct from dates/surfaces)
     m3 = re.search(r"(?<![\d.,:-])\b(0\d{2,3})\b(?![\d.,:-])", s)
     if m3:
         return m3.group(1)
+    return None
+
+
+def _extract_discount_pct_from_text(text: Optional[str]) -> Optional[float]:
+    """Deterministic fallback to extract a discount percentage (0..100) from RO/FR/NL/EN text/speech."""
+    if not text:
+        return None
+    s = str(text)
+    if re.search(r"\b(?:scoat[eă]|elimin[aă]|f[aă]r[aă]|anuleaz[aă]|zero|0\s*%?)\s+(?:la\s+|de\s+)?(?:discount(?:ul)?|reducere[a]?|remise|korting|rabatt)\b", s, flags=re.IGNORECASE):
+        return 0.0
+    if re.search(r"\b(?:discount(?:ul)?|reducere[a]?|remise|korting|rabatt)\s+(?:de\s+|la\s+)?0\s*%?\b", s, flags=re.IGNORECASE):
+        return 0.0
+    m = re.search(
+        r"\b(?:discount(?:ul)?|discunt|reducere[a]?|remise|korting|rabatt)\s*(?:de\s+|la\s+|cu\s+|este\s+|of\s+|van\s+)?(\d{1,2}(?:[.,]\d{1,2})?)\s*%?",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        m = re.search(
+            r"\b(\d{1,2}(?:[.,]\d{1,2})?)\s*%?\s*(?:la\s+sut[aă]\s+)?(?:discount|discunt|reducere|remise|korting|rabatt)\b",
+            s,
+            flags=re.IGNORECASE,
+        )
+    if m:
+        try:
+            v = float(m.group(1).replace(",", "."))
+            if 0.0 <= v <= 100.0:
+                return v
+        except Exception:
+            pass
     return None
 
 
@@ -1240,7 +1541,8 @@ def extract_quote_from_message(
                     "data": base64.b64encode(image_bytes).decode("utf-8"),
                 }
             })
-        for model_name in ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-flash-latest"):
+        model_chain = get_preferred_gemini_models(gemini_key)
+        for model_name in model_chain:
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
                 resp = httpx.post(
@@ -1248,11 +1550,11 @@ def extract_quote_from_message(
                     json={
                         "contents": [{"parts": parts}],
                         "generationConfig": {
-                            "temperature": 0.0,
+                            "temperature": 0.1,
                             "responseMimeType": "application/json",
                         },
                     },
-                    timeout=35.0,
+                    timeout=45.0,
                 )
                 if resp.status_code == 200:
                     cands = resp.json().get("candidates") or []
@@ -1260,7 +1562,14 @@ def extract_quote_from_message(
                         txt_parts = [p.get("text", "") for p in (cands[0].get("content", {}).get("parts") or []) if isinstance(p, dict)]
                         parsed = _parse_json_loose("\n".join(txt_parts))
                         if isinstance(parsed, dict):
-                            logger.info(f"[VoiceQuote] Gemini extracted via {model_name}")
+                            parsed["_model_used"] = model_name
+                            _GEMINI_MODEL_CACHE["last_used"] = model_name
+                            tr_ctx = _ACTIVE_CHANNEL_TRANSPORT.get()
+                            if isinstance(tr_ctx, dict):
+                                tr_ctx["last_model"] = model_name
+                                if parsed.get("transcript"):
+                                    tr_ctx["last_transcript"] = str(parsed["transcript"])
+                            logger.warning(f"[VoiceQuote] AI OK via {model_name}")
                             return parsed
                 else:
                     logger.warning(f"[VoiceQuote] Gemini {model_name} HTTP {resp.status_code}: {resp.text[:180]}")
@@ -1472,6 +1781,40 @@ def compute_draft_pricing_and_volumes(
         "pur_price_matrix": normalize_pur_matrix(saved_pur_m),
         "eps_volume_thresholds": getattr(pricing, "eps_volume_thresholds", []) if pricing else [],
     }
+    # Apply requested discounts on draft if specified
+    _d_chape = draft_data.get("discount_pct")
+    _d_pur = draft_data.get("pur_discount_pct")
+    _d_eps = draft_data.get("eps_discount_pct")
+    if _d_chape is not None:
+        try:
+            d_val = max(0.0, min(100.0, float(_d_chape)))
+            prices_dict["discount_pct"] = d_val
+            if _d_pur is None and any(str(i.get("type") or "pur").lower() == "pur" for i in isolations):
+                prices_dict["pur_discount_pct"] = d_val
+            if _d_eps is None and any(str(i.get("type") or "").lower() == "eps" for i in isolations):
+                prices_dict["eps_discount_pct"] = d_val
+        except Exception:
+            pass
+    if _d_pur is not None:
+        try:
+            prices_dict["pur_discount_pct"] = max(0.0, min(100.0, float(_d_pur)))
+        except Exception:
+            pass
+    if _d_eps is not None:
+        try:
+            prices_dict["eps_discount_pct"] = max(0.0, min(100.0, float(_d_eps)))
+        except Exception:
+            pass
+    if any(float(prices_dict.get(k) or 0) > 0 for k in ("discount_pct", "pur_discount_pct", "eps_discount_pct")):
+        # Recompute total_net accurately with discounts via pricing_engine
+        try:
+            from app.services.pricing_engine import calculate_quote_price
+            calc_disc = calculate_quote_price(payload_dict, prices_dict)
+            if calc_disc and float(calc_disc.get("total_net") or 0) > 0:
+                total_net = round(float(calc_disc["total_net"]), 2)
+                total_gross = round(total_net * (1.0 + vat_rate / 100.0), 2)
+        except Exception:
+            pass
 
     summary_num = {
         "total_net": total_net,
@@ -2106,10 +2449,10 @@ async def handle_voice_quote_group_message(
                     send_whatsapp_group_text(group_id, "⚠️ Nu am putut descărca mesajul vocal. Încearcă din nou sau scrie pe scurt.")
                     return {"status": "error", "reason": "audio_download_failed"}
 
-        if not extracted and message_type == "image":
+        if not extracted and message_type in ("image", "document"):
             if override_media_bytes:
                 image_bytes = override_media_bytes
-                image_mime = override_media_mime or "image/jpeg"
+                image_mime = override_media_mime or ("application/pdf" if message_type == "document" else "image/jpeg")
             elif media_url:
                 try:
                     async with httpx.AsyncClient(timeout=25.0) as client_http:
@@ -2170,9 +2513,50 @@ async def handle_voice_quote_group_message(
         if quoted_dev_num and not extracted.get("quote_number"):
             extracted["quote_number"] = quoted_dev_num
 
-        # Guard: if admin says "Mută pe data de 2.01 devizul ăsta" (no pending_confirm draft, no surfaces, no new client,
-        # only a date/team/time change) -> route cleanly to modify_existing_order instead of creating a bogus "Client necunoscut" draft!
-        has_pending_quote_draft = bool(active and active["status"] == "pending_confirm")
+        user_utterance = extracted.get("transcript") or body or ""
+
+        # Deterministic fallback for discount % in natural speech/text (e.g. "aplică discount de 20% la devizul 017")
+        def _safe_opt_pct(val):
+            if val is None or val == "":
+                return None
+            try:
+                fv = float(str(val).replace("%", "").replace(",", ".").strip())
+                return max(0.0, min(100.0, fv))
+            except Exception:
+                return None
+
+        ext_disc_pct = _safe_opt_pct(extracted.get("discount_pct"))
+        ext_pur_disc = _safe_opt_pct(extracted.get("pur_discount_pct"))
+        ext_eps_disc = _safe_opt_pct(extracted.get("eps_discount_pct"))
+        if ext_disc_pct is None and ext_pur_disc is None and ext_eps_disc is None:
+            fb_disc = _extract_discount_pct_from_text(user_utterance)
+            if fb_disc is not None:
+                u_low_d = user_utterance.lower()
+                if re.search(r"\bpur\b", u_low_d) and not re.search(r"\b(?:chape|[sșş]ap[aă]|total|tot|deviz)\b", u_low_d):
+                    ext_pur_disc = fb_disc
+                    extracted["pur_discount_pct"] = fb_disc
+                elif re.search(r"\beps\b", u_low_d) and not re.search(r"\b(?:chape|[sșş]ap[aă]|total|tot|deviz)\b", u_low_d):
+                    ext_eps_disc = fb_disc
+                    extracted["eps_discount_pct"] = fb_disc
+                else:
+                    ext_disc_pct = fb_disc
+                    extracted["discount_pct"] = fb_disc
+
+        has_any_discount_req = (ext_disc_pct is not None or ext_pur_disc is not None or ext_eps_disc is not None)
+        if re.search(r"\bpdf\b", user_utterance, flags=re.IGNORECASE):
+            extracted["return_pdf"] = True
+
+        # Check whether active pending_confirm draft ACTUALLY has work surfaces (not just a leftover empty client draft!)
+        active_draft_has_items = bool(
+            active
+            and active["status"] == "pending_confirm"
+            and isinstance(active.get("extracted_data"), dict)
+            and (
+                any(float(s.get("surface") or 0) > 0 for s in (active["extracted_data"].get("surfaces") or []))
+                or any(float(i.get("surface") or 0) > 0 for i in (active["extracted_data"].get("isolations") or []))
+            )
+        )
+        has_pending_quote_draft = active_draft_has_items
         ext_has_items = bool(
             any(float(s.get("surface") or 0) > 0 for s in (extracted.get("surfaces") or []))
             or any(float(i.get("surface") or 0) > 0 for i in (extracted.get("isolations") or []))
@@ -2180,18 +2564,55 @@ async def handle_voice_quote_group_message(
         ext_has_schedule_change = bool(
             extracted.get("approximate_date") or extracted.get("check_date") or extracted.get("team_name") or extracted.get("start_time")
         )
+        explicit_ref_now = quoted_dev_num or extracted.get("quote_number") or _extract_dev_ref_from_text(user_utterance)
+        has_existing_target = bool(explicit_ref_now or chat_memory.get("last_wo_id") or (active and active.get("work_order_id")))
+
+        # Guard A: Discount requested for an existing quote (or recently discussed quote when no real surface draft is open)
+        # NEVER trap in empty draft, NEVER reply with fake assistant_chat, NEVER create a new draft!
+        if has_any_discount_req and has_existing_target and not ext_has_items and (explicit_ref_now or not active_draft_has_items):
+            ai_intent = "modify_existing_order"
+            extracted["return_pdf"] = True
+            if explicit_ref_now and not extracted.get("quote_number"):
+                extracted["quote_number"] = explicit_ref_now
+            # Clean up any leftover empty pending_confirm draft so it never blocks follow-ups
+            if active and active["status"] == "pending_confirm" and not active_draft_has_items:
+                db.execute(
+                    sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'cancelled', updated_at = NOW() WHERE id = :id"),
+                    {"id": active["id"]},
+                )
+                db.commit()
+                active = None
+
+        # Guard B: if admin says "Mută pe data de 2.01 devizul ăsta" (no real pending_confirm draft, no surfaces, no new client,
+        # only a date/team/time change) -> route cleanly to modify_existing_order instead of creating a bogus "Client necunoscut" draft!
         if (
             ai_intent in ("edit_draft", "create_quote", "create_order")
             and not has_pending_quote_draft
             and not ext_has_items
-            and not (extracted.get("client_name") and str(extracted.get("client_name")).strip() and not (quoted_dev_num or extracted.get("quote_number")))
+            and not (extracted.get("client_name") and str(extracted.get("client_name")).strip() and not explicit_ref_now)
             and ext_has_schedule_change
-            and (quoted_dev_num or extracted.get("quote_number") or chat_memory.get("last_wo_id") or (active and active.get("work_order_id")))
+            and has_existing_target
         ):
             ai_intent = "modify_existing_order"
 
         # ── Smart Read-Only Dispatch & Operations Intents (Instant Answers, Zero DB Writes) ──
-        user_utterance = extracted.get("transcript") or body or ""
+
+        if ai_intent == "generate_image":
+            img_prompt = (extracted.get("image_prompt") or user_utterance or "").strip()
+            inc_logo = bool(extracted.get("include_org_logo", True))
+            img_bytes_gen, img_mt_gen, img_model_used = generate_branded_image_with_gemini(
+                db, org_id, img_prompt, include_org_logo=inc_logo
+            )
+            if img_bytes_gen:
+                ext_i = "png" if "png" in (img_mt_gen or "").lower() else "jpg"
+                fn_i = f"DavideChape_{datetime.utcnow().strftime('%Y%m%d_%H%M')}.{ext_i}"
+                cap_i = (extracted.get("image_caption") or f"Gata, {admin_name}! Uite imaginea generată — o poți descărca sau trimite direct clienților.").strip()
+                send_whatsapp_group_image(group_id, img_bytes_gen, img_mt_gen, fn_i, cap_i)
+                _save_chat_memory(db, org_id, group_id, user_utterance, cap_i, mark_greeted=True)
+                return {"status": "generated_image", "model": img_model_used}
+            err_img_msg = f"Îmi pare rău, {admin_name}, nu am reușit să generez imaginea acum. Încearcă din nou într-o clipă."
+            send_whatsapp_group_text(group_id, err_img_msg)
+            return {"status": "generate_image_failed"}
 
         if ai_intent == "help":
             help_msg = format_help_message_ro(admin_name)
@@ -2220,7 +2641,11 @@ async def handle_voice_quote_group_message(
             filter_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
             msg_date = format_date_schedule_smart_ro(db, org_id, date_plan, admin_name, filter_team=filter_tm)
             send_whatsapp_group_text(group_id, msg_date)
-            _save_chat_memory(db, org_id, group_id, user_utterance, msg_date, checked_date=date_plan["date"], mark_greeted=True)
+            single_wo = None
+            dp_jobs = date_plan.get("jobs") or []
+            if len(dp_jobs) == 1 and dp_jobs[0].get("id"):
+                single_wo = db.query(WorkOrder).filter(WorkOrder.id == dp_jobs[0]["id"]).first()
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_date, wo=single_wo, checked_date=date_plan["date"], mark_greeted=True)
             return {"status": "checked_date", "date": date_plan["date"], "jobs_count": date_plan["jobs_count"]}
 
         if ai_intent == "optimize_day_route":
@@ -2289,7 +2714,8 @@ async def handle_voice_quote_group_message(
                 for it in grp["items"]:
                     km_s = f" · ~{it['leg_km']:g} km" if it.get("leg_km") is not None else ""
                     m2_s = f" · {it['m2']:g} m²" if it["m2"] > 0 else ""
-                    lines_done.append(f"{it['pos']}. *{it['suggested_time']}* — *{it['client_name']}* ({it['address']}{km_s}{m2_s})")
+                    q_tag = f" ({it['quote_number']})" if it.get("quote_number") else ""
+                    lines_done.append(f"{it['pos']}. *{it['suggested_time']}* — *{it['client_name']}*{q_tag} ({it['address']}{km_s}{m2_s})")
             lines_done.append("\n🔕 _Modificare internă în Planning — nu s-a trimis nimic clienților._")
             done_r = "\n".join(lines_done)
             send_whatsapp_group_text(group_id, done_r)
@@ -2417,7 +2843,80 @@ async def handle_voice_quote_group_message(
             return {"status": "pdf_error"}
 
         if ai_intent == "modify_existing_order":
-            wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number") or _extract_dev_ref_from_text(user_utterance), extracted.get("client_name"))
+            explicit_qref = extracted.get("quote_number") or _extract_dev_ref_from_text(user_utterance)
+            req_client = (extracted.get("client_name") or "").strip() or None
+            src_date_str = extracted.get("source_date") or None
+            new_date = extracted.get("approximate_date") or extracted.get("check_date")
+            new_time = extracted.get("start_time")
+            new_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
+
+            wo_found = None
+            # 1. Explicit DEV / quote number ALWAYS wins unambiguously
+            if explicit_qref:
+                wo_found = find_work_order_by_ref(db, org_id, explicit_qref, None)
+
+            # 2. Filter by source_date (from "de pe data de X" or just-checked Planning day) BEFORE guessing by client_name!
+            if not wo_found and not explicit_qref:
+                cand_src_date = src_date_str
+                if not cand_src_date and chat_memory.get("last_checked_date") and chat_memory.get("last_checked_date") != new_date:
+                    cand_src_date = chat_memory.get("last_checked_date")
+                if cand_src_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(cand_src_date)):
+                    try:
+                        sd_obj = date.fromisoformat(str(cand_src_date))
+                        day_wos = db.query(WorkOrder).filter(
+                            WorkOrder.organization_id == org_id,
+                            WorkOrder.start_date == sd_obj,
+                            WorkOrder.status.notin_(["cancelled", "deleted"]),
+                        ).order_by(WorkOrder.start_time.asc().nullslast()).all()
+                        if req_client:
+                            rc_low = req_client.lower()
+                            day_matches = [
+                                w for w in day_wos
+                                if rc_low in str(w.client_name or "").lower() or rc_low in str(w.title or "").lower()
+                            ]
+                        else:
+                            day_matches = day_wos
+                        if len(day_matches) == 1:
+                            wo_found = day_matches[0]
+                        elif len(day_matches) > 1:
+                            c_lines = [f"{admin_name}, am găsit *{len(day_matches)} lucrări* pe *{sd_obj.strftime('%d.%m.%Y')}* — pe care vrei să o mutăm?"]
+                            for i_c, cw in enumerate(day_matches[:6], 1):
+                                c_m2 = sum(float(v.get("quantity") or 0) for v in (cw.volumes or []) if isinstance(v, dict)) if isinstance(cw.volumes, list) else float(cw.actual_surface_m2 or 0)
+                                c_lines.append(f"{i_c}. *{cw.quote_number or cw.id[:8]}* — {cw.client_name} · {c_m2:g} m² · {cw.site_address or '—'}")
+                            c_lines.append("\nSpune-mi numărul devizului (ex: *„0006”*).")
+                            amb_msg = "\n".join(c_lines)
+                            send_whatsapp_group_text(group_id, amb_msg)
+                            _save_chat_memory(db, org_id, group_id, user_utterance, amb_msg, checked_date=cand_src_date, mark_greeted=True)
+                            return {"status": "modify_ambiguous_date"}
+                    except ValueError:
+                        pass
+
+            # 3. Check client_name across org — NEVER guess blindly if client has 2+ active quotes!
+            if not wo_found and req_client:
+                c_wos = db.query(WorkOrder).filter(
+                    WorkOrder.organization_id == org_id,
+                    WorkOrder.status.notin_(["cancelled", "deleted"]),
+                    WorkOrder.client_name.ilike(f"%{req_client}%"),
+                ).order_by(WorkOrder.start_date.desc().nullslast(), WorkOrder.created_at.desc()).limit(8).all()
+                if len(c_wos) == 1:
+                    wo_found = c_wos[0]
+                elif len(c_wos) > 1:
+                    # Prefer chat_memory.last_wo_id ONLY if it belongs to this client AND wasn't ambiguous
+                    mem_wo = next((w for w in c_wos if chat_memory.get("last_wo_id") and w.id == chat_memory["last_wo_id"]), None)
+                    if mem_wo and src_date_str is None:
+                        wo_found = mem_wo
+                    else:
+                        c_lines = [f"{admin_name}, *{req_client}* are *{len(c_wos)} devize/lucrări* active — pe care vrei să o mutăm?"]
+                        for i_c, cw in enumerate(c_wos[:6], 1):
+                            d_s = cw.start_date.strftime("%d.%m.%Y") if cw.start_date else "în așteptare"
+                            c_m2 = sum(float(v.get("quantity") or 0) for v in (cw.volumes or []) if isinstance(v, dict)) if isinstance(cw.volumes, list) else float(cw.actual_surface_m2 or 0)
+                            c_lines.append(f"{i_c}. *{cw.quote_number or cw.id[:8]}* — {d_s} · {c_m2:g} m² · {cw.site_address or '—'}")
+                        c_lines.append("\nSpune-mi numărul devizului (ex: *„mută 0006 pe 2 ianuarie”*).")
+                        amb_msg = "\n".join(c_lines)
+                        send_whatsapp_group_text(group_id, amb_msg)
+                        _save_chat_memory(db, org_id, group_id, user_utterance, amb_msg, mark_greeted=True)
+                        return {"status": "modify_ambiguous_client"}
+
             if not wo_found and chat_memory.get("last_wo_id"):
                 wo_found = db.query(WorkOrder).filter(WorkOrder.id == chat_memory["last_wo_id"]).first()
             if not wo_found and active and active.get("work_order_id"):
@@ -2425,14 +2924,106 @@ async def handle_voice_quote_group_message(
             if not wo_found:
                 send_whatsapp_group_text(group_id, f"{admin_name}, nu am găsit lucrarea pe care vrei s-o modificăm — spune-mi numărul *DEV* sau numele clientului.")
                 return {"status": "modify_target_not_found"}
-            new_date = extracted.get("approximate_date") or extracted.get("check_date")
-            new_time = extracted.get("start_time")
-            new_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
-            if not new_date and not new_tm and not new_time:
-                send_whatsapp_group_text(group_id, f"{admin_name}, spune-mi pe ce dată sau la ce echipă vrei să mutăm *{wo_found.quote_number or wo_found.client_name}*.")
+
+            # Cancel any lingering empty draft so subsequent messages stay clean
+            if active and active["status"] == "pending_confirm" and not active_draft_has_items:
+                db.execute(
+                    sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'cancelled', updated_at = NOW() WHERE id = :id"),
+                    {"id": active["id"]},
+                )
+                db.commit()
+
+            has_disc_change = (ext_disc_pct is not None or ext_pur_disc is not None or ext_eps_disc is not None)
+            if not new_date and not new_tm and not new_time and not has_disc_change:
+                send_whatsapp_group_text(group_id, f"{admin_name}, spune-mi ce vrei să modificăm la *{wo_found.quote_number or wo_found.client_name}* (ex: *discount 20%*, *mută pe 5 ianuarie* sau *echipa Badea*).")
                 return {"status": "modify_missing_fields"}
 
-            # Reversible internal Planning move (ZERO email/WhatsApp to client) -> apply immediately!
+            changes = []
+
+            # 1) Apply discount changes (Chape / PUR / EPS) cleanly using the Single Source of Truth (prices + proforma_data + pdf_generator)
+            disc_summary_data = None
+            if has_disc_change:
+                cl_disc = db.query(Client).filter(Client.id == wo_found.client_id).first() if wo_found.client_id else None
+                vols_list = wo_found.volumes if isinstance(wo_found.volumes, list) else []
+                has_chape_v = any(
+                    ("chape" in str(v.get("label", "")).lower() or "sapa" in str(v.get("label", "")).lower() or "apă" in str(v.get("label", "")).lower())
+                    and "isolation" not in str(v.get("label", "")).lower()
+                    for v in vols_list if isinstance(v, dict)
+                )
+                has_pur_v = any(
+                    "isolation" in str(v.get("label", "")).lower() and "pur" in str(v.get("label", "")).lower()
+                    for v in vols_list if isinstance(v, dict)
+                )
+                has_eps_v = any(
+                    "isolation" in str(v.get("label", "")).lower() and "eps" in str(v.get("label", "")).lower()
+                    for v in vols_list if isinstance(v, dict)
+                )
+
+                p_upd = dict(wo_found.prices or {}) if isinstance(wo_found.prices, dict) else {}
+                u_low_scope = user_utterance.lower()
+                only_chape_explicit = bool(
+                    re.search(r"\b(?:doar\s+(?:la\s+|pe\s+)?(?:chape|[sșş]ap[aă])|numai\s+(?:la\s+|pe\s+)?(?:chape|[sșş]ap[aă]))\b", u_low_scope)
+                )
+
+                applied_labels = []
+                if ext_disc_pct is not None:
+                    if has_chape_v or (not has_pur_v and not has_eps_v):
+                        p_upd["discount_pct"] = ext_disc_pct
+                        applied_labels.append(f"Chape: {ext_disc_pct:g}%")
+                    # When admin says "aplică discount 20% la devizul 0017" (general quote discount on a multi-service quote),
+                    # apply to PUR & EPS sections too unless they explicitly asked ONLY for Chape or set separate PUR/EPS discounts!
+                    if not only_chape_explicit:
+                        if has_pur_v and ext_pur_disc is None:
+                            p_upd["pur_discount_pct"] = ext_disc_pct
+                            applied_labels.append(f"PUR: {ext_disc_pct:g}%")
+                        if has_eps_v and ext_eps_disc is None:
+                            p_upd["eps_discount_pct"] = ext_disc_pct
+                            applied_labels.append(f"EPS: {ext_disc_pct:g}%")
+                if ext_pur_disc is not None:
+                    p_upd["pur_discount_pct"] = ext_pur_disc
+                    applied_labels.append(f"PUR: {ext_pur_disc:g}%")
+                if ext_eps_disc is not None:
+                    p_upd["eps_discount_pct"] = ext_eps_disc
+                    applied_labels.append(f"EPS: {ext_eps_disc:g}%")
+
+                p_upd["quote_unsent_changes"] = True
+                wo_found.prices = p_upd
+                flag_modified(wo_found, "prices")
+
+                # Keep proforma_data synchronized if present (clear stale discountAmount so Single Source of Truth recalculates!)
+                if isinstance(wo_found.proforma_data, dict):
+                    pf_upd = dict(wo_found.proforma_data)
+                    pf_upd["discountPct"] = float(p_upd.get("discount_pct") or 0)
+                    pf_upd.pop("discountAmount", None)
+                    wo_found.proforma_data = pf_upd
+                    flag_modified(wo_found, "proforma_data")
+
+                try:
+                    from app.services.pdf_generator import _compute_pdf_data
+                    disc_summary_data = _compute_pdf_data(wo_found, cl_disc, is_invoice=False)
+                    if disc_summary_data:
+                        wo_found.estimated_price = f"{float(disc_summary_data.get('total_net') or 0):.2f}"
+                        if isinstance(wo_found.proforma_data, dict):
+                            pf_sync = dict(wo_found.proforma_data)
+                            pf_sync["discountPct"] = float(disc_summary_data.get("discount_pct") or 0)
+                            pf_sync["discountAmount"] = round(float(disc_summary_data.get("discount_amount") or 0), 2)
+                            pf_sync["net"] = round(float(disc_summary_data.get("total_net") or 0), 2)
+                            pf_sync["vatAmount"] = round(float(disc_summary_data.get("total_vat") or 0), 2)
+                            pf_sync["totalGross"] = round(float(disc_summary_data.get("total_gross") or 0), 2)
+                            wo_found.proforma_data = pf_sync
+                            flag_modified(wo_found, "proforma_data")
+                except Exception as recalc_e:
+                    logger.error(f"[VoiceQuote] Discount recalculation failed for {wo_found.id}: {recalc_e}")
+
+                scope_txt = " · ".join(applied_labels) if applied_labels else f"{(ext_disc_pct or 0):g}%"
+                changes.append(f"🏷️ Reducere aplicată: *{scope_txt}*")
+                if disc_summary_data:
+                    changes.append(
+                        f"💶 Total nou: *{disc_summary_data['total_net']:,.2f} € HT* · "
+                        f"*{disc_summary_data['total_gross']:,.2f} € TTC* (TVA {disc_summary_data['vat_percent']:g}%)"
+                    )
+
+            # 2) Reversible internal Planning move (ZERO email/WhatsApp to client unless notify_client=True)
             old_date_s = wo_found.start_date.strftime("%d.%m.%Y") if wo_found.start_date else "neprogramat"
             if new_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(new_date)):
                 wo_found.start_date = date.fromisoformat(str(new_date))
@@ -2448,7 +3039,6 @@ async def handle_voice_quote_group_message(
             db.commit()
             db.refresh(wo_found)
 
-            changes = []
             if new_date:
                 dp_mod = get_date_planning_summary(db, org_id, new_date)
                 d_lbl = f"{dp_mod['date_display']} ({dp_mod['weekday_ro']})" if dp_mod else new_date
@@ -2459,8 +3049,8 @@ async def handle_voice_quote_group_message(
                 changes.append(f"👷 Echipă: *{new_tm.name}*")
 
             notify_footer = "\n🔕 _Modificare internă — NU s-a trimis niciun email sau WhatsApp clientului._"
+            cl_not = db.query(Client).filter(Client.id == wo_found.client_id).first() if wo_found.client_id else None
             if extracted.get("notify_client"):
-                cl_not = db.query(Client).filter(Client.id == wo_found.client_id).first() if wo_found.client_id else None
                 n_ch = str(extracted.get("notify_channels") or "both").lower()
                 want_wa_m = n_ch in ("both", "whatsapp")
                 want_em_m = n_ch in ("both", "email")
@@ -2503,12 +3093,28 @@ async def handle_voice_quote_group_message(
                     ch_m.append(f"Email {'✅' if s_em_m else ('❌ (lipsă email)' if not to_em else '❌')}")
                 notify_footer = "\n🚀 *Trimis către client:* " + " · ".join(ch_m)
 
+            header_where = "direct în deviz" if (has_disc_change and not new_date and not new_tm) else "direct în Planning"
             done_mod_msg = (
-                f"Gata, {admin_name}! ✅ Am actualizat *{wo_found.quote_number or ''} ({wo_found.client_name})* direct în Planning:\n"
+                f"Gata, {admin_name}! ✅ Am actualizat *{wo_found.quote_number or ''} ({wo_found.client_name})* {header_where}:\n"
                 + "\n".join(changes)
+                + f"\n🔗 https://davidechape.pontaj.app/admin/work-orders/{wo_found.id}"
                 + notify_footer
             )
-            send_whatsapp_group_text(group_id, done_mod_msg)
+
+            # Automatically attach the freshly regenerated official PDF whenever a discount was changed or return_pdf was requested!
+            sent_with_pdf = False
+            if has_disc_change or extracted.get("return_pdf"):
+                try:
+                    from app.services.pdf_generator import generate_quote_pdf
+                    pdf_new_p = await generate_quote_pdf(wo_found, cl_not)
+                    if pdf_new_p and os.path.exists(pdf_new_p):
+                        qno_m = wo_found.quote_number or "Devis"
+                        sent_with_pdf = bool(send_whatsapp_group_document(group_id, pdf_new_p, f"Devis_{qno_m}.pdf", done_mod_msg))
+                except Exception as pdf_me:
+                    logger.error(f"[VoiceQuote] Updated PDF after modify_existing_order failed: {pdf_me}")
+            if not sent_with_pdf:
+                send_whatsapp_group_text(group_id, done_mod_msg)
+
             _save_chat_memory(
                 db, org_id, group_id, user_utterance, done_mod_msg,
                 wo=wo_found,
@@ -3024,7 +3630,7 @@ async def handle_voice_quote_group_message(
         "entry_mode", "team_name", "start_time", "use_current_location",
         "client_name", "client_type", "client_company_vat", "client_phone", "client_email",
         "client_language", "work_type", "site_address", "approximate_date", "surfaces",
-        "isolations", "notes", "transcript",
+        "isolations", "notes", "transcript", "discount_pct", "pur_discount_pct", "eps_discount_pct",
     ):
         val = extracted.get(k)
         if val is not None and val != "" and val != []:

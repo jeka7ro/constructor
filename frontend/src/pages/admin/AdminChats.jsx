@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { createPortal } from 'react-dom'
 import {
-    MessageSquare, Send, Trash2, Search, ArrowLeft, CheckCircle2, XCircle, Clock, FileText, ClipboardList, EyeOff, Edit2, Eye, Mail, Smile, Globe, X, Paperclip, Download, Check, CheckCheck
+    MessageSquare, Send, Trash2, Search, ArrowLeft, CheckCircle2, XCircle, Clock, FileText, ClipboardList, EyeOff, Edit2, Eye, Mail, Smile, Globe, X, Paperclip, Download, Check, CheckCheck, Sparkles, Mic, Square, Loader2
 } from 'lucide-react'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
@@ -46,6 +46,7 @@ export default function AdminChats() {
         setMobileShowList(true)
         setActiveWoId(null)
         setActiveWo(null)
+        setAiDraftResult(null)
         if (searchParams.has('wo_id')) {
             setSearchParams({}, { replace: true })
         }
@@ -95,6 +96,16 @@ export default function AdminChats() {
     const [isUploading, setIsUploading] = useState(false)
     const [previewAttachment, setPreviewAttachment] = useState(null)
     const [messageToDelete, setMessageToDelete] = useState(null)
+
+    // AI Reply Assistant inside Client Chat (1-tap AI suggestions + Romanian voice-to-client-language draft)
+    const [aiDraftLoading, setAiDraftLoading] = useState(false)
+    const [aiDraftResult, setAiDraftResult] = useState(null) // { target_lang, transcript?, reply_client?, reply_ro?, suggestions? }
+    const [isVoiceRecording, setIsVoiceRecording] = useState(false)
+    const [voiceSec, setVoiceSec] = useState(0)
+    const chatMediaRecorderRef = useRef(null)
+    const chatMediaStreamRef = useRef(null)
+    const chatAudioChunksRef = useRef([])
+    const chatVoiceTimerRef = useRef(null)
     const getAvatarColor = (source_system) => {
         if (source_system === 'calculator_public' || source_system === 'we-r') return "bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400";
         return "bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400"; // devis_online
@@ -281,6 +292,166 @@ export default function AdminChats() {
             }
         }
     }, [activeWo])
+
+    useEffect(() => {
+        setAiDraftResult(null)
+    }, [activeWoId])
+
+    useEffect(() => {
+        return () => {
+            if (chatVoiceTimerRef.current) clearInterval(chatVoiceTimerRef.current)
+            if (chatMediaStreamRef.current) {
+                chatMediaStreamRef.current.getTracks().forEach(tr => tr.stop())
+            }
+        }
+    }, [])
+
+    const handleRequestAiDraft = async ({ instruction = '', audioBlob = null, audioMime = 'audio/webm' } = {}) => {
+        if (!activeWoId || aiDraftLoading) return
+        setAiDraftLoading(true)
+        try {
+            const fd = new FormData()
+            fd.append('work_order_id', String(activeWoId))
+            const effL = targetLang && targetLang !== 'none' ? targetLang : (activeWo?.client_language || 'fr')
+            fd.append('target_lang', effL)
+            if (instruction && instruction.trim()) fd.append('instruction', instruction.trim())
+            if (audioBlob) {
+                const ext = audioMime.includes('mp4') ? 'm4a' : audioMime.includes('ogg') ? 'ogg' : 'webm'
+                fd.append('audio', audioBlob, `reply.${ext}`)
+            }
+            const res = await api.post('/admin/assistant/draft-client-reply', fd, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+                timeout: 45000,
+            })
+            if (res?.data) {
+                setAiDraftResult(res.data)
+            }
+        } catch (err) {
+            showToast(
+                err?.response?.data?.detail || t('chat.ai_draft_error', 'Erreur lors de la génération de la réponse IA'),
+                'error'
+            )
+        } finally {
+            setAiDraftLoading(false)
+        }
+    }
+
+    const handleToggleVoiceAiReply = async () => {
+        if (isVoiceRecording) {
+            try { chatMediaRecorderRef.current?.stop() } catch {}
+            setIsVoiceRecording(false)
+            if (chatVoiceTimerRef.current) clearInterval(chatVoiceTimerRef.current)
+            return
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+            showToast(t('assistant.mic_unsupported', 'Le microphone n’est pas disponible dans ce navigateur'), 'error')
+            return
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+            chatMediaStreamRef.current = stream
+            chatAudioChunksRef.current = []
+            let mime = ''
+            const cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
+            if (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function') {
+                mime = cands.find(c => MediaRecorder.isTypeSupported(c)) || ''
+            }
+            const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)
+            chatMediaRecorderRef.current = mr
+            mr.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) chatAudioChunksRef.current.push(ev.data)
+            }
+            mr.onstop = () => {
+                stream.getTracks().forEach(tr => tr.stop())
+                chatMediaStreamRef.current = null
+                const finalMime = mr.mimeType || mime || 'audio/webm'
+                const blob = new Blob(chatAudioChunksRef.current, { type: finalMime })
+                chatAudioChunksRef.current = []
+                setVoiceSec(0)
+                if (blob.size > 500) {
+                    handleRequestAiDraft({ audioBlob: blob, audioMime: finalMime })
+                }
+            }
+            mr.start()
+            setIsVoiceRecording(true)
+            setVoiceSec(0)
+            chatVoiceTimerRef.current = setInterval(() => setVoiceSec(s => s + 1), 1000)
+        } catch {
+            showToast(t('assistant.mic_denied', 'Autorisez l’accès au microphone pour dicter un message'), 'error')
+        }
+    }
+
+    const handleCancelVoiceAiReply = () => {
+        if (chatVoiceTimerRef.current) clearInterval(chatVoiceTimerRef.current)
+        if (chatMediaRecorderRef.current) {
+            chatMediaRecorderRef.current.onstop = null
+            try { chatMediaRecorderRef.current.stop() } catch {}
+        }
+        if (chatMediaStreamRef.current) {
+            chatMediaStreamRef.current.getTracks().forEach(tr => tr.stop())
+            chatMediaStreamRef.current = null
+        }
+        chatAudioChunksRef.current = []
+        setIsVoiceRecording(false)
+        setVoiceSec(0)
+    }
+
+    const handleSendAiApprovedReply = async (replyClientText) => {
+        const cleanMsg = String(replyClientText || '').trim()
+        if (!cleanMsg || !activeWoId || isSending) return
+        setIsSending(true)
+        try {
+            const res = await api.post(`/admin/work-orders/${activeWoId}/messages`, {
+                message: cleanMsg,
+                target_lang: 'none',
+                attachments: [],
+            })
+            setMessages(prev => [...prev, res.data])
+            setAiDraftResult(null)
+            setChats(prev => prev.map(c =>
+                c.work_order_id === activeWoId
+                    ? { ...c, last_message: cleanMsg, last_message_time: new Date().toISOString() }
+                    : c
+            ).sort((a, b) => new Date(b.last_message_time) - new Date(a.last_message_time)))
+            showToast(t('chat.ai_reply_sent', 'Réponse envoyée au client'), 'success')
+        } catch {
+            showToast(t('admin.error_sending_message', 'Erreur lors de l\'envoi du message'), 'error')
+        } finally {
+            setIsSending(false)
+        }
+    }
+
+    const handleChatPasteFiles = (e) => {
+        const cd = e.clipboardData
+        if (!cd) return
+        const found = []
+        if (cd.files && cd.files.length > 0) {
+            for (const f of Array.from(cd.files)) {
+                if (f) found.push(f)
+            }
+        } else if (cd.items && cd.items.length > 0) {
+            for (const item of Array.from(cd.items)) {
+                if (item.kind === 'file') {
+                    const f = item.getAsFile()
+                    if (f) {
+                        found.push(f.name ? f : new File([f], `clipboard_${Date.now()}.png`, { type: f.type || 'image/png' }))
+                    }
+                }
+            }
+        }
+        if (found.length > 0) {
+            e.preventDefault()
+            setSelectedFiles(prev => [...prev, ...found])
+        }
+    }
+
+    const handleChatDropFiles = (e) => {
+        e.preventDefault()
+        const files = Array.from(e.dataTransfer?.files || [])
+        if (files.length > 0) {
+            setSelectedFiles(prev => [...prev, ...files])
+        }
+    }
 
     const handleSendMessage = async (e) => {
         if (e && e.preventDefault) e.preventDefault()
@@ -470,7 +641,7 @@ export default function AdminChats() {
     )
 
     return (
-        <div className="flex flex-col h-[calc(100dvh-130px)] md:h-[calc(100vh-104px)] bg-white dark:bg-[#1C1C1E] rounded-2xl md:rounded-[20px] shadow-xs md:shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 dark:border-white/10 overflow-hidden relative mx-0 -mb-16 md:mb-0">
+        <div className="flex flex-col h-[calc(100dvh-108px)] md:h-[calc(100dvh-96px)] bg-white dark:bg-[#1C1C1E] rounded-2xl md:rounded-[20px] shadow-xs md:shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 dark:border-white/10 overflow-hidden relative mx-0 mb-0">
             <div className="flex h-full min-h-0 w-full overflow-hidden">
 
                 {/* LEFT SIDEBAR - CHATS LIST (Apple Tahoe Messages Sidebar) */}
@@ -599,7 +770,12 @@ export default function AdminChats() {
                 </div>
 
                 {/* RIGHT SIDE - CHAT WINDOW (Full-Canvas Apple Tahoe Conversation View) */}
-                <div className={`flex-1 flex flex-col bg-white dark:bg-[#1C1C1E] w-full absolute md:relative inset-0 z-20 transition-transform duration-300 ${!activeWo ? 'translate-x-full md:translate-x-0 md:flex hidden' : 'translate-x-0 flex'}`}>
+                <div
+                    onPaste={handleChatPasteFiles}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={handleChatDropFiles}
+                    className={`flex-1 flex flex-col bg-white dark:bg-[#1C1C1E] w-full absolute md:relative inset-0 z-20 transition-transform duration-300 ${!activeWo ? 'translate-x-full md:translate-x-0 md:flex hidden' : 'translate-x-0 flex'}`}
+                >
                     {activeWo ? (
                         <>
                             {/* Chat Header — Compact 54px Mobile / 64px Desktop Apple Tahoe Toolbar */}
@@ -963,6 +1139,153 @@ export default function AdminChats() {
                                 ) : (
                                     <form onSubmit={handleSendMessage} className="w-full flex flex-col gap-2">
 
+                                        {/* AI Reply Preview / Suggestions Card (in client's language + RO verification) */}
+                                        {(aiDraftLoading || aiDraftResult) && (
+                                            <div className="p-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#242426] border border-[color:var(--tenant-accent-border)] space-y-2.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-1.5 text-[12px] font-extrabold text-[color:var(--tenant-accent)]">
+                                                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                                                        <span>
+                                                            {aiDraftLoading
+                                                                ? t('chat.ai_drafting', 'Préparation de la réponse IA...')
+                                                                : t('chat.ai_draft_title', 'Proposition IA ({{lang}})', {
+                                                                      lang: String(aiDraftResult?.target_lang || targetLang || 'fr').toUpperCase(),
+                                                                  })}
+                                                        </span>
+                                                    </div>
+                                                    {!aiDraftLoading && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setAiDraftResult(null)}
+                                                            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                                                        >
+                                                            <X className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    )}
+                                                </div>
+
+                                                {aiDraftLoading ? (
+                                                    <div className="flex items-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-400 py-1">
+                                                        <Loader2 className="w-4 h-4 animate-spin text-[color:var(--tenant-accent)]" />
+                                                        <span>{t('chat.ai_translating_hint', 'Rédaction professionnelle dans la langue du client...')}</span>
+                                                    </div>
+                                                ) : aiDraftResult?.reply_client ? (
+                                                    <div className="space-y-2">
+                                                        {aiDraftResult.transcript && (
+                                                            <div className="text-[11.5px] text-slate-500 dark:text-slate-400">
+                                                                <span className="font-bold">{t('chat.ai_dictated', 'Dicté')}:</span> {aiDraftResult.transcript}
+                                                            </div>
+                                                        )}
+                                                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#1C1C1E] border border-slate-200/90 dark:border-white/10 space-y-1.5">
+                                                            <p className="text-[13.5px] font-semibold text-slate-900 dark:text-white whitespace-pre-wrap leading-snug">
+                                                                {aiDraftResult.reply_client}
+                                                            </p>
+                                                            {aiDraftResult.reply_ro && (
+                                                                <p className="text-[12px] italic text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-white/10">
+                                                                    RO: {aiDraftResult.reply_ro}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                disabled={isSending}
+                                                                onClick={() => handleSendAiApprovedReply(aiDraftResult.reply_client)}
+                                                                className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] hover:opacity-90 inline-flex items-center gap-1.5 cursor-pointer touch-manipulation"
+                                                            >
+                                                                <Send className="w-3.5 h-3.5" />
+                                                                <span>{t('chat.ai_send_now', 'Envoyer au client')}</span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setChatMessage(aiDraftResult.reply_client)
+                                                                    setTargetLang('none')
+                                                                    setAiDraftResult(null)
+                                                                }}
+                                                                className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-white dark:bg-[#1C1C1E] border border-slate-200/90 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:border-[color:var(--tenant-accent)] cursor-pointer touch-manipulation"
+                                                            >
+                                                                {t('common.edit', 'Modifier')}
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ) : Array.isArray(aiDraftResult?.suggestions) && aiDraftResult.suggestions.length > 0 ? (
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                                        {aiDraftResult.suggestions.slice(0, 2).map((sg, idx) => (
+                                                            <div
+                                                                key={idx}
+                                                                className="p-2.5 rounded-xl bg-white dark:bg-[#1C1C1E] border border-slate-200/90 dark:border-white/10 flex flex-col justify-between gap-2"
+                                                            >
+                                                                <div className="space-y-1">
+                                                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-[color:var(--tenant-accent)]">
+                                                                        {sg.label_ro || `#${idx + 1}`}
+                                                                    </div>
+                                                                    <p className="text-[13px] font-semibold text-slate-900 dark:text-white leading-snug">
+                                                                        {sg.reply_client}
+                                                                    </p>
+                                                                    {sg.reply_ro && (
+                                                                        <p className="text-[11.5px] italic text-slate-500 dark:text-slate-400">
+                                                                            RO: {sg.reply_ro}
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                                <div className="flex items-center gap-1.5 pt-1">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={isSending}
+                                                                        onClick={() => handleSendAiApprovedReply(sg.reply_client)}
+                                                                        className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] hover:opacity-90 inline-flex items-center gap-1.5 cursor-pointer touch-manipulation"
+                                                                    >
+                                                                        <Send className="w-3.5 h-3.5" />
+                                                                        <span>{t('common.send', 'Envoyer')}</span>
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setChatMessage(sg.reply_client)
+                                                                            setTargetLang('none')
+                                                                            setAiDraftResult(null)
+                                                                        }}
+                                                                        className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[#F6F6F8] dark:bg-[#2C2C2E] text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/10 cursor-pointer touch-manipulation"
+                                                                    >
+                                                                        {t('common.edit', 'Modifier')}
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : null}
+                                            </div>
+                                        )}
+
+                                        {isVoiceRecording && (
+                                            <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-[12px] bg-rose-500/10 border border-rose-500/30">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                                                    <span className="text-[13px] font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                                                        {t('chat.ai_recording_ro', 'Dictez en roumain')} · 0:{String(voiceSec).padStart(2, '0')}
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleCancelVoiceAiReply}
+                                                        className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-white dark:bg-[#1C1C1E] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                                    >
+                                                        {t('common.cancel', 'Annuler')}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleToggleVoiceAiReply}
+                                                        className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] inline-flex items-center gap-1.5 cursor-pointer"
+                                                    >
+                                                        <Square className="w-3.5 h-3.5 fill-current" />
+                                                        <span>{t('chat.ai_prepare_reply', 'Préparer')}</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+
                                         {selectedFiles.length > 0 && (
                                             <div className="flex flex-wrap gap-2 mb-1 p-2 bg-[#F2F2F4] dark:bg-[#2C2C2E] rounded-[12px] border border-slate-200/85 dark:border-white/10">
                                                 {selectedFiles.map((f, i) => (
@@ -982,7 +1305,7 @@ export default function AdminChats() {
                                                 multiple
                                                 className="hidden"
                                                 ref={fileInputRef}
-                                                accept="image/*,application/pdf"
+                                                accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                                                 onChange={e => {
                                                     if (e.target.files) {
                                                         setSelectedFiles(prev => [...prev, ...Array.from(e.target.files)])
@@ -1004,6 +1327,7 @@ export default function AdminChats() {
                                                 value={chatMessage}
                                                 onChange={e => setChatMessage(e.target.value)}
                                                 onKeyDown={e => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
+                                                onPaste={handleChatPasteFiles}
                                                 placeholder={t('admin.type_message', 'Tapez votre message...')}
                                                 className="flex-1 min-w-0 h-9 md:h-10 bg-[#F2F2F4] dark:bg-[#2C2C2E] border border-slate-200/90 dark:border-white/10 rounded-[12px] px-3.5 md:px-4 text-[15px] md:text-[14px] font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#1C1C1E] focus:outline-none focus:border-[color:var(--tenant-accent)] transition-all"
                                             />
@@ -1036,6 +1360,32 @@ export default function AdminChats() {
                                                 <option value="en">EN (English)</option>
                                                 <option value="nl">NL (Nederlands)</option>
                                             </select>
+
+                                            <button
+                                                type="button"
+                                                disabled={aiDraftLoading || isVoiceRecording}
+                                                onClick={() => handleRequestAiDraft({ instruction: chatMessage })}
+                                                aria-label={t('chat.ai_suggest_btn', 'Suggérer une réponse IA')}
+                                                title={t('chat.ai_suggest_btn', 'Suggérer / rédiger une réponse IA dans la langue du client')}
+                                                className="w-9 h-9 md:w-10 md:h-10 flex items-center justify-center text-[color:var(--tenant-accent)] bg-[color:var(--tenant-accent-subtle)] hover:opacity-85 border border-[color:var(--tenant-accent-border)] rounded-[12px] transition-all shrink-0 cursor-pointer disabled:opacity-45"
+                                            >
+                                                {aiDraftLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                disabled={aiDraftLoading}
+                                                onClick={handleToggleVoiceAiReply}
+                                                aria-label={t('chat.ai_voice_btn', 'Dicter la réponse au micro')}
+                                                title={t('chat.ai_voice_btn', 'Dicter en roumain — l’IA traduit dans la langue du client')}
+                                                className={`w-9 h-9 md:w-10 md:h-10 flex items-center justify-center rounded-[12px] transition-all shrink-0 cursor-pointer disabled:opacity-45 ${
+                                                    isVoiceRecording
+                                                        ? 'bg-rose-600 text-white animate-pulse'
+                                                        : 'text-slate-600 dark:text-slate-200 bg-[#F2F2F4] hover:bg-slate-200/70 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C]'
+                                                }`}
+                                            >
+                                                <Mic className="w-4 h-4" />
+                                            </button>
 
                                             <button
                                                 type="submit"

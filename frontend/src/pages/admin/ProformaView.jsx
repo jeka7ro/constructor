@@ -29,17 +29,13 @@ export default function ProformaView({ workOrderData = null, config = null, work
     }, [wo, typeParam])
 
     const isInvoiceView = viewMode === 'invoice'
-    
-    // Switch language based on config if provided
-    useEffect(() => {
-        if (config?.lang && i18n.language !== config.lang) {
-            i18n.changeLanguage(config.lang)
-        }
-    }, [config?.lang, i18n])
-    
-    // Translation helper specifically for Proforma (bypass hook state with global)
+
+    const pData = config || wo?.proforma_data || null
+    const docLang = (config?.lang || pData?.lang || wo?.client_language || 'fr').slice(0, 2).toLowerCase()
+
+    // Translation helper strictly scoped to document language (NEVER mutates global admin UI language!)
     const tL = (key) => {
-        const tFunc = config?.lang ? i18nGlobal.getFixedT(config.lang) : t;
+        const tFunc = i18nGlobal.getFixedT(docLang)
         return tFunc(`proforma.${key}`, {
             defaultValue: {
                 'proforma': 'FACTURE PROFORMA',
@@ -115,15 +111,6 @@ export default function ProformaView({ workOrderData = null, config = null, work
         
         return () => { isMounted = false; };
     }, [id, workOrderData]);
-
-    const pData = config || wo?.proforma_data || null
-    
-    // Make sure we update i18n when pData.lang changes
-    useEffect(() => {
-        if (pData?.lang && pData.lang !== i18n.language) {
-            i18n.changeLanguage(pData.lang);
-        }
-    }, [pData?.lang, i18n]);
 
     useEffect(() => {
         if (!loading && window.location.hash === '#bottom') {

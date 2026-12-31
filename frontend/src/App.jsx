@@ -89,6 +89,7 @@ const PublicLiveTrack = lazy(() => import('./pages/public/PublicLiveTrack'))
 const ShortRedirect = lazy(() => import('./pages/public/ShortRedirect'))
 const QuoteCalculator = lazy(() => import('./pages/public/QuoteCalculator'))
 const PricingTestSuite50 = lazy(() => import('./pages/admin/PricingTestSuite50'))
+const AdminAssistant = lazy(() => import('./pages/admin/AdminAssistant'))
 import EmployeeLayout from './components/layout/EmployeeLayout'
 import { DialogOverlay } from './components/ui/DialogOverlay'
 import { ToastOverlay } from './components/ui/ToastOverlay'
@@ -188,7 +189,7 @@ function App() {
                     if (res.data.name) {
                         document.title = res.data.name;
                     }
-                    if (res.data.default_language && !localStorage.getItem('language')) {
+                    if (res.data.default_language && !localStorage.getItem('user_ui_language') && !localStorage.getItem('language')) {
                         i18n.changeLanguage(res.data.default_language)
                     }
                     
@@ -377,6 +378,7 @@ function App() {
                         <Route path="notifications" element={<NotificationsPage />} />
                         <Route path="work-orders" element={<WorkOrders />} />
                         <Route path="chats" element={<AdminChats />} />
+                        <Route path="assistant" element={<AdminAssistant />} />
                         <Route path="isoflex-history" element={<IsoflexHistory />} />
                         <Route path="work-orders/new" element={<WorkOrderForm />} />
                         <Route path="work-orders/:id" element={<WorkOrderDetail />} />

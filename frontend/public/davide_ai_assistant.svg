@@ -1,0 +1,72 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bgBlue" cx="46%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="#14B8E8" />
+      <stop offset="48%" stop-color="#068BB7" />
+      <stop offset="100%" stop-color="#034E6B" />
+    </radialGradient>
+    <radialGradient id="innerGlow" cx="50%" cy="44%" r="45%">
+      <stop offset="0%" stop-color="#FFE88A" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#F7CA31" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="glassSheen" x1="256" y1="20" x2="256" y2="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="dcGold" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF4B8" />
+      <stop offset="45%" stop-color="#F7CA31" />
+      <stop offset="100%" stop-color="#D49B0E" />
+    </linearGradient>
+    <linearGradient id="ringGold" x1="40" y1="40" x2="472" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2B2" />
+      <stop offset="35%" stop-color="#F7CA31" />
+      <stop offset="70%" stop-color="#C9920D" />
+      <stop offset="100%" stop-color="#FFE57F" />
+    </linearGradient>
+    <linearGradient id="sparkleGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="40%" stop-color="#FFF2A6" />
+      <stop offset="100%" stop-color="#F7CA31" />
+    </linearGradient>
+    <filter id="goldShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#022E42" flood-opacity="0.48" />
+    </filter>
+    <filter id="sparkGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#FFE88A" flood-opacity="0.7" />
+    </filter>
+    <clipPath id="circleClip">
+      <circle cx="256" cy="256" r="246" />
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed Davide Chape blue circular canvas -->
+  <rect width="512" height="512" fill="url(#bgBlue)" />
+  <rect width="512" height="512" fill="url(#innerGlow)" />
+
+  <!-- Subtle top Apple Liquid Glass specular arc -->
+  <ellipse cx="256" cy="126" rx="190" ry="102" fill="url(#glassSheen)" clip-path="url(#circleClip)" />
+
+  <!-- Outer metallic gold ring -->
+  <circle cx="256" cy="256" r="236" stroke="url(#ringGold)" stroke-width="14" fill="none" />
+  <circle cx="256" cy="256" r="222" stroke="#FFE88A" stroke-opacity="0.30" stroke-width="2" fill="none" />
+
+  <!-- Exact official Davide Chape DC monogram (positioned cleanly above AI badge) -->
+  <g transform="translate(142.4, 114.0) scale(6.35)" filter="url(#goldShadow)">
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M0 35.4037C0.544438 35.4528 1.096 35.4779 1.65356 35.4779C9.96432 35.4779 16.9414 29.9075 18.8752 22.3854C20.7346 29.8857 27.4604 35.3908 35.7692 35.3908V31.6486C35.1493 31.6486 34.5392 31.6068 33.9416 31.5258V31.5485C27.2715 30.7332 22.1055 25.0495 22.1055 18.1592C22.1055 11.2689 27.2715 5.5852 33.9416 4.76993V4.79216C34.5392 4.71121 35.1493 4.66939 35.7692 4.66939V0.8403C27.4594 0.8403 20.7331 6.40932 18.8745 13.9301C16.9398 6.40922 9.96341 0.840088 1.65356 0.840088C1.096 0.840088 0.544438 0.86516 0 0.914212V35.4037ZM3.8293 31.5482C10.4994 30.733 15.6653 25.0493 15.6653 18.159C15.6653 11.2687 10.4994 5.58498 3.8293 4.76972V31.5482Z" fill="url(#dcGold)"/>
+  </g>
+
+  <!-- Luminous 4-point AI Sparkles (top-right accent) -->
+  <g filter="url(#sparkGlow)">
+    <!-- Primary AI star -->
+    <path d="M388 86 C391 114 404 127 432 130 C404 133 391 146 388 174 C385 146 372 133 344 130 C372 127 385 114 388 86 Z" fill="url(#sparkleGold)" />
+    <!-- Secondary small AI star -->
+    <path d="M342 74 C344 86 350 92 362 94 C350 96 344 102 342 114 C340 102 334 96 322 94 C334 92 340 86 342 74 Z" fill="#FFF7CC" opacity="0.92" />
+  </g>
+
+  <!-- Crisp metallic AI pill badge at bottom center -->
+  <g filter="url(#goldShadow)">
+    <rect x="190" y="366" width="132" height="58" rx="29" fill="#033E57" fill-opacity="0.92" stroke="url(#ringGold)" stroke-width="5" />
+    <text x="256" y="408" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-weight="900" font-size="38" letter-spacing="4" fill="#FFF2B2">AI</text>
+  </g>
+</svg>

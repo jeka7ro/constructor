@@ -293,6 +293,24 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
                                     )
                             except Exception as e:
                                 logger.warning(f"Failed to forward Meta WhatsApp message to Chat group: {e}")
+                            try:
+                                import threading
+                                from app.services.telegram_assistant_service import notify_telegram_admins_client_message
+                                threading.Thread(
+                                    target=notify_telegram_admins_client_message,
+                                    kwargs={
+                                        "org_id": str(recent_wo.organization_id),
+                                        "wo_id": str(recent_wo.id),
+                                        "client_name": recent_wo.client_name or "Client",
+                                        "message_text": body.strip(),
+                                        "quote_number": getattr(recent_wo, "quote_number", None),
+                                        "client_language": getattr(recent_wo, "client_language", "fr") or "fr",
+                                        "translated_ro": msg_translations.get("ro"),
+                                    },
+                                    daemon=True,
+                                ).start()
+                            except Exception:
+                                pass
 
     return {"status": "success"}
 
@@ -522,17 +540,59 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
                     )
             except Exception as e:
                 logger.warning(f"Failed to forward UltraMsg WhatsApp message to Chat group: {e}")
+            try:
+                import threading
+                from app.services.telegram_assistant_service import notify_telegram_admins_client_message
+                threading.Thread(
+                    target=notify_telegram_admins_client_message,
+                    kwargs={
+                        "org_id": str(recent_wo.organization_id),
+                        "wo_id": str(recent_wo.id),
+                        "client_name": recent_wo.client_name or "Client",
+                        "message_text": body.strip(),
+                        "quote_number": getattr(recent_wo, "quote_number", None),
+                        "client_language": getattr(recent_wo, "client_language", "fr") or "fr",
+                        "translated_ro": msg_translations.get("ro"),
+                    },
+                    daemon=True,
+                ).start()
+            except Exception:
+                pass
 
     return {"status": "success"}
 
 
+_PROCESSED_TG_UPDATE_IDS: list = []
+
+
+def _run_telegram_update_in_thread(update: dict) -> None:
+    """Runs Telegram Assistant AI processing in an isolated worker thread + fresh DB session so the FastAPI event loop never blocks and Telegram always gets 200 OK in <20ms."""
+    import asyncio
+    from app.database import SessionLocal
+    from app.services.telegram_assistant_service import handle_telegram_assistant_update
+
+    bg_db = SessionLocal()
+    try:
+        asyncio.run(handle_telegram_assistant_update(bg_db, update))
+    except Exception as e:
+        logger.error(f"[TelegramAssistant] Background update error: {e}", exc_info=True)
+    finally:
+        try:
+            bg_db.close()
+        except Exception:
+            pass
+
+
 @router.post("/telegram-assistant")
-async def receive_telegram_assistant_webhook(request: Request, db: Session = Depends(get_db)):
+async def receive_telegram_assistant_webhook(request: Request):
     """
-    Receives incoming Telegram Bot API updates (voice notes, text, photos/screenshots,
+    Receives incoming Telegram Bot API updates (voice notes, video notes, text, photos/screenshots,
     shared contacts, GPS location, inline button callbacks) for the AI Voice & Dispatch Assistant.
-    Always returns HTTP 200 OK to Telegram so non-fatal errors never cause infinite retry storms.
+    Returns HTTP 200 OK immediately (<20ms) and processes AI/TTS/PDF in a dedicated background thread
+    so Telegram NEVER hits Read Timeout (499) or retry loops.
     """
+    import threading
+
     expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or "").strip()
     if expected_secret:
         provided_secret = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
@@ -545,10 +605,13 @@ async def receive_telegram_assistant_webhook(request: Request, db: Session = Dep
         logger.warning(f"[TelegramAssistant] Invalid JSON payload: {e}")
         return {"status": "ignored", "reason": "invalid_json"}
 
-    try:
-        from app.services.telegram_assistant_service import handle_telegram_assistant_update
-        res = await handle_telegram_assistant_update(db, update)
-        return res or {"status": "ok"}
-    except Exception as e:
-        logger.error(f"[TelegramAssistant] Unhandled webhook error: {e}", exc_info=True)
-        return {"status": "error_handled", "detail": str(e)[:120]}
+    upd_id = update.get("update_id") if isinstance(update, dict) else None
+    if upd_id is not None:
+        if upd_id in _PROCESSED_TG_UPDATE_IDS:
+            return {"status": "duplicate_ignored", "update_id": upd_id}
+        _PROCESSED_TG_UPDATE_IDS.append(upd_id)
+        if len(_PROCESSED_TG_UPDATE_IDS) > 500:
+            del _PROCESSED_TG_UPDATE_IDS[:250]
+
+    threading.Thread(target=_run_telegram_update_in_thread, args=(update,), daemon=True).start()
+    return {"status": "accepted", "update_id": upd_id}

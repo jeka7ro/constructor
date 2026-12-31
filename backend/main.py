@@ -549,11 +549,12 @@ app.include_router(calendar_sync.router, prefix="/api")
 app.include_router(public_work_orders.router, prefix="/api")
 app.include_router(worker_orders.router, prefix="/api")
 app.include_router(admin_logistics.router, prefix="/api")
-from app.api import admin_search, admin_audit
+from app.api import admin_search, admin_audit, admin_assistant
 
 app.include_router(public_calculator.router)
 app.include_router(devis_online.router)
 app.include_router(admin_search.router, prefix="/api")
+app.include_router(admin_assistant.router, prefix="/api")
 app.include_router(admin_audit.router, prefix="/api/admin/audit-logs", tags=["admin-audit"])
 
 # Email logs

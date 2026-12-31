@@ -1,0 +1,2262 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import {
+    Sparkles,
+    Mic,
+    Square,
+    Send,
+    ImagePlus,
+    MapPin,
+    CalendarDays,
+    Clock,
+    CloudSun,
+    FileText,
+    Truck,
+    Users,
+    Plus,
+    Trash2,
+    Check,
+    X,
+    ExternalLink,
+    Mail,
+    MessageCircle,
+    Loader2,
+    Phone,
+    Reply,
+    Copy,
+    PanelLeft,
+    Pencil,
+    Search,
+    Volume2,
+    VolumeX,
+    User,
+    Download,
+    Eye,
+    Smartphone,
+    Maximize2,
+    Paperclip,
+} from 'lucide-react'
+import api from '../../lib/api'
+import { useUIStore } from '../../store/uiStore'
+import { useTenantStore } from '../../store/tenantStore'
+
+const ACTION_ICONS = {
+    'external-link': ExternalLink,
+    clock: Clock,
+    calendar: CalendarDays,
+    truck: Truck,
+    x: X,
+    send: Send,
+    message: MessageCircle,
+    mail: Mail,
+    check: Check,
+    file: FileText,
+}
+
+function formatDuration(sec) {
+    const m = Math.floor(sec / 60)
+    const s = sec % 60
+    return `${m}:${String(s).padStart(2, '0')}`
+}
+
+function getInitials(name) {
+    const parts = String(name || 'A').trim().split(/\s+/).filter(Boolean)
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+    return String(parts[0] || 'A').slice(0, 2).toUpperCase()
+}
+
+function formatFileSize(bytes) {
+    const n = Number(bytes || 0)
+    if (!n || n <= 0) return ''
+    if (n < 1024) return `${n} B`
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+// Authenticated inline image preview (WhatsApp-style) cached per attachment id
+const _ATTACHMENT_BLOB_CACHE = new Map()
+
+function AssistantInlineImage({ attachment, localUrl, onZoom }) {
+    const [srcUrl, setSrcUrl] = useState(
+        localUrl || (attachment?.id ? _ATTACHMENT_BLOB_CACHE.get(attachment.id) || '' : '')
+    )
+    const [loading, setLoading] = useState(!srcUrl && Boolean(attachment?.id))
+
+    useEffect(() => {
+        if (localUrl) {
+            setSrcUrl(localUrl)
+            setLoading(false)
+            return
+        }
+        const aid = attachment?.id
+        if (!aid) return
+        if (_ATTACHMENT_BLOB_CACHE.has(aid)) {
+            setSrcUrl(_ATTACHMENT_BLOB_CACHE.get(aid))
+            setLoading(false)
+            return
+        }
+        let cancelled = false
+        setLoading(true)
+        api.get(`/admin/assistant/attachments/${aid}`, { responseType: 'blob', timeout: 20000 })
+            .then((res) => {
+                if (cancelled || !res?.data) return
+                const u = URL.createObjectURL(res.data)
+                _ATTACHMENT_BLOB_CACHE.set(aid, u)
+                setSrcUrl(u)
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setLoading(false)
+            })
+        return () => {
+            cancelled = true
+        }
+    }, [attachment?.id, localUrl])
+
+    if (loading) {
+        return (
+            <div className="w-52 h-36 rounded-xl bg-black/15 flex items-center justify-center mb-1.5">
+                <Loader2 className="w-5 h-5 animate-spin opacity-80" />
+            </div>
+        )
+    }
+    if (!srcUrl) return null
+
+    return (
+        <button
+            type="button"
+            onClick={() => onZoom?.({ url: srcUrl, filename: attachment?.filename || 'photo.jpg' })}
+            className="block rounded-xl overflow-hidden border border-black/15 dark:border-white/15 mb-1.5 cursor-zoom-in hover:opacity-95 transition-opacity max-w-[320px]"
+        >
+            <img
+                src={srcUrl}
+                alt={attachment?.filename || 'Photo'}
+                className="w-full max-h-[320px] object-cover block"
+            />
+        </button>
+    )
+}
+
+function cleanTextForBrowserSpeech(text) {
+    return String(text || '')
+        .replace(/https?:\/\/\S+/g, '')
+        .replace(/[*_`]/g, ' ')
+        .replace(/[^\p{L}\p{N}\s.,:;!?%€+\-/()]/gu, ' ')
+        .replace(/\bDEV\d{4}-0*(\d+)\b/gi, 'devizul $1')
+        .replace(/m²|m2/gi, ' metri pătrați')
+        .replace(/€\s*HT\b/gi, ' euro fără TVA')
+        .replace(/€\s*TTC\b/gi, ' euro cu TVA')
+        .replace(/€/g, ' euro')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 650)
+}
+
+function formatMsgTime(iso) {
+    if (!iso) return ''
+    try {
+        return new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+    } catch {
+        return ''
+    }
+}
+
+function formatThreadDate(iso, lang = 'fr') {
+    if (!iso) return ''
+    try {
+        const d = new Date(iso)
+        const now = new Date()
+        const sameDay =
+            d.getFullYear() === now.getFullYear() &&
+            d.getMonth() === now.getMonth() &&
+            d.getDate() === now.getDate()
+        if (sameDay) {
+            return d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+        }
+        return d.toLocaleDateString(lang, { day: '2-digit', month: 'short' })
+    } catch {
+        return ''
+    }
+}
+
+function RichAssistantText({ text, onOpenInternal, openQuoteLabel }) {
+    const lines = String(text || '').split('\n')
+
+    const renderInline = (line, lineIdx) => {
+        const tokenRegex = /(\*[^*\n]+?\*|_[^_\n]+?_|https?:\/\/[^\s]+)/g
+        const parts = []
+        let lastIdx = 0
+        let m
+        let keyIdx = 0
+        while ((m = tokenRegex.exec(line)) !== null) {
+            if (m.index > lastIdx) {
+                parts.push(line.slice(lastIdx, m.index))
+            }
+            const tok = m[0]
+            if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+                parts.push(
+                    <strong key={`${lineIdx}-${keyIdx++}`} className="font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {tok.slice(1, -1)}
+                    </strong>
+                )
+            } else if (tok.startsWith('_') && tok.endsWith('_') && tok.length > 2) {
+                parts.push(
+                    <em key={`${lineIdx}-${keyIdx++}`} className="italic opacity-80">
+                        {tok.slice(1, -1)}
+                    </em>
+                )
+            } else if (tok.startsWith('http')) {
+                const woMatch = tok.match(/\/admin\/work-orders\/([0-9a-fA-F-]{36})/)
+                if (woMatch) {
+                    const internalPath = `/admin/work-orders/${woMatch[1]}`
+                    parts.push(
+                        <button
+                            key={`${lineIdx}-${keyIdx++}`}
+                            type="button"
+                            onClick={() => onOpenInternal(internalPath)}
+                            className="inline-flex items-center gap-1 underline decoration-[color:var(--tenant-bg)] underline-offset-2 font-semibold text-[color:var(--tenant-bg)] hover:opacity-80 cursor-pointer break-all"
+                        >
+                            <span>{openQuoteLabel}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                        </button>
+                    )
+                } else {
+                    parts.push(
+                        <a
+                            key={`${lineIdx}-${keyIdx++}`}
+                            href={tok}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline decoration-current/50 hover:opacity-80 break-all"
+                        >
+                            {tok}
+                        </a>
+                    )
+                }
+            }
+            lastIdx = m.index + tok.length
+        }
+        if (lastIdx < line.length) {
+            parts.push(line.slice(lastIdx))
+        }
+        return parts
+    }
+
+    return (
+        <div className="space-y-1 text-[14.5px] leading-[1.55] text-[#1D1D1F] dark:text-[#F5F5F7] break-words">
+            {lines.map((ln, idx) => {
+                if (!ln.trim()) return <div key={idx} className="h-1.5" />
+                return (
+                    <p key={idx} className="whitespace-pre-wrap">
+                        {renderInline(ln, idx)}
+                    </p>
+                )
+            })}
+        </div>
+    )
+}
+
+export default function AdminAssistant({ compact = false, onClose = null, onExpand = null } = {}) {
+    const { t, i18n } = useTranslation()
+    const navigate = useNavigate()
+    const [searchParams] = useSearchParams()
+    const { showDialog, showToast } = useUIStore()
+    const { tenant } = useTenantStore()
+
+    const isNewLaunch =
+        !compact &&
+        (searchParams.get('new') === '1' ||
+            searchParams.get('speak') === '1' ||
+            searchParams.get('car') === '1')
+    const isSpeakLaunch =
+        !compact &&
+        (searchParams.get('speak') === '1' ||
+            searchParams.get('car') === '1')
+    const [carGreetingPending, setCarGreetingPending] = useState(false)
+    const carGreetingPlayedRef = useRef(false)
+    const pendingGreetingUrlRef = useRef('')
+
+    // Multi-conversation threads state (ChatGPT style)
+    const [threads, setThreads] = useState([])
+    const [activeThreadId, setActiveThreadId] = useState(null)
+    const [messages, setMessages] = useState([])
+    const [loadingInit, setLoadingInit] = useState(true)
+    const [loadingThread, setLoadingThread] = useState(false)
+    const [sidebarOpenDesktop, setSidebarOpenDesktop] = useState(!compact)
+    const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false)
+    const [threadSearch, setThreadSearch] = useState('')
+    const [threadScope, setThreadScope] = useState('all')
+    const [renamingId, setRenamingId] = useState(null)
+    const [renameValue, setRenameValue] = useState('')
+
+    const [sending, setSending] = useState(false)
+    const [activeModelLabel, setActiveModelLabel] = useState('Gemini 3.1 Pro')
+    const [activeModelId, setActiveModelId] = useState('')
+    const [adminName, setAdminName] = useState('')
+    const [currentAdminId, setCurrentAdminId] = useState('')
+    const [currentAdminName, setCurrentAdminName] = useState('')
+
+    const [inputText, setInputText] = useState('')
+    const [quotedMsg, setQuotedMsg] = useState(null)
+    const [pendingImage, setPendingImage] = useState(null)
+    const [pendingImageUrl, setPendingImageUrl] = useState('')
+    const [pendingDoc, setPendingDoc] = useState(null)
+    const [dragOver, setDragOver] = useState(false)
+    const [gpsLoading, setGpsLoading] = useState(false)
+    const [lightboxImage, setLightboxImage] = useState(null)
+    const [pdfViewer, setPdfViewer] = useState(null)
+    const [loadingDocId, setLoadingDocId] = useState(null)
+    const [copiedMsgId, setCopiedMsgId] = useState(null)
+
+    const handleCopyMessage = useCallback(
+        (msg) => {
+            const txt = String(msg?.content || '').trim()
+            if (!txt) return
+            navigator.clipboard?.writeText(txt)
+            setCopiedMsgId(msg.id)
+            showToast(t('common.copied', 'Copié'), 'success')
+            setTimeout(() => {
+                setCopiedMsgId((cur) => (cur === msg.id ? null : cur))
+            }, 1500)
+        },
+        [showToast, t]
+    )
+
+    // Voice TTS (Hands-free Auto-read Mode — active by default unless user switches OFF)
+    const [autoSpeak, setAutoSpeak] = useState(() => {
+        try {
+            const saved = localStorage.getItem('assistant_auto_speak')
+            if (saved === '1') return true
+            if (saved === '0') return false
+        } catch {}
+        return true
+    })
+    const autoSpeakRef = useRef(autoSpeak)
+    useEffect(() => {
+        autoSpeakRef.current = autoSpeak
+    }, [autoSpeak])
+    const [speakingMsgId, setSpeakingMsgId] = useState(null)
+    const [loadingTtsId, setLoadingTtsId] = useState(null)
+    const audioPlayerRef = useRef(null)
+    const audioBlobUrlRef = useRef('')
+    const speakSeqRef = useRef(0)
+
+    // Voice recorder state (WebM Chrome/Android + MP4 fallback iOS Safari)
+    const [isRecording, setIsRecording] = useState(false)
+    const [recordSec, setRecordSec] = useState(0)
+    const mediaRecorderRef = useRef(null)
+    const mediaStreamRef = useRef(null)
+    const audioChunksRef = useRef([])
+    const recordTimerRef = useRef(null)
+
+    const messagesViewportRef = useRef(null)
+    const textareaRef = useRef(null)
+    const fileInputRef = useRef(null)
+
+    const scrollToBottom = useCallback((smooth = true) => {
+        requestAnimationFrame(() => {
+            const el = messagesViewportRef.current
+            if (!el) return
+            el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+        })
+    }, [])
+
+    const loadInitial = useCallback(async () => {
+        try {
+            setLoadingInit(true)
+            const res = await api.get('/admin/assistant/history?limit=80')
+            if (res?.data) {
+                const list = Array.isArray(res.data.threads) ? res.data.threads : []
+                setThreads(list)
+                if (isNewLaunch) {
+                    setActiveThreadId(null)
+                    setMessages([])
+                    setSidebarOpenMobile(false)
+                    if (isSpeakLaunch) setAutoSpeak(true)
+                } else {
+                    setActiveThreadId(res.data.active_thread_id || null)
+                    setMessages(Array.isArray(res.data.messages) ? res.data.messages : [])
+                }
+                if (res.data.active_model_label) setActiveModelLabel(res.data.active_model_label)
+                if (res.data.active_model) setActiveModelId(res.data.active_model)
+                if (res.data.admin_name) setAdminName(res.data.admin_name)
+                if (res.data.current_admin_id) setCurrentAdminId(res.data.current_admin_id)
+                if (res.data.current_admin_name) setCurrentAdminName(res.data.current_admin_name)
+            }
+        } catch (err) {
+            console.error('Failed loading assistant threads:', err)
+        } finally {
+            setLoadingInit(false)
+            setTimeout(() => scrollToBottom(false), 60)
+        }
+    }, [scrollToBottom, isNewLaunch, isSpeakLaunch])
+
+    useEffect(() => {
+        loadInitial()
+    }, [loadInitial])
+
+    // iPhone Action Button / Hands-Free Car Mode greeting: "Salut [User Name], cu ce pot să te ajut astăzi?"
+    const buildSpokenGreetingText = useCallback(
+        (nameVal) => {
+            const first = String(nameVal || adminName || '').trim()
+            const baseL = (i18n.language || 'ro').slice(0, 2).toLowerCase()
+            if (baseL === 'fr') {
+                return first
+                    ? `Salut ${first} ! Comment puis-je t'aider aujourd'hui ?`
+                    : `Salut ! Comment puis-je t'aider aujourd'hui ?`
+            }
+            if (baseL === 'nl') {
+                return first
+                    ? `Hallo ${first}! Waarmee kan ik je vandaag helpen?`
+                    : `Hallo! Waarmee kan ik je vandaag helpen?`
+            }
+            if (baseL === 'en') {
+                return first
+                    ? `Hi ${first}! How can I help you today?`
+                    : `Hi! How can I help you today?`
+            }
+            if (baseL === 'de') {
+                return first
+                    ? `Hallo ${first}! Womit kann ich dir heute helfen?`
+                    : `Hallo! Womit kann ich dir heute helfen?`
+            }
+            return first
+                ? `Salut, ${first}! Cu ce pot să te ajut astăzi?`
+                : `Salut! Cu ce pot să te ajut astăzi?`
+        },
+        [adminName, i18n.language]
+    )
+
+    useEffect(() => {
+        if (!isSpeakLaunch || loadingInit || carGreetingPlayedRef.current) return
+        carGreetingPlayedRef.current = true
+        const greetText = buildSpokenGreetingText(adminName)
+        const baseL = (i18n.language || 'ro').slice(0, 2).toLowerCase()
+
+        let cancelled = false
+        api.post(
+            '/admin/assistant/tts',
+            { text: greetText, lang: baseL },
+            { responseType: 'blob', timeout: 20000 }
+        )
+            .then(async (res) => {
+                if (cancelled || res.status !== 200 || !res.data || res.data.size <= 400) return
+                const url = URL.createObjectURL(res.data)
+                pendingGreetingUrlRef.current = url
+                if (!audioPlayerRef.current) {
+                    audioPlayerRef.current = new Audio()
+                    audioPlayerRef.current.playsInline = true
+                }
+                const p = audioPlayerRef.current
+                p.onended = () => {
+                    setSpeakingMsgId(null)
+                    p.onended = null
+                    p.onerror = null
+                    p.removeAttribute('src')
+                }
+                p.onerror = null
+                p.src = url
+                try {
+                    setSpeakingMsgId('car-greeting')
+                    await p.play()
+                    setCarGreetingPending(false)
+                } catch {
+                    // iOS Safari blocks unmuted autoplay before first tap -> keep preloaded audio ready for instant 1-tap play + mic!
+                    setSpeakingMsgId(null)
+                    setCarGreetingPending(true)
+                }
+            })
+            .catch(() => {})
+
+        return () => {
+            cancelled = true
+        }
+    }, [isSpeakLaunch, loadingInit, adminName, i18n.language, buildSpokenGreetingText])
+
+    const handleCarTapSpeakAndListen = async () => {
+        setCarGreetingPending(false)
+        unlockAudioForIOS()
+        const preUrl = pendingGreetingUrlRef.current
+        if (preUrl) {
+            try {
+                if (!audioPlayerRef.current) {
+                    audioPlayerRef.current = new Audio()
+                    audioPlayerRef.current.playsInline = true
+                }
+                const p = audioPlayerRef.current
+                p.onended = () => {
+                    setSpeakingMsgId(null)
+                    p.onended = null
+                    p.onerror = null
+                    p.removeAttribute('src')
+                    pendingGreetingUrlRef.current = ''
+                    // Automatically open microphone right after the spoken greeting finishes!
+                    if (!isRecording) handleToggleRecording()
+                }
+                p.onerror = () => {
+                    setSpeakingMsgId(null)
+                    if (!isRecording) handleToggleRecording()
+                }
+                p.src = preUrl
+                setSpeakingMsgId('car-greeting')
+                await p.play()
+                return
+            } catch {
+                setSpeakingMsgId(null)
+            }
+        }
+        handleToggleRecording()
+    }
+
+    const handleCopyPhoneShortcutLink = () => {
+        const shortcutUrl = `${window.location.origin}/admin/assistant?new=1&speak=1`
+        navigator.clipboard?.writeText(shortcutUrl)
+        showToast(t('assistant.shortcut_copied', 'Lien raccourci iPhone copié'), 'success')
+    }
+
+    const stopSpeaking = useCallback(() => {
+        speakSeqRef.current += 1
+        try {
+            const p = audioPlayerRef.current
+            if (p) {
+                p.onended = null
+                p.onerror = null
+                p.pause()
+                p.removeAttribute('src')
+                p.load()
+            }
+        } catch {}
+        if (audioBlobUrlRef.current) {
+            URL.revokeObjectURL(audioBlobUrlRef.current)
+            audioBlobUrlRef.current = ''
+        }
+        try {
+            if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                window.speechSynthesis.cancel()
+            }
+        } catch {}
+        setSpeakingMsgId(null)
+        setLoadingTtsId(null)
+    }, [])
+
+    // Unlock HTML5 Audio inside a user gesture so iOS Safari permits async playback right after API response
+    const unlockAudioForIOS = useCallback(() => {
+        try {
+            if (!audioPlayerRef.current) {
+                audioPlayerRef.current = new Audio()
+                audioPlayerRef.current.playsInline = true
+            }
+            const a = audioPlayerRef.current
+            if (a.paused && !a.getAttribute('src')) {
+                a.onended = null
+                a.onerror = null
+                // 1-sample silent WAV to prime iOS Safari audio session cleanly
+                a.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+                a.play().then(() => {
+                    a.pause()
+                    a.removeAttribute('src')
+                }).catch(() => {})
+            }
+        } catch {}
+    }, [])
+
+    const speakWithBrowserFallback = useCallback((msgId, rawText) => {
+        const cleaned = cleanTextForBrowserSpeech(rawText)
+        if (!cleaned || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+            setSpeakingMsgId(null)
+            setLoadingTtsId(null)
+            return
+        }
+        try {
+            window.speechSynthesis.cancel()
+            const utt = new SpeechSynthesisUtterance(cleaned)
+            const langMap = { ro: 'ro-RO', fr: 'fr-FR', nl: 'nl-BE', en: 'en-US', de: 'de-DE' }
+            const baseL = (i18n.language || 'ro').slice(0, 2).toLowerCase()
+            utt.lang = langMap[baseL] || 'ro-RO'
+            utt.rate = 1.03
+            utt.onstart = () => {
+                setLoadingTtsId(null)
+                setSpeakingMsgId(msgId)
+            }
+            utt.onend = () => setSpeakingMsgId(null)
+            utt.onerror = () => {
+                setLoadingTtsId(null)
+                setSpeakingMsgId(null)
+            }
+            setLoadingTtsId(null)
+            setSpeakingMsgId(msgId)
+            window.speechSynthesis.speak(utt)
+        } catch {
+            setLoadingTtsId(null)
+            setSpeakingMsgId(null)
+        }
+    }, [i18n.language])
+
+    const speakMessage = useCallback(async (msg) => {
+        if (!msg?.content) return
+        if (speakingMsgId === msg.id || loadingTtsId === msg.id) {
+            stopSpeaking()
+            return
+        }
+        stopSpeaking()
+        const mySeq = ++speakSeqRef.current
+        setLoadingTtsId(msg.id)
+        try {
+            const res = await api.post(
+                '/admin/assistant/tts',
+                { text: msg.content, lang: (i18n.language || 'ro').slice(0, 2) },
+                { responseType: 'blob', timeout: 24000 }
+            )
+            if (speakSeqRef.current !== mySeq) return
+            if (res.status === 200 && res.data && res.data.size > 400) {
+                const url = URL.createObjectURL(res.data)
+                audioBlobUrlRef.current = url
+                if (!audioPlayerRef.current) {
+                    audioPlayerRef.current = new Audio()
+                    audioPlayerRef.current.playsInline = true
+                }
+                const player = audioPlayerRef.current
+                player.onended = null
+                player.onerror = null
+                player.src = url
+                player.onended = () => {
+                    if (speakSeqRef.current !== mySeq) return
+                    setSpeakingMsgId(null)
+                    player.onended = null
+                    player.onerror = null
+                    player.removeAttribute('src')
+                    if (audioBlobUrlRef.current === url) {
+                        URL.revokeObjectURL(url)
+                        audioBlobUrlRef.current = ''
+                    }
+                }
+                player.onerror = () => {
+                    if (speakSeqRef.current !== mySeq) return
+                    setLoadingTtsId(null)
+                    player.onerror = null
+                    speakWithBrowserFallback(msg.id, msg.content)
+                }
+                setLoadingTtsId(null)
+                setSpeakingMsgId(msg.id)
+                await player.play()
+                return
+            }
+            if (speakSeqRef.current === mySeq) {
+                speakWithBrowserFallback(msg.id, msg.content)
+            }
+        } catch {
+            if (speakSeqRef.current === mySeq) {
+                speakWithBrowserFallback(msg.id, msg.content)
+            }
+        }
+    }, [speakingMsgId, loadingTtsId, stopSpeaking, i18n.language, speakWithBrowserFallback])
+
+    const toggleAutoSpeak = () => {
+        setAutoSpeak((prev) => {
+            const next = !prev
+            autoSpeakRef.current = next
+            try {
+                localStorage.setItem('assistant_auto_speak', next ? '1' : '0')
+            } catch {}
+            if (next) {
+                unlockAudioForIOS()
+            } else {
+                stopSpeaking()
+            }
+            return next
+        })
+    }
+
+    useEffect(() => {
+        return () => {
+            stopSpeaking()
+            if (recordTimerRef.current) clearInterval(recordTimerRef.current)
+            if (mediaStreamRef.current) {
+                mediaStreamRef.current.getTracks().forEach((tr) => tr.stop())
+            }
+            if (pendingImageUrl) URL.revokeObjectURL(pendingImageUrl)
+        }
+    }, [pendingImageUrl, stopSpeaking])
+
+    const selectThread = async (tid) => {
+        if (!tid || tid === activeThreadId) {
+            setSidebarOpenMobile(false)
+            return
+        }
+        try {
+            setLoadingThread(true)
+            setActiveThreadId(tid)
+            setQuotedMsg(null)
+            setSidebarOpenMobile(false)
+            const res = await api.get(`/admin/assistant/threads/${tid}/messages`)
+            setMessages(Array.isArray(res?.data?.messages) ? res.data.messages : [])
+            setTimeout(() => scrollToBottom(false), 50)
+        } catch (err) {
+            showToast(t('common.error', 'Erreur'), 'error')
+        } finally {
+            setLoadingThread(false)
+        }
+    }
+
+    const startNewConversation = () => {
+        setActiveThreadId(null)
+        setMessages([])
+        setQuotedMsg(null)
+        setSidebarOpenMobile(false)
+        setTimeout(() => textareaRef.current?.focus(), 60)
+    }
+
+    const handleCommitRename = async (tid) => {
+        const clean = (renameValue || '').trim()
+        setRenamingId(null)
+        if (!clean) return
+        try {
+            await api.patch(`/admin/assistant/threads/${tid}`, { title: clean })
+            setThreads((prev) => prev.map((th) => (th.id === tid ? { ...th, title: clean } : th)))
+        } catch {
+            showToast(t('common.error', 'Erreur'), 'error')
+        }
+    }
+
+    const handleDeleteThread = (th, e) => {
+        e?.stopPropagation()
+        showDialog({
+            type: 'confirm',
+            title: t('assistant.delete_thread_title', 'Supprimer la conversation'),
+            message: t(
+                'assistant.delete_thread_confirm',
+                'Supprimer définitivement cette conversation et son historique ?'
+            ),
+            confirmText: t('common.delete', 'Supprimer'),
+            onConfirm: async () => {
+                try {
+                    await api.delete(`/admin/assistant/threads/${th.id}`)
+                    const remaining = threads.filter((x) => x.id !== th.id)
+                    setThreads(remaining)
+                    if (activeThreadId === th.id) {
+                        if (remaining.length > 0) {
+                            selectThread(remaining[0].id)
+                        } else {
+                            setActiveThreadId(null)
+                            setMessages([])
+                        }
+                    }
+                    showToast(t('assistant.thread_deleted', 'Conversation supprimée'), 'success')
+                } catch {
+                    showToast(t('common.error', 'Erreur'), 'error')
+                }
+            },
+        })
+    }
+
+    const autoResizeTextarea = () => {
+        const el = textareaRef.current
+        if (!el) return
+        el.style.height = 'auto'
+        el.style.height = `${Math.min(140, Math.max(44, el.scrollHeight))}px`
+    }
+
+    const handleOpenOrDownloadAttachment = async (att, { download = false } = {}) => {
+        if (!att?.id) return
+        try {
+            setLoadingDocId(att.id)
+            let blobUrl = _ATTACHMENT_BLOB_CACHE.get(att.id)
+            if (!blobUrl) {
+                const res = await api.get(`/admin/assistant/attachments/${att.id}`, {
+                    responseType: 'blob',
+                    timeout: 25000,
+                })
+                blobUrl = URL.createObjectURL(res.data)
+                _ATTACHMENT_BLOB_CACHE.set(att.id, blobUrl)
+            }
+            if (download) {
+                const a = document.createElement('a')
+                a.href = blobUrl
+                a.download = att.filename || 'Devis.pdf'
+                document.body.appendChild(a)
+                a.click()
+                a.remove()
+            } else {
+                setPdfViewer({ url: blobUrl, filename: att.filename || 'Devis.pdf' })
+            }
+        } catch {
+            showToast(t('common.error', 'Erreur'), 'error')
+        } finally {
+            setLoadingDocId(null)
+        }
+    }
+
+    const handlePreviewDraftPdf = async (draftId) => {
+        if (!draftId) return
+        const key = `draft-${draftId}`
+        try {
+            setLoadingDocId(key)
+            const res = await api.get(`/admin/assistant/drafts/${draftId}/preview-pdf`, {
+                responseType: 'blob',
+                timeout: 30000,
+            })
+            const blobUrl = URL.createObjectURL(res.data)
+            setPdfViewer({ url: blobUrl, filename: 'Apercu_Devis.pdf' })
+        } catch {
+            showToast(t('common.error', 'Erreur'), 'error')
+        } finally {
+            setLoadingDocId(null)
+        }
+    }
+
+    const sendPayload = async ({ textVal = '', audioBlob = null, audioMime = 'audio/webm', imageFile = null, docFile = null, coords = null } = {}) => {
+        if (sending) return
+        const cleanTxt = (textVal || '').trim()
+        if (!cleanTxt && !audioBlob && !imageFile && !docFile && !coords) return
+        if (autoSpeakRef.current) unlockAudioForIOS()
+        stopSpeaking()
+
+        const optimisticImgPreview = imageFile ? URL.createObjectURL(imageFile) : ''
+        const tempId = `temp-${Date.now()}`
+        const optimisticUser = {
+            id: tempId,
+            role: 'user',
+            admin_id: currentAdminId,
+            admin_name: currentAdminName || adminName,
+            is_mine: true,
+            content:
+                cleanTxt ||
+                (coords
+                    ? `GPS (${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)})`
+                    : audioBlob
+                      ? t('assistant.voice_sending', 'Message vocal en cours de transcription...')
+                      : ''),
+            meta: {
+                attachment_type: coords ? 'location' : audioBlob ? 'audio' : imageFile ? 'image' : docFile ? 'document' : undefined,
+                local_preview_url: optimisticImgPreview || undefined,
+                attachment: docFile ? { kind: 'document', filename: docFile.name, size_bytes: docFile.size } : undefined,
+                optimistic: true,
+            },
+            created_at: new Date().toISOString(),
+        }
+
+        setMessages((prev) => [...prev, optimisticUser])
+        setInputText('')
+        if (textareaRef.current) textareaRef.current.style.height = '44px'
+        const usedQuote = quotedMsg
+        setQuotedMsg(null)
+        if (pendingImageUrl) {
+            URL.revokeObjectURL(pendingImageUrl)
+            setPendingImageUrl('')
+        }
+        setPendingImage(null)
+        setPendingDoc(null)
+        setSending(true)
+        scrollToBottom(true)
+
+        try {
+            const fd = new FormData()
+            if (activeThreadId) fd.append('thread_id', activeThreadId)
+            if (cleanTxt) fd.append('text', cleanTxt)
+            if (usedQuote?.content) fd.append('quoted_text', usedQuote.content)
+            if (coords) {
+                fd.append('latitude', String(coords.lat))
+                fd.append('longitude', String(coords.lng))
+            }
+            if (audioBlob) {
+                const ext = audioMime.includes('mp4') ? 'm4a' : audioMime.includes('ogg') ? 'ogg' : 'webm'
+                fd.append('audio', audioBlob, `voice.${ext}`)
+            }
+            if (imageFile) {
+                fd.append('image', imageFile, imageFile.name || 'image.jpg')
+            }
+            if (docFile) {
+                fd.append('document', docFile, docFile.name || 'document.pdf')
+            }
+
+            const res = await api.post('/admin/assistant/message', fd, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+                timeout: 95000,
+            })
+
+            const data = res?.data || {}
+            if (data.active_model_label) setActiveModelLabel(data.active_model_label)
+            if (data.active_model) setActiveModelId(data.active_model)
+            if (data.thread?.id) setActiveThreadId(data.thread.id)
+            if (Array.isArray(data.threads)) setThreads(data.threads)
+
+            setMessages((prev) => {
+                const withoutTemp = prev.filter((m) => m.id !== tempId)
+                const next = [...withoutTemp]
+                if (data.user_message) next.push(data.user_message)
+                if (Array.isArray(data.assistant_messages)) {
+                    next.push(...data.assistant_messages)
+                }
+                return next
+            })
+            scrollToBottom(true)
+            // Strictly obey Auto-read ON/OFF toggle (never force speech when user turned Auto-read OFF)
+            if (autoSpeakRef.current && Array.isArray(data.assistant_messages) && data.assistant_messages.length > 0) {
+                const mainReply = data.assistant_messages.find((m) => m?.content && m?.meta?.kind !== 'contact') || data.assistant_messages[0]
+                if (mainReply?.content) {
+                    speakMessage(mainReply)
+                }
+            }
+        } catch (err) {
+            console.error('Assistant send failed:', err)
+            setMessages((prev) => prev.filter((m) => m.id !== tempId))
+            showToast(
+                err?.response?.data?.detail || t('assistant.send_error', 'Erreur lors de la communication avec l’assistant'),
+                'error'
+            )
+        } finally {
+            setSending(false)
+        }
+    }
+
+    const handleFormSubmit = (e) => {
+        e?.preventDefault()
+        sendPayload({ textVal: inputText, imageFile: pendingImage, docFile: pendingDoc })
+    }
+
+    const handleKeyDown = (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            handleFormSubmit()
+        }
+    }
+
+    const handleToggleRecording = async () => {
+        stopSpeaking()
+        if (isRecording) {
+            try {
+                mediaRecorderRef.current?.stop()
+            } catch {}
+            setIsRecording(false)
+            if (recordTimerRef.current) clearInterval(recordTimerRef.current)
+            return
+        }
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+            showToast(t('assistant.mic_unsupported', 'Le microphone n’est pas disponible dans ce navigateur'), 'error')
+            return
+        }
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+            mediaStreamRef.current = stream
+            audioChunksRef.current = []
+
+            let mime = ''
+            const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
+            if (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function') {
+                mime = candidates.find((c) => MediaRecorder.isTypeSupported(c)) || ''
+            }
+            const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)
+            mediaRecorderRef.current = mr
+
+            mr.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data)
+            }
+            mr.onstop = () => {
+                stream.getTracks().forEach((tr) => tr.stop())
+                mediaStreamRef.current = null
+                const finalMime = mr.mimeType || mime || 'audio/webm'
+                const blob = new Blob(audioChunksRef.current, { type: finalMime })
+                audioChunksRef.current = []
+                setRecordSec(0)
+                if (blob.size > 500) {
+                    sendPayload({ textVal: inputText, audioBlob: blob, audioMime: finalMime })
+                }
+            }
+
+            mr.start()
+            setIsRecording(true)
+            setRecordSec(0)
+            recordTimerRef.current = setInterval(() => {
+                setRecordSec((s) => s + 1)
+            }, 1000)
+        } catch (err) {
+            console.error('Mic permission denied:', err)
+            showToast(t('assistant.mic_denied', 'Autorisez l’accès au microphone pour dicter un message'), 'error')
+        }
+    }
+
+    const handleCancelRecording = () => {
+        if (recordTimerRef.current) clearInterval(recordTimerRef.current)
+        if (mediaRecorderRef.current) {
+            mediaRecorderRef.current.onstop = null
+            try {
+                mediaRecorderRef.current.stop()
+            } catch {}
+        }
+        if (mediaStreamRef.current) {
+            mediaStreamRef.current.getTracks().forEach((tr) => tr.stop())
+            mediaStreamRef.current = null
+        }
+        audioChunksRef.current = []
+        setIsRecording(false)
+        setRecordSec(0)
+    }
+
+    const handleShareGps = () => {
+        if (gpsLoading || sending) return
+        if (!navigator.geolocation) {
+            showToast(t('assistant.gps_unsupported', 'La géolocalisation n’est pas disponible sur cet appareil'), 'error')
+            return
+        }
+        setGpsLoading(true)
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                setGpsLoading(false)
+                sendPayload({
+                    textVal: inputText,
+                    coords: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+                })
+            },
+            (err) => {
+                setGpsLoading(false)
+                showToast(
+                    err?.code === 1
+                        ? t('assistant.gps_denied', 'Autorisez la localisation GPS dans le navigateur')
+                        : t('assistant.gps_error', 'Impossible de récupérer la position GPS'),
+                    'error'
+                )
+            },
+            { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
+        )
+    }
+
+    const attachFile = useCallback((file) => {
+        if (!file) return
+        const isImg = String(file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(file.name || '')
+        if (isImg) {
+            if (pendingImageUrl) URL.revokeObjectURL(pendingImageUrl)
+            setPendingDoc(null)
+            setPendingImage(file)
+            setPendingImageUrl(URL.createObjectURL(file))
+        } else {
+            if (pendingImageUrl) {
+                URL.revokeObjectURL(pendingImageUrl)
+                setPendingImageUrl('')
+            }
+            setPendingImage(null)
+            setPendingDoc(file)
+        }
+    }, [pendingImageUrl])
+
+    const handleImageSelect = (e) => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (file) attachFile(file)
+    }
+
+    const handleClipboardPaste = useCallback((e) => {
+        const cd = e.clipboardData
+        if (!cd) return
+        // 1. Direct pasted files (e.g. Finder Cmd+C on PDF or image -> Cmd+V)
+        if (cd.files && cd.files.length > 0) {
+            const f = cd.files[0]
+            if (f) {
+                e.preventDefault()
+                attachFile(f)
+                return
+            }
+        }
+        // 2. Clipboard items (e.g. macOS screenshot Cmd+Ctrl+Shift+4 or right-click Copy Image)
+        if (cd.items && cd.items.length > 0) {
+            for (const item of cd.items) {
+                if (item.kind === 'file') {
+                    const f = item.getAsFile()
+                    if (f) {
+                        e.preventDefault()
+                        const named = f.name ? f : new File([f], `clipboard_${Date.now()}.png`, { type: f.type || 'image/png' })
+                        attachFile(named)
+                        return
+                    }
+                }
+            }
+        }
+    }, [attachFile])
+
+    const quickPrompts = [
+        {
+            icon: CalendarDays,
+            title: t('assistant.qp_today', 'Planning aujourd’hui'),
+            subtitle: t('assistant.qp_today_sub', 'Chantiers, m² & tonnage sable'),
+            prompt: 'Ce avem azi în planning?',
+        },
+        {
+            icon: CalendarDays,
+            title: t('assistant.qp_tomorrow', 'Planning demain'),
+            subtitle: t('assistant.qp_tomorrow_sub', 'Équipes & alertes grue'),
+            prompt: 'Ce avem mâine în planning?',
+        },
+        {
+            icon: CalendarDays,
+            title: t('assistant.qp_next_week', 'Semaine prochaine'),
+            subtitle: t('assistant.qp_next_week_sub', 'Vue globale par jour'),
+            prompt: 'Ce avem săptămâna viitoare?',
+        },
+        {
+            icon: Clock,
+            title: t('assistant.qp_pending', 'Devis en attente'),
+            subtitle: t('assistant.qp_pending_sub', 'Offres non planifiées'),
+            prompt: 'Câte devize avem în așteptare?',
+        },
+        {
+            icon: CloudSun,
+            title: t('assistant.qp_weather', 'Météo chantiers (BE)'),
+            subtitle: t('assistant.qp_weather_sub', 'Températures & risque gel'),
+            prompt: 'Care este vremea azi și mâine în Belgia?',
+        },
+        {
+            icon: Users,
+            title: t('assistant.qp_clients', 'Nouveaux clients'),
+            subtitle: t('assistant.qp_clients_sub', 'Derniers contacts ajoutés'),
+            prompt: 'Ce clienți noi avem?',
+        },
+    ]
+
+    const orgDisplayName = tenant?.name || 'Davide Chape'
+    const hrNow = new Date().getHours()
+    const timeGreeting =
+        hrNow < 11
+            ? t('assistant.welcome_morning', 'Bonjour')
+            : hrNow < 18
+              ? t('assistant.welcome_afternoon', 'Bonjour')
+              : t('assistant.welcome_evening', 'Bonsoir')
+
+    const translateActionLabel = (act) => {
+        if (act.preview_draft_id) return t('assistant.open_pdf', 'Voir PDF')
+        if (act.href) return t('assistant.open_quote', 'Ouvrir la fiche')
+        const c = String(act.cmd || '').toUpperCase()
+        if (c === 'ÎN AȘTEPTARE') return t('assistant.act_pending', 'En attente')
+        if (c === 'PLANNING') return t('assistant.act_planning', 'Direct Planning')
+        if (c === 'ANULEAZĂ') return t('assistant.act_cancel', 'Annuler')
+        if (c === 'TRIMITE') return t('assistant.act_send_both', 'Envoyer WhatsApp + Email')
+        if (c === 'OK' && String(act.label || '').toLowerCase().includes('envoi')) {
+            return t('assistant.act_confirm_send', 'Confirmer l’envoi')
+        }
+        if (c === 'OK' && String(act.label || '').toLowerCase().includes('planning')) {
+            return t('assistant.act_apply_route', 'Appliquer dans le Planning (07/08/09)')
+        }
+        return act.label
+    }
+
+    const myThreadsCount = threads.filter((th) => th.is_mine || (currentAdminId && th.admin_id === currentAdminId)).length
+    const scopedThreads =
+        threadScope === 'mine'
+            ? threads.filter((th) => th.is_mine || (currentAdminId && th.admin_id === currentAdminId))
+            : threads
+
+    const filteredThreads = threadSearch.trim()
+        ? scopedThreads.filter((th) =>
+              `${th.title} ${th.preview} ${th.admin_name || ''} ${th.last_admin_name || ''}`
+                  .toLowerCase()
+                  .includes(threadSearch.trim().toLowerCase())
+          )
+        : scopedThreads
+
+    const activeThreadObj = threads.find((th) => th.id === activeThreadId) || null
+
+    const renderSidebarContent = () => (
+        <div className="flex flex-col h-full bg-[#F6F6F8] dark:bg-[#161618] border-r border-black/[0.075] dark:border-white/[0.085]">
+            <div className="p-3 space-y-2 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0">
+                <button
+                    type="button"
+                    onClick={startNewConversation}
+                    style={{
+                        backgroundColor: 'var(--tenant-bg, #18181B)',
+                        color: 'var(--tenant-accent-fg, #FFFFFF)',
+                    }}
+                    className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-[12.5px] font-bold shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation"
+                >
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>{t('assistant.new_chat_btn', 'Nouvelle conversation')}</span>
+                </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() => setThreadScope('all')}
+                        style={
+                            threadScope === 'all'
+                                ? {
+                                      backgroundColor: 'var(--tenant-bg, #18181B)',
+                                      color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                  }
+                                : undefined
+                        }
+                        className={`h-9 px-3 rounded-xl text-[12.5px] font-bold inline-flex items-center justify-center transition-all cursor-pointer touch-manipulation truncate ${
+                            threadScope === 'all'
+                                ? 'shadow-xs'
+                                : 'bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#AEAEB2] hover:text-[#1D1D1F] dark:hover:text-white'
+                        }`}
+                    >
+                        {t('assistant.filter_all', 'Tous')} ({threads.length})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setThreadScope('mine')}
+                        style={
+                            threadScope === 'mine'
+                                ? {
+                                      backgroundColor: 'var(--tenant-bg, #18181B)',
+                                      color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                  }
+                                : undefined
+                        }
+                        className={`h-9 px-3 rounded-xl text-[12.5px] font-bold inline-flex items-center justify-center transition-all cursor-pointer touch-manipulation truncate ${
+                            threadScope === 'mine'
+                                ? 'shadow-xs'
+                                : 'bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#AEAEB2] hover:text-[#1D1D1F] dark:hover:text-white'
+                        }`}
+                    >
+                        {t('assistant.filter_mine', 'Les miennes')} ({myThreadsCount})
+                    </button>
+                </div>
+                {threads.length > 3 && (
+                    <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#8E8E93] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            type="text"
+                            value={threadSearch}
+                            onChange={(e) => setThreadSearch(e.target.value)}
+                            placeholder={t('assistant.search_threads', 'Rechercher...')}
+                            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.07] dark:border-white/[0.1] text-[13px] text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#8E8E93] focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                        />
+                    </div>
+                )}
+            </div>
+
+            <div className="px-3 pt-2.5 pb-1 text-[11px] font-bold uppercase tracking-wider text-[#8E8E93] shrink-0">
+                {t('assistant.conversations_label', 'Conversations')} ({filteredThreads.length})
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1" style={{ overscrollBehavior: 'contain' }}>
+                {filteredThreads.length === 0 ? (
+                    <div className="px-3 py-8 text-center text-[12.5px] text-[#8E8E93]">
+                        {t('assistant.no_threads', 'Aucune conversation enregistrée')}
+                    </div>
+                ) : (
+                    filteredThreads.map((th) => {
+                        const isActive = th.id === activeThreadId
+                        const isRenaming = renamingId === th.id
+                        const authorLabel = th.admin_name || 'Admin'
+                        const canManage = th.can_manage !== false
+                        return (
+                            <div
+                                key={th.id}
+                                onClick={() => !isRenaming && selectThread(th.id)}
+                                style={
+                                    isActive
+                                        ? {
+                                              backgroundColor: 'color-mix(in oklch, var(--tenant-bg, #18181B) 12%, transparent)',
+                                              borderColor: 'color-mix(in oklch, var(--tenant-bg, #18181B) 30%, transparent)',
+                                          }
+                                        : undefined
+                                }
+                                className={`group relative flex items-center gap-2.5 px-2.5 py-2 rounded-xl border cursor-pointer transition-colors touch-manipulation ${
+                                    isActive
+                                        ? 'font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]'
+                                        : 'border-transparent text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                                }`}
+                            >
+                                <div
+                                    title={authorLabel}
+                                    style={
+                                        isActive
+                                            ? {
+                                                  backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                  color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                              }
+                                            : undefined
+                                    }
+                                    className={`w-7 h-7 rounded-lg flex items-center justify-center text-[10.5px] font-extrabold shrink-0 ${
+                                        isActive
+                                            ? 'shadow-2xs'
+                                            : 'bg-black/[0.065] dark:bg-white/[0.1] text-[#48484A] dark:text-[#E5E5EA]'
+                                    }`}
+                                >
+                                    {getInitials(authorLabel)}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                    {isRenaming ? (
+                                        <input
+                                            type="text"
+                                            autoFocus
+                                            value={renameValue}
+                                            onClick={(e) => e.stopPropagation()}
+                                            onChange={(e) => setRenameValue(e.target.value)}
+                                            onBlur={() => handleCommitRename(th.id)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') handleCommitRename(th.id)
+                                                if (e.key === 'Escape') setRenamingId(null)
+                                            }}
+                                            className="w-full px-1.5 py-0.5 rounded bg-white dark:bg-[#1C1C1E] border border-[color:var(--tenant-bg)] text-[13px] text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none"
+                                        />
+                                    ) : (
+                                        <>
+                                            <div className="text-[13px] leading-snug truncate">
+                                                {th.title || t('assistant.untitled_thread', 'Nouvelle conversation')}
+                                            </div>
+                                            <div className="flex items-center gap-1.5 text-[11px] text-[#8E8E93] mt-0.5 min-w-0">
+                                                <span className="font-semibold text-[#636366] dark:text-[#AEAEB2] truncate">
+                                                    {authorLabel}
+                                                </span>
+                                                <span className="shrink-0">·</span>
+                                                <span className="tabular-nums shrink-0">
+                                                    {formatThreadDate(th.updated_at, i18n.language || 'fr')}
+                                                </span>
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+                                {!isRenaming && canManage && (
+                                    <div className="flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+                                        <button
+                                            type="button"
+                                            title={t('common.rename', 'Renommer')}
+                                            onClick={(e) => {
+                                                e.stopPropagation()
+                                                setRenamingId(th.id)
+                                                setRenameValue(th.title || '')
+                                            }}
+                                            className="p-1.5 rounded-lg hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-[#636366] dark:text-[#AEAEB2] cursor-pointer"
+                                        >
+                                            <Pencil className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            title={t('common.delete', 'Supprimer')}
+                                            onClick={(e) => handleDeleteThread(th, e)}
+                                            className="p-1.5 rounded-lg hover:bg-rose-500/15 text-[#636366] hover:text-rose-600 dark:text-[#AEAEB2] dark:hover:text-rose-400 cursor-pointer"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        )
+                    })
+                )}
+            </div>
+
+            <div className="p-2.5 border-t border-black/[0.06] dark:border-white/[0.08] shrink-0">
+                <button
+                    type="button"
+                    onClick={handleCopyPhoneShortcutLink}
+                    className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-[12.5px] font-bold bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation"
+                >
+                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('assistant.copy_iphone_shortcut', 'Lien iPhone / Action Button')}</span>
+                </button>
+            </div>
+        </div>
+    )
+
+    return (
+        <div
+            onPaste={handleClipboardPaste}
+            onDragOver={(e) => {
+                e.preventDefault()
+                if (!dragOver) setDragOver(true)
+            }}
+            onDragLeave={(e) => {
+                if (e.currentTarget === e.target) setDragOver(false)
+            }}
+            onDrop={(e) => {
+                e.preventDefault()
+                setDragOver(false)
+                const f = e.dataTransfer?.files?.[0]
+                if (f) attachFile(f)
+            }}
+            className={`${
+                compact
+                    ? 'relative flex h-full w-full bg-[#FFFFFF] dark:bg-[#1C1C1E] overflow-hidden'
+                    : 'relative flex -mx-2.5 -mt-2 md:mx-0 md:mt-0 h-[calc(100dvh-132px-env(safe-area-inset-bottom))] md:h-[calc(100dvh-112px)] min-h-[440px] w-[calc(100%+1.25rem)] md:w-full bg-[#FFFFFF] dark:bg-[#1C1C1E] rounded-none md:rounded-2xl border-y md:border border-black/[0.08] dark:border-white/[0.09] shadow-none md:shadow-sm overflow-hidden'
+            } ${dragOver ? 'ring-2 ring-[color:var(--tenant-bg)]' : ''}`}
+        >
+            {/* ── Desktop Conversations Sidebar ── */}
+            {!compact && sidebarOpenDesktop && (
+                <aside className="hidden lg:block w-[264px] shrink-0 h-full">
+                    {renderSidebarContent()}
+                </aside>
+            )}
+
+            {/* ── Mobile / Compact Conversations Drawer ── */}
+            {sidebarOpenMobile && (
+                <div className={`${compact ? '' : 'lg:hidden'} absolute inset-0 z-30 flex`}>
+                    <div className="w-[280px] max-w-[84%] h-full shadow-2xl">
+                        {renderSidebarContent()}
+                    </div>
+                    <div
+                        className="flex-1 bg-black/35 backdrop-blur-[2px]"
+                        onClick={() => setSidebarOpenMobile(false)}
+                    />
+                </div>
+            )}
+
+            {/* ── Main Chat Column ── */}
+            <div className="flex flex-col flex-1 min-w-0 h-full">
+                {/* Top Bar */}
+                <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-black/[0.075] dark:border-white/[0.085] bg-white/95 dark:bg-[#1C1C1E]/95">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (!compact && window.innerWidth >= 1024) {
+                                    setSidebarOpenDesktop((v) => !v)
+                                } else {
+                                    setSidebarOpenMobile((v) => !v)
+                                }
+                            }}
+                            title={t('assistant.toggle_sidebar', 'Conversations')}
+                            className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
+                        >
+                            <PanelLeft className="w-4 h-4" />
+                        </button>
+                        <div className="w-9 h-9 rounded-full overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.14] shadow-2xs shrink-0">
+                            <img
+                                src="/davide_ai_assistant.svg"
+                                alt="Davide Chape AI"
+                                className="w-full h-full object-cover block"
+                            />
+                        </div>
+                        <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                                <h1 className="text-[14px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight truncate">
+                                    {compact
+                                        ? t('assistant.title', 'Assistant IA')
+                                        : activeThreadObj?.title || `${t('assistant.title', 'Assistant IA')} · ${orgDisplayName}`}
+                                </h1>
+                                {!compact && activeThreadObj?.admin_name && (
+                                    <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#48484A] dark:text-[#AEAEB2] shrink-0 whitespace-nowrap">
+                                        <User className="w-3 h-3 shrink-0" />
+                                        <span>{activeThreadObj.admin_name}</span>
+                                    </span>
+                                )}
+                                <span
+                                    title={activeModelId || activeModelLabel}
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap"
+                                >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                    <span>{activeModelLabel}</span>
+                                </span>
+                            </div>
+                            {!compact && (
+                                <p className="text-[11.5px] text-[#636366] dark:text-[#AEAEB2] truncate hidden sm:block">
+                                    {t('assistant.subtitle', 'Devis vocaux, planning, itinéraires optimaux, météo & clients')}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                            type="button"
+                            onClick={toggleAutoSpeak}
+                            title={t('assistant.voice_reply_tooltip', 'Lecture vocale automatique des réponses (Auto-read)')}
+                            style={
+                                autoSpeak
+                                    ? {
+                                          backgroundColor: 'var(--tenant-bg, #18181B)',
+                                          color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                      }
+                                    : undefined
+                            }
+                            className={`inline-flex items-center justify-center gap-1.5 h-9 ${compact ? 'w-9' : 'px-3'} rounded-xl text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
+                                autoSpeak
+                                    ? 'shadow-xs'
+                                    : 'border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#48484A] dark:text-[#AEAEB2]'
+                            }`}
+                        >
+                            {autoSpeak ? (
+                                <Volume2 className={`w-4 h-4 shrink-0 ${speakingMsgId ? 'animate-pulse' : ''}`} />
+                            ) : (
+                                <VolumeX className="w-4 h-4 shrink-0" />
+                            )}
+                            {!compact && (
+                                <span>
+                                    {autoSpeak
+                                        ? t('assistant.voice_reply_on', 'Auto-read ON')
+                                        : t('assistant.voice_reply_off', 'Auto-read OFF')}
+                                </span>
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={startNewConversation}
+                            title={t('assistant.new_chat_btn', 'Nouvelle conversation')}
+                            className={`inline-flex items-center justify-center gap-1.5 h-9 ${compact ? 'w-9' : 'px-3'} rounded-xl text-[12.5px] font-bold border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation`}
+                        >
+                            <Plus className="w-4 h-4 shrink-0" />
+                            {!compact && <span className="hidden sm:inline">{t('assistant.new_chat_short', 'Nouveau chat')}</span>}
+                        </button>
+                        {compact && onExpand && (
+                            <button
+                                type="button"
+                                onClick={onExpand}
+                                title={t('assistant.open_new_tab', 'Ouvrir')}
+                                className="w-9 h-9 rounded-xl inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation"
+                            >
+                                <Maximize2 className="w-4 h-4" />
+                            </button>
+                        )}
+                        {compact && onClose && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    stopSpeaking()
+                                    onClose()
+                                }}
+                                title={t('common.close', 'Fermer')}
+                                className="w-9 h-9 rounded-xl inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-rose-500/15 hover:text-rose-600 transition-colors cursor-pointer touch-manipulation"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {/* Messages Scroll Viewport */}
+                <div
+                    ref={messagesViewportRef}
+                    className="flex-1 overflow-y-auto px-3 sm:px-6 py-5 space-y-4 bg-[#F6F6F8]/60 dark:bg-[#141416]"
+                    style={{ overscrollBehavior: 'contain' }}
+                >
+                    {loadingInit || loadingThread ? (
+                        <div className="h-full flex flex-col items-center justify-center gap-2 text-[#636366] dark:text-[#AEAEB2]">
+                            <Loader2 className="w-5 h-5 animate-spin" />
+                            <span className="text-[13px] font-medium">
+                                {t('assistant.loading', 'Chargement de l’assistant...')}
+                            </span>
+                        </div>
+                    ) : messages.length === 0 ? (
+                        <div className="max-w-2xl mx-auto pt-2 sm:pt-8 pb-6 space-y-6">
+                            <div className="text-center space-y-2">
+                                <div className="w-14 h-14 rounded-full mx-auto overflow-hidden shadow-md ring-2 ring-black/[0.06] dark:ring-white/[0.12]">
+                                    <img
+                                        src="/davide_ai_assistant.svg"
+                                        alt="Davide Chape AI"
+                                        className="w-full h-full object-cover block"
+                                    />
+                                </div>
+                                <h2 className="text-[20px] sm:text-[22px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight">
+                                    {adminName
+                                        ? t('assistant.car_greeting_title', 'Salut, {{name}} !', { name: adminName })
+                                        : t('assistant.welcome_default', 'Assistant IA prêt')}
+                                </h2>
+                                <p className="text-[13.5px] text-[#636366] dark:text-[#AEAEB2] max-w-md mx-auto leading-relaxed">
+                                    {t(
+                                        'assistant.car_greeting_sub',
+                                        'Cu ce pot să te ajut astăzi?'
+                                    )}
+                                </p>
+                                <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (carGreetingPending) {
+                                                handleCarTapSpeakAndListen()
+                                            } else {
+                                                stopSpeaking()
+                                                unlockAudioForIOS()
+                                                handleToggleRecording()
+                                            }
+                                        }}
+                                        style={{
+                                            backgroundColor: 'var(--tenant-bg, #18181B)',
+                                            color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                        }}
+                                        className="inline-flex items-center gap-2 h-9 px-4 rounded-xl text-[12.5px] font-bold shadow-xs hover:opacity-92 transition-all cursor-pointer touch-manipulation"
+                                    >
+                                        <Mic className={`w-4 h-4 shrink-0 ${isRecording || speakingMsgId === 'car-greeting' ? 'animate-pulse' : ''}`} />
+                                        <span>
+                                            {carGreetingPending
+                                                ? t('assistant.car_tap_start', 'Pornește vocea & vorbește')
+                                                : t('assistant.speak_now', 'Apasă și vorbește')}
+                                        </span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
+                                {quickPrompts.map((qp, i) => {
+                                    const Icon = qp.icon
+                                    return (
+                                        <button
+                                            key={i}
+                                            type="button"
+                                            onClick={() => sendPayload({ textVal: qp.prompt })}
+                                            className="flex flex-col sm:flex-row items-start gap-2 sm:gap-3 p-3 sm:p-3.5 rounded-2xl text-left bg-white dark:bg-[#1C1C1E] border border-black/[0.075] dark:border-white/[0.09] hover:border-[color:var(--tenant-bg)] transition-all shadow-2xs cursor-pointer touch-manipulation group min-w-0"
+                                        >
+                                            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] text-[#48484A] dark:text-[#E5E5EA] group-hover:text-[color:var(--tenant-bg)] flex items-center justify-center shrink-0 transition-colors">
+                                                <Icon className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                                            </div>
+                                            <div className="min-w-0 w-full flex-1">
+                                                <div className="text-[13px] sm:text-[13.5px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug line-clamp-2 sm:truncate">
+                                                    {qp.title}
+                                                </div>
+                                                <div className="text-[11.5px] sm:text-[12px] text-[#636366] dark:text-[#AEAEB2] truncate mt-0.5 hidden sm:block">
+                                                    {qp.subtitle}
+                                                </div>
+                                            </div>
+                                        </button>
+                                    )
+                                })}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="max-w-3xl mx-auto space-y-4">
+                            {messages.map((msg) => {
+                                const isUser = msg.role === 'user'
+                                const meta = msg.meta || {}
+                                const actions = Array.isArray(meta.actions) ? meta.actions : []
+                                const contact = meta.contact
+
+                                if (isUser) {
+                                    const senderName = msg.admin_name || meta.author_name || currentAdminName || 'Admin'
+                                    const isOwnMsg =
+                                        msg.is_mine !== undefined
+                                            ? Boolean(msg.is_mine)
+                                            : !currentAdminId || !msg.admin_id || msg.admin_id === currentAdminId
+                                    return (
+                                        <div key={msg.id} className="flex justify-end">
+                                            <div className="max-w-[85%] sm:max-w-[75%] space-y-1">
+                                                <div className="flex items-center justify-end gap-1.5 pr-1 text-[11px] font-semibold text-[#636366] dark:text-[#AEAEB2]">
+                                                    <span className="w-4.5 h-4.5 rounded-md bg-black/[0.07] dark:bg-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
+                                                        {getInitials(senderName)}
+                                                    </span>
+                                                    <span className="truncate">{senderName}</span>
+                                                </div>
+                                                <div
+                                                    className={`px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs text-[14.5px] leading-relaxed break-words ${
+                                                        isOwnMsg
+                                                            ? ''
+                                                            : 'bg-[#E9E9EE] dark:bg-[#2C2C2E] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.07] dark:border-white/[0.09]'
+                                                    }`}
+                                                    style={
+                                                        isOwnMsg
+                                                            ? {
+                                                                  backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                                  color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                              }
+                                                            : undefined
+                                                    }
+                                                >
+                                                    {meta.attachment_type === 'audio' && (
+                                                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider opacity-80 mb-1">
+                                                            <Mic className="w-3 h-3" />
+                                                            <span>{t('assistant.voice_badge', 'Message vocal')}</span>
+                                                        </div>
+                                                    )}
+                                                    {meta.attachment_type === 'location' && (
+                                                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider opacity-80 mb-1">
+                                                            <MapPin className="w-3 h-3" />
+                                                            <span>GPS</span>
+                                                        </div>
+                                                    )}
+                                                    {meta.attachment_type === 'document' && meta.attachment && (
+                                                        <div className="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-black/15 mb-1.5">
+                                                            <div className="flex items-center gap-2 min-w-0">
+                                                                <FileText className="w-4.5 h-4.5 shrink-0" />
+                                                                <div className="min-w-0">
+                                                                    <div className="text-[12.5px] font-bold truncate max-w-[200px]">
+                                                                        {meta.attachment.filename || 'Document'}
+                                                                    </div>
+                                                                    {meta.attachment.size_bytes ? (
+                                                                        <div className="text-[10.5px] opacity-80 tabular-nums">
+                                                                            {formatFileSize(meta.attachment.size_bytes)}
+                                                                        </div>
+                                                                    ) : null}
+                                                                </div>
+                                                            </div>
+                                                            {meta.attachment.id && (
+                                                                <div className="flex items-center gap-1 shrink-0">
+                                                                    {String(meta.attachment.mime_type || meta.attachment.filename || '').toLowerCase().includes('pdf') && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleOpenOrDownloadAttachment(meta.attachment, { download: false })}
+                                                                            title={t('assistant.open_pdf', 'Voir PDF')}
+                                                                            className="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center cursor-pointer"
+                                                                        >
+                                                                            <Eye className="w-3.5 h-3.5" />
+                                                                        </button>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenOrDownloadAttachment(meta.attachment, { download: true })}
+                                                                        title={t('assistant.download_pdf', 'Télécharger')}
+                                                                        className="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center cursor-pointer"
+                                                                    >
+                                                                        <Download className="w-3.5 h-3.5" />
+                                                                    </button>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                    {meta.attachment_type === 'image' && (meta.attachment?.id || meta.local_preview_url) ? (
+                                                        <AssistantInlineImage
+                                                            attachment={meta.attachment}
+                                                            localUrl={meta.local_preview_url}
+                                                            onZoom={(imgObj) => setLightboxImage(imgObj)}
+                                                        />
+                                                    ) : meta.attachment_type === 'image' ? (
+                                                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider opacity-80 mb-1">
+                                                            <ImagePlus className="w-3 h-3" />
+                                                            <span>{t('assistant.image_badge', 'Image')}</span>
+                                                        </div>
+                                                    ) : null}
+                                                    {msg.content ? <p className="whitespace-pre-wrap">{msg.content}</p> : null}
+                                                </div>
+                                                <div className="flex items-center justify-end gap-2 text-[11px] text-[#8E8E93] tabular-nums pr-1">
+                                                    {msg.content && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleCopyMessage(msg)}
+                                                            title={t('common.copy', 'Copier')}
+                                                            className="inline-flex items-center gap-1 hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7] transition-colors cursor-pointer touch-manipulation"
+                                                        >
+                                                            {copiedMsgId === msg.id ? (
+                                                                <Check className="w-3 h-3 text-emerald-500" />
+                                                            ) : (
+                                                                <Copy className="w-3 h-3" />
+                                                            )}
+                                                            <span>{t('common.copy', 'Copier')}</span>
+                                                        </button>
+                                                    )}
+                                                    <span>{formatMsgTime(msg.created_at)}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )
+                                }
+
+                                return (
+                                    <div key={msg.id} className="flex items-start gap-2.5 sm:gap-3">
+                                        <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.12] shrink-0 mt-0.5 shadow-2xs">
+                                            <img
+                                                src="/davide_ai_assistant.svg"
+                                                alt="Davide Chape AI"
+                                                className="w-full h-full object-cover block"
+                                            />
+                                        </div>
+                                        <div className="min-w-0 flex-1 max-w-[90%] sm:max-w-[84%] space-y-1.5">
+                                            <div className="flex items-end gap-2">
+                                                <div className="min-w-0 flex-1 px-4 py-3 rounded-2xl rounded-tl-md bg-white dark:bg-[#1C1C1E] border border-black/[0.075] dark:border-white/[0.09] shadow-2xs space-y-2.5">
+                                                    {meta.attachment?.kind === 'image' && meta.attachment?.id && (
+                                                        <div className="space-y-1.5">
+                                                            <AssistantInlineImage
+                                                                attachment={meta.attachment}
+                                                                onZoom={(imgObj) => setLightboxImage(imgObj)}
+                                                            />
+                                                            <div className="flex items-center gap-1.5">
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={loadingDocId === meta.attachment.id}
+                                                                    onClick={() => handleOpenOrDownloadAttachment(meta.attachment, { download: true })}
+                                                                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] cursor-pointer touch-manipulation"
+                                                                >
+                                                                    <Download className="w-3.5 h-3.5" />
+                                                                    <span>{t('assistant.download_pdf', 'Télécharger')}</span>
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    {meta.attachment?.kind === 'document' && (
+                                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1]">
+                                                            <div className="flex items-center gap-2.5 min-w-0">
+                                                                <div className="w-9 h-9 rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                                                                    <FileText className="w-4.5 h-4.5" />
+                                                                </div>
+                                                                <div className="min-w-0">
+                                                                    <div className="text-[13px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                                                                        {meta.attachment.filename || meta.filename || 'Devis.pdf'}
+                                                                    </div>
+                                                                    <div className="text-[11px] font-medium text-[#636366] dark:text-[#AEAEB2] tabular-nums">
+                                                                        PDF{meta.attachment.size_bytes ? ` · ${formatFileSize(meta.attachment.size_bytes)}` : ''}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={loadingDocId === meta.attachment.id}
+                                                                    onClick={() => handleOpenOrDownloadAttachment(meta.attachment, { download: false })}
+                                                                    style={{
+                                                                        backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                                        color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                                    }}
+                                                                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[12.5px] font-bold shadow-2xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation"
+                                                                >
+                                                                    {loadingDocId === meta.attachment.id ? (
+                                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                                    ) : (
+                                                                        <Eye className="w-3.5 h-3.5" />
+                                                                    )}
+                                                                    <span>{t('assistant.open_pdf', 'Voir PDF')}</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={loadingDocId === meta.attachment.id}
+                                                                    onClick={() => handleOpenOrDownloadAttachment(meta.attachment, { download: true })}
+                                                                    title={t('assistant.download_pdf', 'Télécharger')}
+                                                                    className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] cursor-pointer touch-manipulation"
+                                                                >
+                                                                    <Download className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    {contact ? (
+                                                        <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.06] dark:border-white/[0.08]">
+                                                            <div className="min-w-0">
+                                                                <div className="text-[13.5px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                                                                    {contact.name}
+                                                                </div>
+                                                                <div className="text-[12.5px] text-[#636366] dark:text-[#AEAEB2] flex items-center gap-1.5 mt-0.5 tabular-nums">
+                                                                    <Phone className="w-3.5 h-3.5 shrink-0" />
+                                                                    <span>{contact.phone}</span>
+                                                                </div>
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    navigator.clipboard?.writeText(contact.phone || '')
+                                                                    showToast(t('common.copied', 'Copié'), 'success')
+                                                                }}
+                                                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-bold bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] cursor-pointer shrink-0"
+                                                            >
+                                                                <Copy className="w-3.5 h-3.5" />
+                                                                <span>{t('common.copy', 'Copier')}</span>
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <RichAssistantText
+                                                            text={msg.content}
+                                                            onOpenInternal={(p) => navigate(p)}
+                                                            openQuoteLabel={t('assistant.open_quote', 'Ouvrir la fiche')}
+                                                        />
+                                                    )}
+
+                                                    {actions.length > 0 && (
+                                                        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-black/[0.06] dark:border-white/[0.08]">
+                                                            {actions.map((act, aIdx) => {
+                                                                const AIcon = ACTION_ICONS[act.icon] || Check
+                                                                const isPrimary = act.variant === 'primary'
+                                                                const isDanger = act.variant === 'danger'
+                                                                const isDraftPdfLoading = Boolean(
+                                                                    act.preview_draft_id && loadingDocId === `draft-${act.preview_draft_id}`
+                                                                )
+                                                                return (
+                                                                    <button
+                                                                        key={aIdx}
+                                                                        type="button"
+                                                                        disabled={sending || isDraftPdfLoading}
+                                                                        onClick={() => {
+                                                                            if (act.preview_draft_id) {
+                                                                                handlePreviewDraftPdf(act.preview_draft_id)
+                                                                            } else if (act.href) {
+                                                                                navigate(act.href)
+                                                                            } else if (act.cmd) {
+                                                                                sendPayload({ textVal: act.cmd })
+                                                                            }
+                                                                        }}
+                                                                        style={
+                                                                            isPrimary
+                                                                                ? {
+                                                                                      backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                                                      color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                                                  }
+                                                                                : undefined
+                                                                        }
+                                                                        className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation disabled:opacity-50 ${
+                                                                            isPrimary
+                                                                                ? 'shadow-xs hover:opacity-90'
+                                                                                : isDanger
+                                                                                  ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400 hover:bg-rose-500/20'
+                                                                                  : 'bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.07] dark:border-white/[0.1] hover:border-[color:var(--tenant-bg)]'
+                                                                        }`}
+                                                                    >
+                                                                        {isDraftPdfLoading ? (
+                                                                            <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                                                                        ) : (
+                                                                            <AIcon className="w-3.5 h-3.5 shrink-0" />
+                                                                        )}
+                                                                        <span>{translateActionLabel(act)}</span>
+                                                                    </button>
+                                                                )
+                                                            })}
+                                                        </div>
+                                                    )}
+                                                </div>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        unlockAudioForIOS()
+                                                        speakMessage(msg)
+                                                    }}
+                                                    title={
+                                                        speakingMsgId === msg.id
+                                                            ? t('assistant.stop_audio', 'Arrêter')
+                                                            : t('assistant.listen', 'Écouter')
+                                                    }
+                                                    style={
+                                                        speakingMsgId === msg.id || loadingTtsId === msg.id
+                                                            ? {
+                                                                  backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                                  color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                              }
+                                                            : undefined
+                                                    }
+                                                    className={`inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation shrink-0 ${
+                                                        speakingMsgId === msg.id || loadingTtsId === msg.id
+                                                            ? 'shadow-xs'
+                                                            : 'bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] shadow-2xs'
+                                                    }`}
+                                                >
+                                                    {loadingTtsId === msg.id ? (
+                                                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                                                    ) : speakingMsgId === msg.id ? (
+                                                        <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+                                                    ) : (
+                                                        <Volume2 className="w-4 h-4 shrink-0" />
+                                                    )}
+                                                    <span className="hidden sm:inline">
+                                                        {speakingMsgId === msg.id
+                                                            ? t('assistant.stop_audio', 'Arrêter')
+                                                            : t('assistant.listen', 'Écouter')}
+                                                    </span>
+                                                </button>
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-3 px-1 text-[11px] text-[#8E8E93]">
+                                                <span className="tabular-nums">{formatMsgTime(msg.created_at)}</span>
+                                                {meta.model_used && (
+                                                    <span className="font-medium opacity-75 hidden sm:inline">{meta.model_used}</span>
+                                                )}
+                                                {msg.content && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleCopyMessage(msg)}
+                                                        title={t('common.copy', 'Copier')}
+                                                        className="inline-flex items-center gap-1 hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7] transition-colors cursor-pointer touch-manipulation"
+                                                    >
+                                                        {copiedMsgId === msg.id ? (
+                                                            <Check className="w-3 h-3 text-emerald-500" />
+                                                        ) : (
+                                                            <Copy className="w-3 h-3" />
+                                                        )}
+                                                        <span>{t('common.copy', 'Copier')}</span>
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setQuotedMsg(msg)
+                                                        textareaRef.current?.focus()
+                                                    }}
+                                                    className="inline-flex items-center gap-1 hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7] transition-colors cursor-pointer touch-manipulation"
+                                                >
+                                                    <Reply className="w-3 h-3" />
+                                                    <span>{t('assistant.reply', 'Répondre')}</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )
+                            })}
+
+                            {sending && (
+                                <div className="flex items-start gap-2.5 sm:gap-3">
+                                    <div className="w-8 h-8 rounded-full overflow-hidden ring-2 ring-[color:var(--tenant-bg)]/50 animate-pulse shrink-0">
+                                        <img
+                                            src="/davide_ai_assistant.svg"
+                                            alt="Davide Chape AI"
+                                            className="w-full h-full object-cover block"
+                                        />
+                                    </div>
+                                    <div className="px-4 py-3 rounded-2xl rounded-tl-md bg-white dark:bg-[#1C1C1E] border border-black/[0.075] dark:border-white/[0.09] text-[13.5px] text-[#636366] dark:text-[#AEAEB2] flex items-center gap-2">
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[color:var(--tenant-bg)] shrink-0" />
+                                        <span>{t('assistant.thinking', 'L’assistant analyse votre demande...')}</span>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {/* Pro Composer Dock */}
+                <div className="shrink-0 border-t border-black/[0.075] dark:border-white/[0.085] bg-white dark:bg-[#1C1C1E] px-3 sm:px-5 py-2.5 sm:py-3">
+                    <div className="max-w-3xl mx-auto space-y-2">
+                        {quotedMsg && (
+                            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border-l-2 border-[color:var(--tenant-bg)] text-[12px] text-[#48484A] dark:text-[#AEAEB2]">
+                                <span className="truncate flex-1">{quotedMsg.content}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setQuotedMsg(null)}
+                                    className="p-1 hover:text-[#1D1D1F] dark:hover:text-white cursor-pointer shrink-0"
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                        )}
+
+                        {pendingImageUrl && (
+                            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] w-fit">
+                                <img
+                                    src={pendingImageUrl}
+                                    alt="Preview"
+                                    className="w-12 h-12 rounded-lg object-cover border border-black/10 dark:border-white/10"
+                                />
+                                <div className="text-[12px] text-[#48484A] dark:text-[#AEAEB2] max-w-[160px] truncate">
+                                    {pendingImage?.name}
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        URL.revokeObjectURL(pendingImageUrl)
+                                        setPendingImageUrl('')
+                                        setPendingImage(null)
+                                    }}
+                                    className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                        )}
+
+                        {pendingDoc && (
+                            <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] w-fit max-w-full">
+                                <div className="w-9 h-9 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                                    <FileText className="w-4.5 h-4.5" />
+                                </div>
+                                <div className="min-w-0">
+                                    <div className="text-[12.5px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] max-w-[220px] truncate">
+                                        {pendingDoc.name}
+                                    </div>
+                                    <div className="text-[11px] text-[#636366] dark:text-[#AEAEB2] tabular-nums">
+                                        {formatFileSize(pendingDoc.size)}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setPendingDoc(null)}
+                                    className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0"
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                        )}
+
+                        {isRecording ? (
+                            <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30">
+                                <div className="flex items-center gap-2.5">
+                                    <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                                    <span className="text-[14px] font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                                        {t('assistant.recording', 'Enregistrement')} · {formatDuration(recordSec)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={handleCancelRecording}
+                                        className="px-3 py-2 rounded-xl text-[13px] font-bold bg-white dark:bg-[#262629] text-[#48484A] dark:text-[#E5E5EA] border border-black/10 dark:border-white/10 cursor-pointer touch-manipulation"
+                                    >
+                                        {t('common.cancel', 'Annuler')}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleToggleRecording}
+                                        style={{
+                                            backgroundColor: 'var(--tenant-bg, #18181B)',
+                                            color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-bold shadow-xs cursor-pointer touch-manipulation"
+                                    >
+                                        <Square className="w-3.5 h-3.5 fill-current" />
+                                        <span>{t('assistant.send_voice', 'Envoyer')}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        ) : (
+                            <form
+                                onSubmit={handleFormSubmit}
+                                className="flex items-end gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] focus-within:ring-2 focus-within:ring-[color:var(--tenant-bg)] transition-shadow"
+                            >
+                                <input
+                                    ref={fileInputRef}
+                                    type="file"
+                                    accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                                    onChange={handleImageSelect}
+                                    className="hidden"
+                                />
+
+                                <button
+                                    type="button"
+                                    disabled={sending}
+                                    onClick={() => fileInputRef.current?.click()}
+                                    title={t('assistant.attach_image', 'Joindre une photo, PDF ou document (ou Ctrl/Cmd+V)')}
+                                    className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                >
+                                    <Paperclip className="w-5 h-5" />
+                                </button>
+
+                                <button
+                                    type="button"
+                                    disabled={sending || gpsLoading}
+                                    onClick={handleShareGps}
+                                    title={t('assistant.send_gps', 'Envoyer ma position GPS actuelle')}
+                                    className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                >
+                                    {gpsLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <MapPin className="w-5 h-5" />}
+                                </button>
+
+                                <textarea
+                                    ref={textareaRef}
+                                    rows={1}
+                                    value={inputText}
+                                    onChange={(e) => {
+                                        setInputText(e.target.value)
+                                        autoResizeTextarea()
+                                    }}
+                                    onKeyDown={handleKeyDown}
+                                    onPaste={handleClipboardPaste}
+                                    placeholder={t('assistant.placeholder', 'Écrivez ou dictez une commande...')}
+                                    className="flex-1 min-w-0 bg-transparent border-0 resize-none py-2.5 px-1 text-[16px] sm:text-[14.5px] leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#8E8E93] focus:outline-none max-h-[140px]"
+                                />
+
+                                <button
+                                    type="button"
+                                    disabled={sending}
+                                    onClick={() => {
+                                        stopSpeaking()
+                                        unlockAudioForIOS()
+                                        handleToggleRecording()
+                                    }}
+                                    title={t('assistant.record_voice', 'Dicter un message vocal')}
+                                    className="min-w-[48px] min-h-[48px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                >
+                                    <Mic className="w-5 h-5" />
+                                </button>
+
+                                <button
+                                    type="submit"
+                                    disabled={sending || (!inputText.trim() && !pendingImage && !pendingDoc)}
+                                    title={t('assistant.send', 'Envoyer')}
+                                    style={{
+                                        backgroundColor: 'var(--tenant-bg, #18181B)',
+                                        color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                    }}
+                                    className="min-w-[48px] min-h-[48px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation shrink-0 disabled:opacity-35"
+                                >
+                                    {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-4.5 h-4.5" />}
+                                </button>
+                            </form>
+                        )}
+                    </div>
+                </div>
+            </div>
+
+            {/* ── Full-Screen Image Lightbox (Portal z-[99999]) ── */}
+            {lightboxImage &&
+                createPortal(
+                    <div
+                        className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-4"
+                        style={{ overscrollBehavior: 'contain' }}
+                        onClick={() => setLightboxImage(null)}
+                    >
+                        <div
+                            className="w-full max-w-4xl flex items-center justify-between gap-2 pb-3 text-white"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <span className="text-[13.5px] font-bold truncate">{lightboxImage.filename}</span>
+                            <div className="flex items-center gap-2 shrink-0">
+                                <a
+                                    href={lightboxImage.url}
+                                    download={lightboxImage.filename || 'photo.jpg'}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[12.5px] font-bold"
+                                >
+                                    <Download className="w-4 h-4" />
+                                    <span>{t('assistant.download_pdf', 'Télécharger')}</span>
+                                </a>
+                                <button
+                                    type="button"
+                                    onClick={() => setLightboxImage(null)}
+                                    className="min-w-[38px] min-h-[38px] rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white cursor-pointer"
+                                >
+                                    <X className="w-5 h-5" />
+                                </button>
+                            </div>
+                        </div>
+                        <img
+                            src={lightboxImage.url}
+                            alt={lightboxImage.filename}
+                            onClick={(e) => e.stopPropagation()}
+                            className="max-h-[82dvh] max-w-full rounded-2xl object-contain shadow-2xl"
+                        />
+                    </div>,
+                    document.body
+                )}
+
+            {/* ── Inline PDF Document Preview Modal (Portal z-[99999]) ── */}
+            {pdfViewer &&
+                createPortal(
+                    <div
+                        className="fixed inset-0 z-[99999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5"
+                        style={{ overscrollBehavior: 'contain' }}
+                        onClick={() => setPdfViewer(null)}
+                    >
+                        <div
+                            className="w-full max-w-4xl h-[88dvh] bg-white dark:bg-[#1C1C1E] rounded-2xl border border-black/10 dark:border-white/10 shadow-2xl flex flex-col overflow-hidden"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-black/[0.08] dark:border-white/[0.1]">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <FileText className="w-4.5 h-4.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                                    <span className="text-[14px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                                        {pdfViewer.filename}
+                                    </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    <a
+                                        href={pdfViewer.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] text-[12px] font-bold"
+                                    >
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                        <span className="hidden sm:inline">{t('assistant.open_new_tab', 'Ouvrir')}</span>
+                                    </a>
+                                    <a
+                                        href={pdfViewer.url}
+                                        download={pdfViewer.filename || 'Devis.pdf'}
+                                        style={{
+                                            backgroundColor: 'var(--tenant-bg, #18181B)',
+                                            color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-bold shadow-2xs"
+                                    >
+                                        <Download className="w-3.5 h-3.5" />
+                                        <span>{t('assistant.download_pdf', 'Télécharger')}</span>
+                                    </a>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPdfViewer(null)}
+                                        className="min-w-[36px] min-h-[36px] rounded-xl bg-[#F6F6F8] dark:bg-[#262629] flex items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] cursor-pointer"
+                                    >
+                                        <X className="w-4.5 h-4.5" />
+                                    </button>
+                                </div>
+                            </div>
+                            <iframe
+                                src={pdfViewer.url}
+                                title={pdfViewer.filename}
+                                className="flex-1 w-full h-full border-0 bg-[#F2F2F4] dark:bg-[#141416]"
+                            />
+                        </div>
+                    </div>,
+                    document.body
+                )}
+        </div>
+    )
+}

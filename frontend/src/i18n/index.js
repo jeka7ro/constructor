@@ -1,6 +1,5 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
-import LanguageDetector from 'i18next-browser-languagedetector'
 
 import ro from './ro.json'
 import en from './en.json'
@@ -8,8 +7,30 @@ import de from './de.json'
 import fr from './fr.json'
 import nl from './nl.json'
 
+const VALID_LANGS = new Set(['ro', 'en', 'de', 'fr', 'nl'])
+export const USER_LANG_KEY = 'user_ui_language'
+
+export function getSavedUserLanguage() {
+    try {
+        const explicit = (localStorage.getItem(USER_LANG_KEY) || '').slice(0, 2).toLowerCase()
+        if (VALID_LANGS.has(explicit)) return explicit
+        const legacy = (localStorage.getItem('language') || '').slice(0, 2).toLowerCase()
+        if (VALID_LANGS.has(legacy)) return legacy
+    } catch {}
+    return ''
+}
+
+export function setPersistentUserLanguage(code) {
+    const clean = String(code || '').slice(0, 2).toLowerCase()
+    if (!VALID_LANGS.has(clean)) return
+    try {
+        localStorage.setItem(USER_LANG_KEY, clean)
+        localStorage.setItem('language', clean)
+    } catch {}
+    i18n.changeLanguage(clean)
+}
+
 i18n
-    .use(LanguageDetector)
     .use(initReactI18next)
     .init({
         resources: {
@@ -19,14 +40,9 @@ i18n
             fr: { translation: fr },
             nl: { translation: nl }
         },
-        lng: localStorage.getItem('language') || 'fr',
+        lng: getSavedUserLanguage() || 'fr',
         fallbackLng: 'fr',
         interpolation: { escapeValue: false },
-        detection: {
-            order: ['localStorage'],
-            caches: ['localStorage'],
-            lookupLocalStorage: 'language',
-        },
     })
 
 export default i18n

@@ -1635,3 +1635,57 @@ def send_gps_site_presence_whatsapp(
     except Exception as e:
         logger.error(f"Failed to send GPS site presence WhatsApp to {formatted_target}: {e}")
         return False
+
+
+def send_admin_reply_log_whatsapp(
+    client_name: str,
+    admin_name: str,
+    sent_text: str,
+    quote_number: str = None,
+    wo_id: str = None,
+    translated_ro: str = None,
+    whatsapp_sent: bool = False,
+    email_sent: bool = False,
+    target_id: str = None,
+):
+    """Mirrors an outgoing admin reply to the dedicated 'Chat - Davide Chape' WhatsApp group so the whole team sees the client was answered."""
+    instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
+    api_token = os.getenv("ULTRAMSG_API_TOKEN")
+    grp_id = (target_id or os.getenv("WHATSAPP_CHAT_GROUP_ID", "120363433622725886@g.us") or "").strip()
+    if not instance_id or not api_token or not grp_id or not (sent_text or "").strip():
+        return False
+
+    q_str = f" · {quote_number}" if quote_number else ""
+    ch_parts = []
+    if whatsapp_sent:
+        ch_parts.append("WhatsApp ✅")
+    if email_sent:
+        ch_parts.append("Email ✅")
+    ch_line = f"📲 {' · '.join(ch_parts)}" if ch_parts else "💬 Doar în Chat App"
+
+    lines = [
+        f"✅ *Răspuns trimis de {admin_name or 'Admin'}* → *{client_name or 'Client'}*{q_str}",
+        ch_line,
+        "",
+        f'"{sent_text.strip()}"',
+    ]
+    if translated_ro and translated_ro.strip() and translated_ro.strip().lower() != sent_text.strip().lower():
+        lines.append(f"🇷🇴 _{translated_ro.strip()}_")
+
+    admin_app_url = _build_admin_short_wo_url(wo_id)
+    if admin_app_url:
+        lines.append("")
+        lines.append(f"📄 {admin_app_url}")
+
+    try:
+        resp = httpx.post(
+            f"https://api.ultramsg.com/{instance_id}/messages/chat",
+            data={"token": api_token, "to": grp_id, "body": "\n".join(lines)},
+            timeout=10.0,
+        )
+        resp.raise_for_status()
+        logger.info(f"Admin reply mirror sent to Chat WhatsApp group {grp_id} for {client_name}")
+        return True
+    except Exception as e:
+        logger.warning(f"Failed sending admin reply mirror to Chat WhatsApp group {grp_id}: {e}")
+        return False

@@ -690,7 +690,7 @@ export default function QuotesManagement() {
             key: 'created_at',
             label: t('quotes.quote_details', 'Citat Nr. / Data'),
             sortable: true,
-            className: 'w-[13%] min-w-[145px]',
+            className: 'w-[12%] min-w-[130px]',
             render: (row) => {
                 let display = '-'
                 let timeDisplay = ''
@@ -733,7 +733,7 @@ export default function QuotesManagement() {
             key: 'status',
             label: t('quotes.status_source_col', 'Status & Sursă'),
             sortable: true,
-            className: 'w-[14%] min-w-[160px]',
+            className: 'w-[12%] min-w-[130px]',
             render: (row) => {
                 const statusMap = {
                     planning:  { dot: 'bg-sky-500',     pill: 'bg-sky-500/10 text-sky-700 border-sky-500/25 dark:text-sky-300',         label: t('status.planning', 'În planificare') },
@@ -776,16 +776,20 @@ export default function QuotesManagement() {
             key: 'client_name',
             label: t('quotes.client_address', 'Client & Adresă'),
             sortable: true,
-            className: 'w-[29%] min-w-[260px]',
+            className: 'w-[26%] min-w-[220px] max-w-[320px]',
             render: (row) => {
-                const addr = row.site_address;
+                const rawAddr = String(row.site_address || '').trim();
+                const addr = rawAddr
+                    .replace(/(?:,\s*|\s+)(?:Belgique|België|Belgie|Belgium|Belgia|BE)\s*$/i, '')
+                    .replace(/,\s*$/, '')
+                    .trim();
                 const isRead = row.read_by_admins?.map(String).includes(String(admin?.id));
                 const distance = row.route_distance_km ? parseFloat(row.route_distance_km) : (row.prices?.distance_km ? parseFloat(row.prices.distance_km) * 2 : 0);
 
                 return (
                     <div className="flex flex-col gap-1 min-w-0">
-                        <div className="flex items-center gap-1.5 text-[14.5px] min-w-0 flex-wrap">
-                            <User className="w-4 h-4 text-slate-400 shrink-0" />
+                        <div className="flex items-center gap-1.5 text-[14px] min-w-0 flex-wrap">
+                            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             {row.client_id ? (
                                 <RouterLink 
                                     to={`/admin/clients/${row.client_id}`}
@@ -810,7 +814,7 @@ export default function QuotesManagement() {
                                 </>
                             )}
                         </div>
-                        <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400 overflow-hidden font-semibold">
+                        <div className="flex items-center gap-1.5 text-[12px] text-slate-500 dark:text-slate-400 overflow-hidden font-semibold min-w-0">
                             <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             {distance > 0 && (
                                 <>
@@ -818,7 +822,7 @@ export default function QuotesManagement() {
                                     <span className="text-slate-300 dark:text-slate-600 shrink-0">•</span>
                                 </>
                             )}
-                            <span className="truncate" title={addr}>{addr || '—'}</span>
+                            <span className="truncate" title={rawAddr}>{addr || '—'}</span>
                         </div>
                     </div>
                 );
@@ -828,7 +832,7 @@ export default function QuotesManagement() {
             key: 'surface_thickness',
             label: t('quotes.surface_thickness', 'Suprafață / Grosime'),
             sortable: true,
-            className: 'w-[17%] min-w-[195px]',
+            className: 'w-[16%] min-w-[168px]',
             render: (row) => {
                 const isRead = row.read_by_admins?.map(String).includes(String(admin?.id));
                 const validVols = (row.volumes || []).filter(v => parseFloat(v?.quantity || 0) > 0);
@@ -902,7 +906,7 @@ export default function QuotesManagement() {
             label: t('quotes.price', 'Preț (€)'),
             sortable: true,
             align: 'right',
-            className: 'w-[11%] min-w-[130px]',
+            className: 'w-[11%] min-w-[118px]',
             render: (row) => {
                 let discounts = [];
                 if (row.proforma_data?.items) {
@@ -914,21 +918,32 @@ export default function QuotesManagement() {
                     }
                 }
                 
+                const totalDiscountAmt = discounts.reduce((sum, d) => sum + Math.abs(Number(d.price) || 0), 0);
+                const pctValues = Array.from(
+                    new Set(
+                        discounts
+                            .map((d) => {
+                                const m = String(d.desc || '').match(/\(([\d.,]+%)\)/);
+                                return m ? m[1] : null;
+                            })
+                            .filter(Boolean)
+                    )
+                );
+                const unifiedPct = pctValues.length === 1 ? pctValues[0] : '';
+                const breakdownTooltip = discounts
+                    .map((d) => `${d.desc || 'Remise'}: -${new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(Number(d.price) || 0))} €`)
+                    .join(' · ');
+                
                 return (
                     <div className="flex flex-col items-end gap-0.5 tabular-nums whitespace-nowrap">
                         <EditablePrice row={row} onUpdate={fetchQuotes} />
-                        {discounts.length > 0 && (
-                            <div className="flex flex-nowrap items-center justify-end gap-1">
-                                {discounts.map((d, idx) => {
-                                    const match = (d.desc || '').match(/\(([\d.]+%)\)/);
-                                    const pct = match ? match[1] : '';
-                                    return (
-                                        <span key={idx} className="text-emerald-600 dark:text-emerald-400 text-[12px] font-extrabold whitespace-nowrap">
-                                            -{new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(d.price))} € {pct ? `(${pct})` : ''}
-                                        </span>
-                                    );
-                                })}
-                            </div>
+                        {totalDiscountAmt > 0 && (
+                            <span
+                                title={breakdownTooltip}
+                                className="text-emerald-600 dark:text-emerald-400 text-[12px] font-extrabold whitespace-nowrap tabular-nums"
+                            >
+                                -{new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(totalDiscountAmt)} €{unifiedPct ? ` (${unifiedPct})` : ''}
+                            </span>
                         )}
                     </div>
                 )
@@ -937,10 +952,10 @@ export default function QuotesManagement() {
         {
             label: t('common.actions', 'Acțiuni'),
             align: 'right',
-            className: 'w-[14%] min-w-[225px]',
+            className: 'w-[16%] min-w-[195px]',
             render: (row) => {
                 const isRead = row.read_by_admins?.map(String).includes(String(admin?.id));
-                const btnBase = "w-8.5 h-8.5 flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-all cursor-pointer shadow-2xs shrink-0";
+                const btnBase = "w-8 h-8 flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-all cursor-pointer shadow-2xs shrink-0";
                 return (
                 <div className="flex items-center justify-end gap-1">
                     {row.status === 'deleted' ? (
@@ -1016,7 +1031,7 @@ export default function QuotesManagement() {
                                 <MessageSquare className="w-4 h-4" />
                             </button>
                             <button 
-                                title="Télécharger Devis PDF"
+                                title={t('quotes.download_pdf', 'Télécharger Devis PDF')}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     setPreviewPdfId(row.id);
@@ -1026,7 +1041,7 @@ export default function QuotesManagement() {
                                 <FileText className="w-4 h-4" />
                             </button>
                             <button 
-                                title="Planifier — choisir date/heure/équipe"
+                                title={t('quotes.plan_tooltip', 'Planifier — choisir date/heure/équipe')}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     const todayStr = new Date().toISOString().split('T')[0]
@@ -1038,21 +1053,21 @@ export default function QuotesManagement() {
                                 <CalendarDays className="w-4 h-4" />
                             </button>
                             <button
-                                title="Supprimer le devis"
+                                title={t('quotes.delete_quote_title', 'Supprimer le devis')}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     setConfirmModal({
                                         isOpen: true,
                                         type: 'danger',
-                                        title: 'Supprimer le devis',
-                                        message: `Êtes-vous sûr de vouloir supprimer le devis pour "${row.client_name}"?`,
-                                        confirmText: 'Oui, supprimer',
+                                        title: t('quotes.delete_quote_title', 'Supprimer le devis'),
+                                        message: t('quotes.delete_quote_confirm', 'Êtes-vous sûr de vouloir supprimer le devis pour "{{client}}" ?', { client: row.client_name || '' }),
+                                        confirmText: t('quotes.delete_quote_confirm_btn', 'Oui, supprimer'),
                                         action: async () => {
                                             try {
                                                 await api.delete(`/admin/work-orders/${row.id}`)
                                                 prunePlanningCaches(row.id)
                                                 fetchQuotes()
-                                                showToast('Devis supprimé avec succès', 'success')
+                                                showToast(t('quotes.delete_quote_success', 'Devis supprimé avec succès'), 'success')
                                             } catch (e) {
                                                 showToast('Erreur lors de la suppression', 'error')
                                             }
@@ -1539,88 +1554,56 @@ export default function QuotesManagement() {
                 />
             )}
 
-            {/* ── Main Apple HIG Table Container (1:1 Dispatch Live Layout) ─────────────── */}
+            {/* ── Main Apple HIG Table Container (Single Compact Unified Toolbar Row) ─────────────── */}
             <div className="flex-1 bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[20px] shadow-[0_4px_16px_-4px_rgba(15,23,42,0.06)] border border-slate-200/90 dark:border-slate-800 overflow-hidden flex flex-col min-h-[300px]">
-                {/* Desktop Row 1: Title + Count Pill on Left, Search Input + Bulk Actions on Right (hidden on mobile to save space) */}
-                <div className="hidden sm:flex px-5 pt-4 pb-3 flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 flex-wrap">
-                        <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-[color:var(--tenant-bg)] dark:text-sky-400 shrink-0">
-                            <FileText className="w-4 h-4" />
-                        </div>
-                        <h3 className="text-[17px] font-black text-slate-900 dark:text-white tracking-tight">
-                            {viewMode === 'archived'
-                                ? t('quotes.archived_table_title', 'Arhivă Devize Șterse')
-                                : t('quotes.live_table_title', 'Tabel Operativ Devize')}
-                        </h3>
-                        <span className="inline-flex items-center h-7 px-3 rounded-full text-[12.5px] font-extrabold bg-sky-500/15 text-[color:var(--tenant-bg)] dark:text-sky-300 border border-sky-500/25 tabular-nums">
-                            {filteredQuotes.length} {t('quotes.quotes_count_label', 'devize')}
+                {/* Bulk Selection Bar (appears ONLY when 1+ rows are checked) */}
+                {selectedIds.length > 0 && (
+                    <div className="hidden sm:flex px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-sky-500/[0.05] items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-extrabold text-[color:var(--tenant-bg)] dark:text-sky-300 tabular-nums">
+                            {selectedIds.length} {t('quotes.quotes_count_label', 'devize')}
                         </span>
-
-                        {selectedIds.length > 0 && (
-                            <div className="flex items-center gap-1.5 ml-2 pl-2.5 border-l border-slate-200 dark:border-slate-700">
-                                <button 
-                                    type="button"
-                                    onClick={() => handleBulkMarkStatus(true)}
-                                    className="h-9 bg-slate-50 hover:bg-slate-100 text-slate-700 px-3 rounded-lg text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors border border-slate-200/90 cursor-pointer"
-                                    title={t('quotes.mark_read', 'Marchează ca citite')}
-                                >
-                                    <Eye className="w-4 h-4" />
-                                </button>
-                                <button 
-                                    type="button"
-                                    onClick={() => handleBulkMarkStatus(false)}
-                                    className="h-9 bg-slate-50 hover:bg-slate-100 text-slate-700 px-3 rounded-lg text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors border border-slate-200/90 cursor-pointer"
-                                    title={t('quotes.mark_unread', 'Marchează ca noi (necitite)')}
-                                >
-                                    <EyeOff className="w-4 h-4" />
-                                </button>
-                                <button 
-                                    type="button"
-                                    onClick={handleBulkRecalculate}
-                                    disabled={isBulkRecalculating}
-                                    className="h-9 bg-slate-50 hover:bg-slate-100 text-slate-700 px-3 rounded-lg text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors border border-slate-200/90 disabled:opacity-50 cursor-pointer"
-                                >
-                                    {isBulkRecalculating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Route className="w-4 h-4" />}
-                                    <span>{t('quotes.recalculate_distances', 'Recalculare distanțe')} ({selectedIds.length})</span>
-                                </button>
-                                <button 
-                                    type="button"
-                                    onClick={() => setShowBulkDeleteConfirm(true)}
-                                    className="h-9 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 px-3 rounded-lg text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors border border-rose-500/25 cursor-pointer"
-                                >
-                                    <Trash2 className="w-4 h-4" />
-                                    <span>{t('common.delete_selected', 'Supprimer')} ({selectedIds.length})</span>
-                                </button>
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Right: Unified Apple HIG Pill Search Input (h-[42px]) */}
-                    <div className="relative w-full lg:w-[380px]">
-                        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-                        <input
-                            type="text"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder={t('quotes.search', 'Caută după număr deviz, client, adresă...')}
-                            className="w-full h-[42px] pl-10 pr-9 bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-full text-[13.5px] font-medium text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/25 focus:border-[color:var(--tenant-bg)] transition-all"
-                        />
-                        {searchQuery && (
+                        <div className="flex items-center gap-1.5">
                             <button
                                 type="button"
-                                onClick={() => setSearchQuery('')}
-                                className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
+                                onClick={() => handleBulkMarkStatus(true)}
+                                className="h-8 bg-white dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-200 px-2.5 rounded-lg text-[12.5px] font-bold inline-flex items-center gap-1.5 transition-colors border border-slate-200/90 dark:border-slate-700 cursor-pointer"
+                                title={t('quotes.mark_read', 'Marchează ca citite')}
                             >
-                                <X className="w-3 h-3" />
+                                <Eye className="w-3.5 h-3.5" />
                             </button>
-                        )}
+                            <button
+                                type="button"
+                                onClick={() => handleBulkMarkStatus(false)}
+                                className="h-8 bg-white dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-200 px-2.5 rounded-lg text-[12.5px] font-bold inline-flex items-center gap-1.5 transition-colors border border-slate-200/90 dark:border-slate-700 cursor-pointer"
+                                title={t('quotes.mark_unread', 'Marchează ca noi (necitite)')}
+                            >
+                                <EyeOff className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleBulkRecalculate}
+                                disabled={isBulkRecalculating}
+                                className="h-8 bg-white dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-200 px-2.5 rounded-lg text-[12.5px] font-bold inline-flex items-center gap-1.5 transition-colors border border-slate-200/90 dark:border-slate-700 disabled:opacity-50 cursor-pointer"
+                            >
+                                {isBulkRecalculating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Route className="w-3.5 h-3.5" />}
+                                <span>{t('quotes.recalculate_distances', 'Recalculare distanțe')} ({selectedIds.length})</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setShowBulkDeleteConfirm(true)}
+                                className="h-8 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 px-2.5 rounded-lg text-[12.5px] font-bold inline-flex items-center gap-1.5 transition-colors border border-rose-500/25 cursor-pointer"
+                            >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>{t('common.delete_selected', 'Supprimer')} ({selectedIds.length})</span>
+                            </button>
+                        </div>
                     </div>
-                </div>
+                )}
 
-                {/* Filter Pills Bar — Single Unified Horizontal Row on Mobile (< 640px), Split Status/Source on Desktop */}
-                <div className="px-2 sm:px-5 py-2 sm:pb-3.5 sm:pt-0.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-row sm:flex-wrap items-center justify-between gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
-                    {/* Left: Status Filter Pills (on mobile, also includes source pills inline on the same single row) */}
-                    <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 flex-nowrap sm:flex-wrap shrink-0">
+                {/* Unified Single-Row Toolbar: Status Filters + Source Filters + Search Input */}
+                <div className="px-2 sm:px-3.5 py-2 sm:py-2.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-row xl:flex-nowrap sm:flex-wrap items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+                    {/* Left: Status Filter Pills */}
+                    <div className="inline-flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 flex-nowrap shrink-0">
                         {[
                             { id: 'all',       label: t('common.all', 'Toate'),                 count: quotes.length,          icon: null },
                             { id: 'pending',   label: t('status.pending', 'În așteptare'),      count: kpiStats.pendingCount,  icon: Clock },
@@ -1638,7 +1621,7 @@ export default function QuotesManagement() {
                                         if (viewMode !== 'active') setViewMode('active');
                                         setStatusFilter(tab.id);
                                     }}
-                                    className={`h-7 sm:h-8 px-2.5 sm:px-3.5 rounded-full text-[11.5px] sm:text-[13px] font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                                    className={`h-7 sm:h-8 px-2.5 rounded-full text-[11.5px] sm:text-[12.5px] font-bold inline-flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                                         isActive
                                             ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
                                             : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white'
@@ -1646,7 +1629,7 @@ export default function QuotesManagement() {
                                 >
                                     {TabIcon && <TabIcon className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />}
                                     <span>{tab.label}</span>
-                                    <span className={`tabular-nums text-[11px] sm:text-[12.5px] ${isActive ? 'text-white/90 font-extrabold' : 'text-slate-400 font-semibold'}`}>
+                                    <span className={`tabular-nums text-[11px] sm:text-[12px] ${isActive ? 'text-white/90 font-extrabold' : 'text-slate-400 font-semibold'}`}>
                                         {tab.count}
                                     </span>
                                 </button>
@@ -1656,7 +1639,7 @@ export default function QuotesManagement() {
                         <button
                             type="button"
                             onClick={() => setViewMode(viewMode === 'archived' ? 'active' : 'archived')}
-                            className={`h-7 sm:h-8 px-2.5 sm:px-3.5 rounded-full text-[11.5px] sm:text-[13px] font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                            className={`h-7 sm:h-8 px-2.5 rounded-full text-[11.5px] sm:text-[12.5px] font-bold inline-flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                                 viewMode === 'archived'
                                     ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
                                     : 'bg-transparent text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-700'
@@ -1667,34 +1650,56 @@ export default function QuotesManagement() {
                         </button>
                     </div>
 
-                    {/* Right: Source Channel Pills (inline on the same single scrollable row on mobile, right-aligned on desktop) */}
-                    {viewMode === 'active' && (
-                        <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 flex-nowrap sm:flex-wrap shrink-0">
-                            {[
-                                { id: 'devis_online', label: t('source.devis', 'Devis Online'), count: kpiStats.srcDevisOnline },
-                                { id: 'we-r',         label: t('source.we_r', 'WE-R'),          count: kpiStats.srcWeR },
-                                { id: 'partner',      label: t('source.partner', 'Partener'),   count: kpiStats.srcPartner },
-                                { id: 'manual',       label: t('source.manual', 'Manual'),      count: kpiStats.srcManual },
-                            ].map(src => {
-                                const isAct = sourceFilter === src.id;
-                                return (
-                                    <button
-                                        key={src.id}
-                                        type="button"
-                                        onClick={() => setSourceFilter(isAct ? 'all' : src.id)}
-                                        className={`h-7 sm:h-8 px-2.5 sm:px-3.5 rounded-full text-[11.5px] sm:text-[13px] font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                                            isAct
-                                                ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
-                                                : 'text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white'
-                                        }`}
-                                    >
-                                        <span>{src.label}</span>
-                                        <span className={`tabular-nums text-[11px] sm:text-[12.5px] ${isAct ? 'text-white/90 font-extrabold' : 'text-slate-400 font-semibold'}`}>{src.count}</span>
-                                    </button>
-                                );
-                            })}
+                    {/* Right Group: Source Channel Pills + Compact Search Input on the SAME single row */}
+                    <div className="flex items-center gap-2 shrink-0 sm:ml-auto">
+                        {viewMode === 'active' && (
+                            <div className="inline-flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-full border border-slate-200/80 dark:border-slate-700 flex-nowrap shrink-0">
+                                {[
+                                    { id: 'devis_online', label: t('source.devis', 'Devis Online'), count: kpiStats.srcDevisOnline },
+                                    { id: 'we-r',         label: t('source.we_r', 'WE-R'),          count: kpiStats.srcWeR },
+                                    { id: 'partner',      label: t('source.partner', 'Partener'),   count: kpiStats.srcPartner },
+                                    { id: 'manual',       label: t('source.manual', 'Manual'),      count: kpiStats.srcManual },
+                                ].map(src => {
+                                    const isAct = sourceFilter === src.id;
+                                    return (
+                                        <button
+                                            key={src.id}
+                                            type="button"
+                                            onClick={() => setSourceFilter(isAct ? 'all' : src.id)}
+                                            className={`h-7 sm:h-8 px-2.5 rounded-full text-[11.5px] sm:text-[12.5px] font-bold inline-flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                                                isAct
+                                                    ? 'bg-[color:var(--tenant-bg)] text-white shadow-xs'
+                                                    : 'text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white'
+                                            }`}
+                                        >
+                                            <span>{src.label}</span>
+                                            <span className={`tabular-nums text-[11px] sm:text-[12px] ${isAct ? 'text-white/90 font-extrabold' : 'text-slate-400 font-semibold'}`}>{src.count}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        <div className="hidden sm:block relative w-[180px] xl:w-[220px] shrink-0">
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                            <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder={t('quotes.search', 'Caută devize...')}
+                                className="w-full h-[38px] pl-8.5 pr-7 bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-full text-[12.5px] font-medium text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/25 focus:border-[color:var(--tenant-bg)] transition-all"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchQuery('')}
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                    <X className="w-3 h-3" />
+                                </button>
+                            )}
                         </div>
-                    )}
+                    </div>
                 </div>
                 
                 <DataTable 

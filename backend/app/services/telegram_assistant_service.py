@@ -305,6 +305,30 @@ def tg_send_document(
         return False
 
 
+def tg_send_audio_bytes(
+    bot_token: str,
+    chat_id: str,
+    audio_bytes: bytes,
+    media_type: str = "audio/mpeg",
+    title: str = "Răspuns vocal Davide Chape",
+) -> bool:
+    """Sends a synthesized studio Neural voice reply directly into Telegram when admin spoke by voice."""
+    if not bot_token or not chat_id or not audio_bytes:
+        return False
+    ext = "mp3" if "mpeg" in media_type else "wav"
+    try:
+        r = httpx.post(
+            _tg_api_url(bot_token, "sendAudio"),
+            data={"chat_id": chat_id, "title": title[:64], "performer": "Davide Chape AI"},
+            files={"audio": (f"raspuns_asistent.{ext}", audio_bytes, media_type)},
+            timeout=25.0,
+        )
+        return r.status_code == 200
+    except Exception as e:
+        logger.warning(f"[TelegramAssistant] sendAudio failed: {e}")
+        return False
+
+
 def tg_send_contact(
     bot_token: str,
     chat_id: str,
@@ -1132,6 +1156,327 @@ async def _handle_telegram_wizard(
     return None
 
 
+# ─── Instant Telegram Alert & 1-Tap AI Client-Reply Flow (WhatsApp + Chat) ──
+def notify_telegram_admins_client_message(
+    org_id: str,
+    wo_id: str,
+    client_name: str,
+    message_text: str,
+    quote_number: Optional[str] = None,
+    client_language: str = "fr",
+    translated_ro: Optional[str] = None,
+) -> None:
+    """
+    Sends a crisp instant Telegram notification to configured org admin chat IDs when a client
+    messages on WhatsApp/Chat, with 1-tap `Propune răspuns AI` and `Răspunde vocal/text` buttons!
+    Runs in its own DB session (safe to invoke from a daemon thread).
+    """
+    if not org_id or not wo_id or not (message_text or "").strip():
+        return
+    from app.database import SessionLocal
+    db = SessionLocal()
+    try:
+        row = db.execute(
+            sqlt(
+                "SELECT COALESCE(telegram_assistant_enabled, FALSE) AS en, "
+                "COALESCE(telegram_assistant_bot_token, '') AS tok, "
+                "COALESCE(telegram_assistant_chat_ids, '') AS cids "
+                "FROM saas_app.organizations WHERE id = :oid"
+            ),
+            {"oid": str(org_id)},
+        ).fetchone()
+        if not row or not bool(row.en):
+            return
+        bot_token = str(row.tok or "").strip() or (os.getenv("TELEGRAM_VOICE_BOT_TOKEN") or "").strip()
+        chat_ids = [x.strip() for x in re.split(r"[,;\s]+", str(row.cids or "")) if x.strip()]
+        if not bot_token or not chat_ids:
+            return
+
+        lang_u = (client_language or "fr").strip().upper()[:2]
+        q_part = f" (<b>{html.escape(str(quote_number))}</b>)" if quote_number else ""
+        msg_clean = html.escape(str(message_text).strip()[:600])
+        ro_part = ""
+        if translated_ro and translated_ro.strip() and translated_ro.strip().lower() != message_text.strip().lower():
+            ro_part = f"\n🇷🇴 <i>Traducere RO:</i> {html.escape(translated_ro.strip()[:500])}"
+
+        body_html = (
+            f"💬 <b>Mesaj nou de la client</b>\n"
+            f"👤 <b>{html.escape(client_name or 'Client')}</b>{q_part} · Limbă: <b>{lang_u}</b>\n\n"
+            f"„{msg_clean}”{ro_part}"
+        )
+        kb = {
+            "inline_keyboard": [
+                [
+                    {"text": "✨ Propune răspuns AI", "callback_data": f"creply:suggest:{wo_id}"},
+                    {"text": "🎤 Răspunde (vocal/text)", "callback_data": f"creply:start:{wo_id}"},
+                ]
+            ]
+        }
+        for cid in chat_ids:
+            tg_send_message(bot_token, cid, body_html, reply_markup=kb, parse_mode="HTML", already_html=True)
+    except Exception as e:
+        logger.debug(f"[TelegramAssistant] client message alert skipped: {e}")
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+
+def _get_pending_client_reply_draft(db: Session, tg_group_key: str) -> Optional[dict]:
+    row = db.execute(
+        sqlt(
+            "SELECT id, extracted_data, work_order_id FROM saas_app.voice_quote_drafts "
+            "WHERE group_id = :gid AND status = 'pending_client_reply' "
+            "  AND updated_at >= NOW() - INTERVAL '30 minutes' "
+            "ORDER BY updated_at DESC LIMIT 1"
+        ),
+        {"gid": tg_group_key},
+    ).fetchone()
+    if row and isinstance(row.extracted_data, dict):
+        return {"id": row.id, "work_order_id": row.work_order_id, "data": dict(row.extracted_data)}
+    return None
+
+
+def _save_pending_client_reply_draft(
+    db: Session,
+    org_id: str,
+    tg_group_key: str,
+    sender_id: str,
+    sender_name: str,
+    wo_id: str,
+    data: dict,
+) -> str:
+    db.execute(
+        sqlt(
+            "UPDATE saas_app.voice_quote_drafts SET status = 'cancelled', updated_at = NOW() "
+            "WHERE group_id = :gid AND status = 'pending_client_reply'"
+        ),
+        {"gid": tg_group_key},
+    )
+    did = str(uuid.uuid4())
+    db.execute(
+        sqlt(
+            "INSERT INTO saas_app.voice_quote_drafts "
+            "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, created_at, updated_at) "
+            "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_client_reply', CAST(:ed AS jsonb), :woid, NOW(), NOW())"
+        ),
+        {
+            "id": did,
+            "oid": org_id,
+            "gid": tg_group_key,
+            "sp": f"tg:{sender_id}",
+            "sn": sender_name[:160],
+            "ed": json.dumps(data, ensure_ascii=False),
+            "woid": wo_id,
+        },
+    )
+    db.commit()
+    return did
+
+
+async def _handle_telegram_client_reply(
+    db: Session,
+    org_id: str,
+    bot_token: str,
+    chat_id: str,
+    tg_group_key: str,
+    sender_id: str,
+    sender_name: str,
+    cb_id: str,
+    cb_data: str,
+    msg: Optional[dict],
+    raw_text: str,
+) -> Optional[dict]:
+    """Handles 1-tap `Propune răspuns AI` & `Răspunde vocal/text` client replies directly from Telegram."""
+    from app.api.admin_assistant import draft_client_reply_with_gemini, send_admin_reply_to_client_chat
+
+    # 1. Button callbacks (`creply:...`)
+    if cb_data.startswith("creply:"):
+        parts = cb_data.split(":", 2)
+        action = parts[1] if len(parts) > 1 else ""
+        arg = parts[2] if len(parts) > 2 else ""
+
+        if action == "cancel":
+            tg_answer_callback_query(bot_token, cb_id, "Anulat")
+            db.execute(
+                sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'cancelled', updated_at = NOW() WHERE group_id = :gid AND status = 'pending_client_reply'"),
+                {"gid": tg_group_key},
+            )
+            db.commit()
+            tg_send_message(bot_token, chat_id, "Răspunsul către client a fost anulat.")
+            return {"status": "creply_cancelled"}
+
+        if action == "start" and arg:
+            tg_answer_callback_query(bot_token, cb_id, "Dictează sau scrie răspunsul...")
+            _save_pending_client_reply_draft(
+                db, org_id, tg_group_key, sender_id, sender_name, arg,
+                {"step": "awaiting_instruction", "wo_id": arg},
+            )
+            tg_send_message(
+                bot_token,
+                chat_id,
+                "🎤 <b>Trimite acum mesajul vocal sau text în română</b> cu ce vrei să îi răspundem clientului.\n"
+                "Eu îl redactez politicos în limba lui și ți-l arăt spre confirmare înainte să îl trimit!",
+                reply_markup={"inline_keyboard": [[{"text": "❌ Anulează", "callback_data": "creply:cancel:now"}]]},
+                parse_mode="HTML",
+                already_html=True,
+            )
+            return {"status": "creply_awaiting_instruction", "wo_id": arg}
+
+        if action == "suggest" and arg:
+            tg_answer_callback_query(bot_token, cb_id, "Generez propuneri AI...")
+            tg_send_chat_action(bot_token, chat_id, "typing")
+            try:
+                draft = draft_client_reply_with_gemini(db, org_id, arg)
+                sugs = draft.get("suggestions") or []
+                if not sugs:
+                    tg_send_message(bot_token, chat_id, "⚠️ Nu am putut genera propuneri acum. Apasă *Răspunde (vocal/text)* ca să dictezi.")
+                    return {"status": "creply_no_suggestions"}
+                did = _save_pending_client_reply_draft(
+                    db, org_id, tg_group_key, sender_id, sender_name, arg,
+                    {
+                        "step": "awaiting_confirm",
+                        "wo_id": arg,
+                        "target_lang": draft.get("target_lang", "fr"),
+                        "suggestions": sugs,
+                    },
+                )
+                lang_u = str(draft.get("target_lang") or "fr").upper()
+                lines = [
+                    f"✨ <b>Propuneri AI pentru {html.escape(draft.get('client_name') or 'Client')} ({lang_u}):</b>\n"
+                ]
+                btn_row = []
+                for idx, sg in enumerate(sugs[:2], 1):
+                    lbl = html.escape(str(sg.get("label_ro") or f"Varianta {idx}"))
+                    rc = html.escape(str(sg.get("reply_client") or ""))
+                    rro = html.escape(str(sg.get("reply_ro") or ""))
+                    lines.append(f"<b>{idx}. {lbl}</b>\n💬 <code>{rc}</code>\n🇷🇴 <i>{rro}</i>\n")
+                    btn_row.append({"text": f"✅ Trimite #{idx}", "callback_data": f"creply:send:{idx - 1}"})
+                kb = {
+                    "inline_keyboard": [
+                        btn_row,
+                        [
+                            {"text": "🎤 Dictează alt răspuns", "callback_data": f"creply:start:{arg}"},
+                            {"text": "❌ Anulează", "callback_data": "creply:cancel:now"},
+                        ],
+                    ]
+                }
+                tg_send_message(bot_token, chat_id, "\n".join(lines), reply_markup=kb, parse_mode="HTML", already_html=True)
+                return {"status": "creply_suggestions_sent", "draft_id": did}
+            except Exception as e:
+                logger.warning(f"[TelegramAssistant] creply suggest error: {e}")
+                tg_send_message(bot_token, chat_id, "⚠️ Eroare la generarea propunerilor AI. Încearcă din nou.")
+                return {"status": "creply_error"}
+
+        if action == "send":
+            pending = _get_pending_client_reply_draft(db, tg_group_key)
+            if not pending:
+                tg_answer_callback_query(bot_token, cb_id, "Propunerea a expirat.")
+                return {"status": "creply_expired"}
+            d = pending["data"]
+            reply_client = ""
+            reply_ro = ""
+            if arg.isdigit() and isinstance(d.get("suggestions"), list):
+                idx = int(arg)
+                if 0 <= idx < len(d["suggestions"]):
+                    reply_client = str(d["suggestions"][idx].get("reply_client") or "")
+                    reply_ro = str(d["suggestions"][idx].get("reply_ro") or "")
+            else:
+                reply_client = str(d.get("reply_client") or "")
+                reply_ro = str(d.get("reply_ro") or "")
+            if not reply_client:
+                tg_answer_callback_query(bot_token, cb_id, "Lipsea textul de trimis.")
+                return {"status": "creply_empty"}
+
+            tg_answer_callback_query(bot_token, cb_id, "Trimit clientului...")
+            sent = send_admin_reply_to_client_chat(
+                db=db,
+                org_id=org_id,
+                work_order_id=pending["work_order_id"],
+                reply_client_text=reply_client,
+                reply_ro_text=reply_ro,
+                target_lang=str(d.get("target_lang") or "fr"),
+                sender_name=sender_name,
+            )
+            db.execute(
+                sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'sent_to_client', updated_at = NOW() WHERE id = :id"),
+                {"id": pending["id"]},
+            )
+            db.commit()
+            ch_lbl = "WhatsApp ✅" if sent.get("whatsapp_sent") else ("Email ✅" if sent.get("email_sent") else "Chat Portal ✅")
+            tg_send_message(
+                bot_token,
+                chat_id,
+                f"🚀 <b>Trimis către {html.escape(sent.get('client_name') or 'Client')}</b> ({ch_lbl}):\n\n"
+                f"„{html.escape(reply_client)}”",
+                parse_mode="HTML",
+                already_html=True,
+            )
+            return {"status": "creply_sent", "channel": sent.get("channel")}
+
+    # 2. Active `awaiting_instruction` state -> intercept admin's Romanian voice note or text!
+    if msg and not raw_text.startswith("/"):
+        pending = _get_pending_client_reply_draft(db, tg_group_key)
+        if pending and pending["data"].get("step") == "awaiting_instruction":
+            tg_send_chat_action(bot_token, chat_id, "typing")
+            a_bytes = None
+            a_mime = None
+            if msg.get("voice") or msg.get("audio") or msg.get("video_note"):
+                v_obj = msg.get("voice") or msg.get("audio") or msg.get("video_note")
+                a_bytes, a_mime = await tg_download_file(bot_token, v_obj.get("file_id"))
+            if not raw_text and not a_bytes:
+                return None
+            try:
+                draft = draft_client_reply_with_gemini(
+                    db=db,
+                    org_id=org_id,
+                    work_order_id=pending["work_order_id"],
+                    instruction=raw_text,
+                    audio_bytes=a_bytes,
+                    audio_mime=a_mime,
+                )
+                rc = str(draft.get("reply_client") or "").strip()
+                rro = str(draft.get("reply_ro") or "").strip()
+                lang_u = str(draft.get("target_lang") or "fr").upper()
+                _save_pending_client_reply_draft(
+                    db, org_id, tg_group_key, sender_id, sender_name, pending["work_order_id"],
+                    {
+                        "step": "awaiting_confirm",
+                        "wo_id": pending["work_order_id"],
+                        "target_lang": draft.get("target_lang", "fr"),
+                        "reply_client": rc,
+                        "reply_ro": rro,
+                    },
+                )
+                kb = {
+                    "inline_keyboard": [
+                        [
+                            {"text": "✅ Trimite clientului", "callback_data": "creply:send:main"},
+                            {"text": "🎤 Refă vocal", "callback_data": f"creply:start:{pending['work_order_id']}"},
+                        ],
+                        [{"text": "❌ Anulează", "callback_data": "creply:cancel:now"}],
+                    ]
+                }
+                tg_send_message(
+                    bot_token,
+                    chat_id,
+                    f"📝 <b>Preview răspuns pentru {html.escape(draft.get('client_name') or 'Client')} ({lang_u}):</b>\n\n"
+                    f"💬 <code>{html.escape(rc)}</code>\n\n"
+                    f"🇷🇴 <i>Traducere RO:</i> {html.escape(rro)}",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                    already_html=True,
+                )
+                return {"status": "creply_preview_sent"}
+            except Exception as e:
+                logger.warning(f"[TelegramAssistant] creply voice draft failed: {e}")
+                tg_send_message(bot_token, chat_id, "⚠️ Nu am putut pregăti răspunsul acum. Încearcă din nou.")
+                return {"status": "creply_draft_error"}
+
+    return None
+
+
 # ─── Main Async Webhook Handler ──────────────────────────────────────────────
 async def handle_telegram_assistant_update(db: Session, update: dict) -> dict:
     """Handles any incoming Telegram Bot webhook update (`message` or `callback_query`)."""
@@ -1220,8 +1565,25 @@ async def handle_telegram_assistant_update(db: Session, update: dict) -> dict:
     # Fetch active team names once so inline keyboards have real team buttons
     team_names = get_active_team_names(db, org_id)
 
-    # Check if this tap/command/message belongs to the Telegram Guided Quick-Quote Wizard (`➕ Deviz nou` / `/nou`)
+    # Check if this tap/message belongs to a 1-tap AI Client Reply flow (WhatsApp + Chat)
     tg_group_key = f"tg:{chat_id}"
+    cr_res = await _handle_telegram_client_reply(
+        db=db,
+        org_id=org_id,
+        bot_token=bot_token,
+        chat_id=chat_id,
+        tg_group_key=tg_group_key,
+        sender_id=sender_id,
+        sender_name=sender_name,
+        cb_id=cb_id,
+        cb_data=cb_data,
+        msg=msg,
+        raw_text=raw_text,
+    )
+    if cr_res is not None:
+        return cr_res
+
+    # Check if this tap/command/message belongs to the Telegram Guided Quick-Quote Wizard (`➕ Deviz nou` / `/nou`)
     wiz_res = await _handle_telegram_wizard(
         db=db,
         org_id=org_id,
@@ -1241,13 +1603,33 @@ async def handle_telegram_assistant_update(db: Session, update: dict) -> dict:
         return wiz_res
 
     # Inject Telegram channel transport into contextvars for this request!
+    incoming_is_voice = bool(msg and (msg.get("voice") or msg.get("audio") or msg.get("video_note")))
+    sent_text_replies: List[str] = []
+
     def _tg_text(_gid: str, body_text: str) -> bool:
+        sent_text_replies.append(str(body_text or ""))
         kb = build_inline_keyboard_for_message(body_text, team_names=team_names)
         return tg_send_message(bot_token, chat_id, body_text, reply_markup=kb)
 
     def _tg_doc(_gid: str, pdf_path: str, filename: str, caption: str) -> bool:
+        sent_text_replies.append(str(caption or ""))
         kb = build_inline_keyboard_for_message(caption, team_names=team_names)
         return tg_send_document(bot_token, chat_id, pdf_path, filename, caption, reply_markup=kb)
+
+    def _tg_image(_gid: str, img_bytes_val: bytes, mime_t: str, filename: str, caption: str) -> bool:
+        sent_text_replies.append(str(caption or ""))
+        try:
+            tg_send_chat_action(bot_token, chat_id, "upload_photo")
+            r = httpx.post(
+                _tg_api_url(bot_token, "sendPhoto"),
+                data={"chat_id": str(chat_id), "caption": wa_markdown_to_tg_html(caption)[:1024], "parse_mode": "HTML"},
+                files={"photo": (filename or "image.jpg", img_bytes_val, mime_t or "image/jpeg")},
+                timeout=30.0,
+            )
+            return r.status_code == 200
+        except Exception as pe:
+            logger.error(f"[TelegramAssistant] sendPhoto failed: {pe}")
+            return False
 
     def _tg_vcard(_gid: str, full_name: str, phone: str, email: Optional[str] = None, address: Optional[str] = None) -> bool:
         return tg_send_contact(bot_token, chat_id, full_name, phone, email=email, address=address)
@@ -1256,6 +1638,7 @@ async def handle_telegram_assistant_update(db: Session, update: dict) -> dict:
         "channel": "telegram",
         "send_text": _tg_text,
         "send_document": _tg_doc,
+        "send_image": _tg_image,
         "send_vcard": _tg_vcard,
     })
 
@@ -1312,14 +1695,16 @@ async def handle_telegram_assistant_update(db: Session, update: dict) -> dict:
                 ph = str(ct.get("phone_number") or "").strip()
                 message_type = "vcard"
                 body = f"BEGIN:VCARD\nVERSION:3.0\nFN:{fn}\nTEL;TYPE=CELL:{ph}\nEND:VCARD"
-            # 3. Voice note / audio
-            elif msg.get("voice") or msg.get("audio"):
-                v_obj = msg.get("voice") or msg.get("audio")
+            # 3. Voice note / audio / round video_note (Gemini transcribes video/mp4 audio natively too!)
+            elif msg.get("voice") or msg.get("audio") or msg.get("video_note"):
+                v_obj = msg.get("voice") or msg.get("audio") or msg.get("video_note")
                 fid = v_obj.get("file_id")
                 media_bytes, media_mime = await tg_download_file(bot_token, fid)
                 if not media_bytes:
                     tg_send_message(bot_token, chat_id, "⚠️ Nu am putut descărca mesajul vocal de pe Telegram. Încearcă din nou.")
                     return {"status": "error", "reason": "tg_voice_download_failed"}
+                if msg.get("video_note") and (not media_mime or "octet" in media_mime):
+                    media_mime = "video/mp4"
                 message_type = "ptt"
                 body = raw_text
             # 4. Photo / Screenshot (pick highest resolution)
@@ -1360,6 +1745,15 @@ async def handle_telegram_assistant_update(db: Session, update: dict) -> dict:
             override_media_bytes=media_bytes,
             override_media_mime=media_mime,
         )
+        # If admin sent a voice note on Telegram, also send a crisp studio Neural spoken reply for hands-free driving!
+        if incoming_is_voice and sent_text_replies:
+            try:
+                from app.api.admin_assistant import synthesize_speech_audio
+                audio_bin, media_t = await synthesize_speech_audio(sent_text_replies[-1], lang="ro")
+                if audio_bin:
+                    tg_send_audio_bytes(bot_token, chat_id, audio_bin, media_type=media_t)
+            except Exception as tts_err:
+                logger.debug(f"[TelegramAssistant] Optional voice reply skipped: {tts_err}")
         return res or {"status": "ignored"}
     finally:
         _ACTIVE_CHANNEL_TRANSPORT.reset(transport_token)

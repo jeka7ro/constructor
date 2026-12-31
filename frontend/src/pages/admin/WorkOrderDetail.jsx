@@ -10,7 +10,7 @@ import {
     ChevronLeft, ClipboardList, MapPin, User, Calendar, Clock,
     Package, Camera, Edit2, Timer, AlertCircle, AlertTriangle, FileText,
     Navigation, Send, Play, Ban, CheckCircle, CheckCircle2,
-    Circle, Users, Wrench, BarChart2, ExternalLink, Activity, Paperclip, ImageIcon, Download, Share2, Layers, X, Calculator, CalendarDays, Trash2, Link, RefreshCw, ChevronRight, XCircle, Building2, MessageSquare, EyeOff, Globe, Eye, Mail, Smile, Copy, Check, CheckCheck, ShieldCheck, Plus, Loader2, Truck
+    Circle, Users, Wrench, BarChart2, ExternalLink, Activity, Paperclip, ImageIcon, Download, Share2, Layers, X, Calculator, CalendarDays, Trash2, Link, RefreshCw, ChevronRight, XCircle, Building2, MessageSquare, EyeOff, Globe, Eye, Mail, Smile, Copy, Check, CheckCheck, ShieldCheck, Plus, Loader2, Truck, Sparkles, Mic, Square
 } from 'lucide-react'
 import PdfThumbnail from '../../components/PdfThumbnail'
 import DocumentPreviewModal from '../../components/DocumentPreviewModal'
@@ -1247,6 +1247,150 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
         };
     }, [id]);
 
+
+    // AI Client-Reply Assistant (voice/text in RO -> polished reply in client's language FR/NL/EN/DE)
+    const [aiDraftLoading, setAiDraftLoading] = useState(false)
+    const [aiDraftResult, setAiDraftResult] = useState(null)
+    const [isVoiceRecording, setIsVoiceRecording] = useState(false)
+    const [voiceSec, setVoiceSec] = useState(0)
+    const voiceRecorderRef = useRef(null)
+    const voiceStreamRef = useRef(null)
+    const voiceChunksRef = useRef([])
+    const voiceTimerRef = useRef(null)
+
+    const handleChatPasteFiles = (e) => {
+        const cd = e.clipboardData
+        if (!cd) return
+        const collected = []
+        if (cd.files && cd.files.length > 0) {
+            for (const f of Array.from(cd.files)) {
+                if (f) collected.push(f)
+            }
+        } else if (cd.items && cd.items.length > 0) {
+            for (const item of Array.from(cd.items)) {
+                if (item.kind === 'file') {
+                    const f = item.getAsFile()
+                    if (f) {
+                        const named = f.name ? f : new File([f], `clipboard_${Date.now()}.png`, { type: f.type || 'image/png' })
+                        collected.push(named)
+                    }
+                }
+            }
+        }
+        if (collected.length > 0) {
+            e.preventDefault()
+            setSelectedFiles((prev) => [...prev, ...collected])
+        }
+    }
+
+    const handleRequestAiDraft = async ({ instruction = '', audioBlob = null, audioMime = 'audio/webm' } = {}) => {
+        if (!id || aiDraftLoading) return
+        setAiDraftLoading(true)
+        setAiDraftResult(null)
+        try {
+            const fd = new FormData()
+            fd.append('work_order_id', String(id))
+            if (instruction && instruction.trim()) fd.append('instruction', instruction.trim())
+            const effLang = targetLang && targetLang !== 'none' ? targetLang : (wo?.client_language || 'fr')
+            fd.append('target_lang', String(effLang).slice(0, 2).toLowerCase())
+            if (audioBlob) {
+                const ext = audioMime.includes('mp4') ? 'm4a' : audioMime.includes('ogg') ? 'ogg' : 'webm'
+                fd.append('audio', audioBlob, `reply.${ext}`)
+            }
+            const res = await api.post('/admin/assistant/draft-client-reply', fd, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+                timeout: 45000,
+            })
+            if (res?.data) {
+                setAiDraftResult(res.data)
+            }
+        } catch (err) {
+            showToast(err?.response?.data?.detail || t('chat.ai_draft_error', "Erreur lors de la rédaction IA"), 'error')
+        } finally {
+            setAiDraftLoading(false)
+        }
+    }
+
+    const handleToggleVoiceAiReply = async () => {
+        if (isVoiceRecording) {
+            try { voiceRecorderRef.current?.stop() } catch {}
+            setIsVoiceRecording(false)
+            if (voiceTimerRef.current) clearInterval(voiceTimerRef.current)
+            return
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+            showToast(t('assistant.mic_unsupported', "Le microphone n'est pas disponible"), 'error')
+            return
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+            voiceStreamRef.current = stream
+            voiceChunksRef.current = []
+            const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
+            const mime = (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function')
+                ? (candidates.find((c) => MediaRecorder.isTypeSupported(c)) || '')
+                : ''
+            const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)
+            voiceRecorderRef.current = mr
+            mr.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data)
+            }
+            mr.onstop = () => {
+                stream.getTracks().forEach((tr) => tr.stop())
+                voiceStreamRef.current = null
+                const finalMime = mr.mimeType || mime || 'audio/webm'
+                const blob = new Blob(voiceChunksRef.current, { type: finalMime })
+                voiceChunksRef.current = []
+                setVoiceSec(0)
+                if (blob.size > 500) {
+                    handleRequestAiDraft({ audioBlob: blob, audioMime: finalMime })
+                }
+            }
+            mr.start()
+            setIsVoiceRecording(true)
+            setVoiceSec(0)
+            voiceTimerRef.current = setInterval(() => setVoiceSec((s) => s + 1), 1000)
+        } catch {
+            showToast(t('assistant.mic_denied', "Autorisez l'accès au microphone"), 'error')
+        }
+    }
+
+    const handleCancelVoiceAiReply = () => {
+        if (voiceTimerRef.current) clearInterval(voiceTimerRef.current)
+        if (voiceRecorderRef.current) {
+            voiceRecorderRef.current.onstop = null
+            try { voiceRecorderRef.current.stop() } catch {}
+        }
+        if (voiceStreamRef.current) {
+            voiceStreamRef.current.getTracks().forEach((tr) => tr.stop())
+            voiceStreamRef.current = null
+        }
+        voiceChunksRef.current = []
+        setIsVoiceRecording(false)
+        setVoiceSec(0)
+    }
+
+    const handleSendAiSuggestedReply = async (replyClientText, replyRoText = '') => {
+        if (!replyClientText?.trim() || sendingMessage) return
+        setSendingMessage(true)
+        try {
+            const payload = {
+                message: replyClientText.trim(),
+                target_lang: 'none',
+                translations: replyRoText?.trim() ? { ro: replyRoText.trim() } : undefined,
+                attachments: [],
+            }
+            const res = await api.post(`/admin/work-orders/${id}/messages`, payload)
+            setMessages((prev) => [...prev, res.data])
+            setAiDraftResult(null)
+            setChatMessage('')
+            showToast(t('chat.ai_sent_ok', 'Réponse envoyée au client'), 'success')
+        } catch {
+            showToast(t('chat.error_sending', "Erreur lors de l'envoi du message."), 'error')
+        } finally {
+            setSendingMessage(false)
+        }
+    }
 
     const handleSendMessage = async () => {
         if ((!chatMessage.trim() && selectedFiles.length === 0) || sendingMessage || isUploadingFiles) return;
@@ -3643,8 +3787,151 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                 }} 
                                 className="w-full flex flex-col gap-2"
                             >
+                                {(aiDraftLoading || aiDraftResult) && (
+                                    <div className="rounded-[14px] bg-[#F6F6F8] dark:bg-[#242426] border border-[color:var(--tenant-accent-border)] p-3 space-y-2.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="flex items-center gap-1.5 text-[12px] font-bold text-[color:var(--tenant-accent)]">
+                                                {aiDraftLoading ? (
+                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                ) : (
+                                                    <Sparkles className="w-3.5 h-3.5" />
+                                                )}
+                                                <span>
+                                                    {aiDraftLoading
+                                                        ? t('chat.ai_drafting', "L'IA rédige la réponse dans la langue du client...")
+                                                        : t('chat.ai_preview_title', 'Réponse IA proposée')}
+                                                    {aiDraftResult?.target_lang ? ` (${String(aiDraftResult.target_lang).toUpperCase()})` : ''}
+                                                </span>
+                                            </div>
+                                            {!aiDraftLoading && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setAiDraftResult(null)}
+                                                    className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                                                >
+                                                    <X className="w-3.5 h-3.5" />
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {aiDraftResult?.mode === 'draft' && aiDraftResult.reply_client ? (
+                                            <div className="space-y-2">
+                                                {aiDraftResult.transcript && (
+                                                    <p className="text-[11.5px] text-slate-500 dark:text-slate-400 italic">
+                                                        « {aiDraftResult.transcript} »
+                                                    </p>
+                                                )}
+                                                <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-slate-200/80 dark:border-white/10 p-2.5 space-y-1.5">
+                                                    <p className="text-[13.5px] font-semibold text-slate-900 dark:text-white whitespace-pre-wrap">
+                                                        {aiDraftResult.reply_client}
+                                                    </p>
+                                                    {aiDraftResult.reply_ro && (
+                                                        <p className="text-[12px] text-slate-500 dark:text-slate-400 border-t border-slate-200/70 dark:border-white/10 pt-1.5">
+                                                            RO: {aiDraftResult.reply_ro}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        disabled={sendingMessage}
+                                                        onClick={() => handleSendAiSuggestedReply(aiDraftResult.reply_client, aiDraftResult.reply_ro)}
+                                                        className="h-9 px-3.5 rounded-xl text-[12.5px] font-bold bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer disabled:opacity-50"
+                                                    >
+                                                        <Send className="w-3.5 h-3.5" />
+                                                        <span>{t('chat.ai_send_to_client', 'Envoyer au client')}</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setChatMessage(aiDraftResult.reply_client)
+                                                            setTargetLang('none')
+                                                            setAiDraftResult(null)
+                                                        }}
+                                                        className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-white dark:bg-[#1C1C1E] text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/10 hover:border-[color:var(--tenant-accent)] cursor-pointer"
+                                                    >
+                                                        {t('common.edit', 'Modifier')}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ) : aiDraftResult?.mode === 'suggestions' && Array.isArray(aiDraftResult.suggestions) ? (
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                                {aiDraftResult.suggestions.map((sg, sIdx) => (
+                                                    <div key={sIdx} className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-slate-200/80 dark:border-white/10 p-2.5 flex flex-col justify-between gap-2">
+                                                        <div className="space-y-1">
+                                                            {sg.label_ro && (
+                                                                <div className="text-[11px] font-extrabold uppercase tracking-wide text-[color:var(--tenant-accent)]">
+                                                                    {sg.label_ro}
+                                                                </div>
+                                                            )}
+                                                            <p className="text-[13px] font-medium text-slate-900 dark:text-white whitespace-pre-wrap">
+                                                                {sg.reply_client}
+                                                            </p>
+                                                            {sg.reply_ro && (
+                                                                <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+                                                                    RO: {sg.reply_ro}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                        <div className="flex items-center gap-1.5 pt-1">
+                                                            <button
+                                                                type="button"
+                                                                disabled={sendingMessage}
+                                                                onClick={() => handleSendAiSuggestedReply(sg.reply_client, sg.reply_ro)}
+                                                                className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer disabled:opacity-50"
+                                                            >
+                                                                <Send className="w-3.5 h-3.5" />
+                                                                <span>{t('common.send', 'Envoyer')}</span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setChatMessage(sg.reply_client)
+                                                                    setTargetLang('none')
+                                                                    setAiDraftResult(null)
+                                                                }}
+                                                                className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[#F6F6F8] dark:bg-[#2C2C2E] text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/10 cursor-pointer"
+                                                            >
+                                                                {t('common.edit', 'Modifier')}
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : null}
+                                    </div>
+                                )}
+
+                                {isVoiceRecording && (
+                                    <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-[12px] bg-rose-500/10 border border-rose-500/30">
+                                        <div className="flex items-center gap-2">
+                                            <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                                            <span className="text-[13px] font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                                                {t('chat.ai_recording_ro', 'Dictez en roumain')} · 0:{String(voiceSec).padStart(2, '0')}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={handleCancelVoiceAiReply}
+                                                className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-white dark:bg-[#1C1C1E] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                            >
+                                                {t('common.cancel', 'Annuler')}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleToggleVoiceAiReply}
+                                                className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] inline-flex items-center gap-1.5 cursor-pointer"
+                                            >
+                                                <Square className="w-3.5 h-3.5 fill-current" />
+                                                <span>{t('chat.ai_prepare_reply', 'Préparer')}</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
                                 {selectedFiles.length > 0 && (
-                                    <div className="flex flex-wrap gap-2 mb-2 p-2 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700">
+                                    <div className="flex flex-wrap gap-2 mb-1 p-2 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700">
                                         {selectedFiles.map((f, i) => (
                                             <div key={i} className="flex items-center gap-2 bg-white dark:bg-slate-800 px-2 py-1 rounded shadow-sm text-xs border border-slate-200 dark:border-slate-700">
                                                 <span className="truncate max-w-[150px] text-slate-700 dark:text-slate-300">{f.name}</span>
@@ -3662,7 +3949,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                         multiple
                                         className="hidden"
                                         ref={chatFileInputRef}
-                                        accept="image/*,application/pdf"
+                                        accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                                         onChange={e => {
                                             if (e.target.files) {
                                                 setSelectedFiles(prev => [...prev, ...Array.from(e.target.files)])
@@ -3673,10 +3960,10 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                     <button
                                         type="button"
                                         onClick={() => chatFileInputRef.current?.click()}
-                                        className="p-2 text-slate-400 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors shrink-0"
+                                        className="w-10 h-10 flex items-center justify-center text-slate-500 hover:text-[color:var(--tenant-accent)] bg-[#F2F2F4] hover:bg-slate-200/70 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C] rounded-[12px] transition-colors shrink-0 cursor-pointer"
                                         title={t('chat.add_attachment', 'Ajouter une pièce jointe')}
                                     >
-                                        <Paperclip className="w-5 h-5" />
+                                        <Paperclip className="w-4 h-4" />
                                     </button>
                                     
                                     <input
@@ -3685,13 +3972,14 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                         value={chatMessage}
                                         onChange={e => setChatMessage(e.target.value)}
                                         onKeyDown={e => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
+                                        onPaste={handleChatPasteFiles}
                                         placeholder={t('admin.type_message', 'Tapez votre message...')}
-                                        className="flex-1 min-w-[100px] bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl px-3 md:px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-white"
+                                        className="flex-1 min-w-0 h-10 bg-[#F2F2F4] dark:bg-[#2C2C2E] border border-slate-200/90 dark:border-white/10 rounded-[12px] px-3.5 text-sm font-medium text-slate-900 dark:text-white focus:bg-white dark:focus:bg-[#1C1C1E] focus:outline-none focus:border-[color:var(--tenant-accent)]"
                                     />
                                     <select 
                                         value={targetLang}
                                         onChange={e => setTargetLang(e.target.value)}
-                                        className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-sm text-slate-700 dark:text-slate-200 outline-none"
+                                        className="h-10 bg-[#F2F2F4] dark:bg-[#2C2C2E] border border-slate-200/90 dark:border-white/10 rounded-[12px] px-2.5 text-[13px] font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-[color:var(--tenant-accent)] cursor-pointer shrink-0"
                                         title={t('chat.select_language', 'Langue de traduction')}
                                     >
                                         <option value="none">{t('chat.no_translation', 'Sans trad.')}</option>
@@ -3701,9 +3989,35 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
                                     </select>
 
                                     <button
+                                        type="button"
+                                        disabled={aiDraftLoading || isVoiceRecording}
+                                        onClick={() => handleRequestAiDraft({ instruction: chatMessage })}
+                                        aria-label={t('chat.ai_suggest_btn', 'Suggérer une réponse IA')}
+                                        title={t('chat.ai_suggest_btn', 'Suggérer / rédiger une réponse IA dans la langue du client')}
+                                        className="w-10 h-10 flex items-center justify-center text-[color:var(--tenant-accent)] bg-[color:var(--tenant-accent-subtle)] hover:opacity-85 border border-[color:var(--tenant-accent-border)] rounded-[12px] transition-all shrink-0 cursor-pointer disabled:opacity-45"
+                                    >
+                                        {aiDraftLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        disabled={aiDraftLoading}
+                                        onClick={handleToggleVoiceAiReply}
+                                        aria-label={t('chat.ai_voice_btn', 'Dicter la réponse au micro')}
+                                        title={t('chat.ai_voice_btn', 'Dicter en roumain — l’IA traduit dans la langue du client')}
+                                        className={`w-10 h-10 flex items-center justify-center rounded-[12px] transition-all shrink-0 cursor-pointer disabled:opacity-45 ${
+                                            isVoiceRecording
+                                                ? 'bg-rose-600 text-white animate-pulse'
+                                                : 'text-slate-600 dark:text-slate-200 bg-[#F2F2F4] hover:bg-slate-200/70 dark:bg-[#2C2C2E] dark:hover:bg-[#3A3A3C]'
+                                        }`}
+                                    >
+                                        <Mic className="w-4 h-4" />
+                                    </button>
+
+                                    <button
                                         type="submit"
                                         disabled={(!chatMessage.trim() && selectedFiles.length === 0) || sendingMessage || isUploadingFiles}
-                                        className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl px-4 py-2 flex items-center justify-center transition-colors shadow-sm"
+                                        className="h-10 px-4 bg-[color:var(--tenant-accent)] hover:bg-[color:var(--tenant-accent-hover)] disabled:opacity-45 text-[color:var(--tenant-accent-fg)] rounded-[12px] flex items-center justify-center transition-all shadow-xs cursor-pointer shrink-0"
                                     >
                                         {sendingMessage || isUploadingFiles ? (
                                             <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>

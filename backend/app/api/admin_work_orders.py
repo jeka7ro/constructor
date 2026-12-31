@@ -4007,7 +4007,37 @@ def post_work_order_message(
 
     db.commit()
     db.refresh(msg)
-    
+
+    # Mirror admin reply to dedicated "Chat - Davide Chape" WhatsApp group so all admins see the client was answered
+    try:
+        import threading
+        from app.services.whatsapp_service import send_admin_reply_log_whatsapp
+        _mir_client = getattr(wo, "client_name", None) or (wo.client.name if getattr(wo, "client", None) else "Client")
+        _mir_admin = current_admin.full_name or "Admin"
+        _mir_qno = getattr(wo, "quote_number", None)
+        _mir_wid = wo.id
+        _mir_ro = (translations or {}).get("ro") if isinstance(translations, dict) else None
+        _mir_text = (text_to_send if client_phone and "text_to_send" in locals() and text_to_send else (payload.message or "")).strip()
+        if not _mir_text and payload.attachments:
+            _mir_text = f"📎 {len(payload.attachments)} fișier(e) atașate"
+        if _mir_text:
+            threading.Thread(
+                target=send_admin_reply_log_whatsapp,
+                kwargs={
+                    "client_name": _mir_client,
+                    "admin_name": _mir_admin,
+                    "sent_text": _mir_text,
+                    "quote_number": _mir_qno,
+                    "wo_id": _mir_wid,
+                    "translated_ro": _mir_ro,
+                    "whatsapp_sent": bool(whatsapp_sent),
+                    "email_sent": bool(email_sent),
+                },
+                daemon=True,
+            ).start()
+    except Exception as _mir_err:
+        logger.warning(f"Failed starting Chat WhatsApp group mirror thread: {_mir_err}")
+
     return {
         "id": msg.id,
         "sender": msg.sender,
@@ -4173,8 +4203,12 @@ def put_work_order_message(
         raise HTTPException(status_code=403, detail="Cannot edit client messages")
 
     msg.message = payload.message
-    
-    translations = payload.translations or {}
+
+    existing_meta = {
+        k: v for k, v in (msg.translations or {}).items()
+        if isinstance(msg.translations, dict) and str(k).startswith("_")
+    }
+    translations = {**existing_meta, **(payload.translations or {})}
     try:
         from app.services.translation_service import translate_text
         langs_to_translate = {'fr', 'nl', 'en'}

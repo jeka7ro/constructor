@@ -147,7 +147,8 @@ def format_date_schedule_smart_ro(
         lines = [header, f"📊 *{len(jobs)} lucrări* · *{tot_m2:g} m²* · *{tot_t:g} T nisip*", ""]
         for idx, j in enumerate(jobs, 1):
             sand_part = f" ({j['sand_tons']:g} T)" if j["sand_tons"] > 0 else ""
-            lines.append(f"{idx}. *{j['client_name']}* — {j['address']} ({j['start_time']})")
+            q_tag = f" (*{j['quote_number']}*)" if j.get("quote_number") else ""
+            lines.append(f"{idx}. *{j['client_name']}*{q_tag} — {j['address']} ({j['start_time']})")
             lines.append(f"   📐 {j['desc']}{sand_part}")
         return "\n".join(lines)
 
@@ -171,7 +172,8 @@ def format_date_schedule_smart_ro(
     ]
     for idx, j in enumerate(jobs, 1):
         sand_part = f" ({j['sand_tons']:g} T)" if j["sand_tons"] > 0 else ""
-        lines.append(f"{idx}. *{j['client_name']}* — {j['address']} ({j['start_time']})")
+        q_tag = f" (*{j['quote_number']}*)" if j.get("quote_number") else ""
+        lines.append(f"{idx}. *{j['client_name']}*{q_tag} — {j['address']} ({j['start_time']})")
         lines.append(f"   📐 {j['desc']}{sand_part} · 👷 {j['team_name']}")
 
     overloads = date_plan.get("grue_overloads") or []
@@ -1067,7 +1069,8 @@ def format_optimal_route_ro(route_plan: dict, admin_name: str) -> str:
         for it in grp["items"]:
             km_s = f" · ~{it['leg_km']:g} km" if it.get("leg_km") is not None else ""
             m2_s = f" · {it['m2']:g} m²" if it["m2"] > 0 else ""
-            lines.append(f"{it['pos']}. *{it['suggested_time']}* — *{it['client_name']}* ({it['address']}{km_s}{m2_s})")
+            q_tag = f" ({it['quote_number']})" if it.get("quote_number") else ""
+            lines.append(f"{it['pos']}. *{it['suggested_time']}* — *{it['client_name']}*{q_tag} ({it['address']}{km_s}{m2_s})")
         lines.append("")
 
     lines.append("👉 Spune *„Aranjează-le așa”* sau *„OK”* dacă vrei să actualizez orele exact în această ordine în Planning.")
