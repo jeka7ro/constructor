@@ -1468,7 +1468,8 @@
         "notifications": "Notifications",
         "see_all_messages": "Vezi toate mesajele",
         "address_update_error": "Erreur lors de la mise à jour de l’adresse.",
-        "error_reacting": "Erreur lors de la réaction."
+        "error_reacting": "Erreur lors de la réaction.",
+        "change_avatar": "Changer la photo de profil"
     },
     "users_modal": {
         "role_required": "Sélectionnez un rôle.",
@@ -4187,7 +4188,10 @@
         "cancel_alert_title": "Demande d’annulation de chantier",
         "grue_alert_title": "Renfort Grue nécessaire (sable)",
         "grue_badge": "Grue nécessaire",
-        "bremat_alert_title": "Écart Bremat / surface déclarée"
+        "bremat_alert_title": "Écart Bremat / surface déclarée",
+        "ai_title": "Assistant IA",
+        "ai_subtitle": "Briefing, devis & planning",
+        "ai_briefing": "Briefing"
     },
     "peppol": {
         "tab_label": "Peppol / e-Facture",
@@ -4551,6 +4555,10 @@
         "qw_need_surface": "Indiquez au moins une surface (m²)",
         "car_tap_start": "Démarrer la voix et parler",
         "copy_iphone_shortcut": "Lien Raccourci iPhone",
-        "shortcut_copied": "Lien raccourci iPhone copié !"
+        "shortcut_copied": "Lien raccourci iPhone copié !",
+        "qp_briefing": "Briefing du jour",
+        "qp_briefing_sub": "Chantiers, Grue, gel, devis & messages",
+        "act_open_chats": "Chat Clients",
+        "act_open_quotes": "Ouvrir les devis"
     }
 }

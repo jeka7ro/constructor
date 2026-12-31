@@ -1077,6 +1077,200 @@ def format_optimal_route_ro(route_plan: dict, admin_name: str) -> str:
     return "\n".join(lines)
 
 
+def handle_daily_briefing(
+    db: Session,
+    org_id: str,
+    target_date_str: Optional[str],
+    admin_name: str,
+) -> str:
+    """
+    One-tap comprehensive operational briefing for Davide Chape Belgium:
+      - Scheduled sites, total m² & sand tonnage, free teams, Grue overload alerts
+      - Live Belgian frost/rain alert (< 3°C) via Open-Meteo for the day's sites (or Gooik HQ)
+      - Pending & unread quotes count
+      - Unread client chat messages waiting for an admin reply
+      - Vehicles with documents expiring within 30 days
+    """
+    import httpx
+    from app.models import WorkOrderMessage, Vehicle
+    from app.services.voice_quote_service import get_date_planning_summary
+
+    today = get_local_today()
+    target_d = today
+    if target_date_str and re.match(r"^\d{4}-\d{2}-\d{2}$", str(target_date_str)):
+        try:
+            target_d = date.fromisoformat(str(target_date_str))
+        except ValueError:
+            pass
+
+    dp = get_date_planning_summary(db, org_id, target_d.isoformat()) or {
+        "date": target_d.isoformat(),
+        "date_display": target_d.strftime("%d.%m.%Y"),
+        "weekday_ro": WEEKDAYS_RO[target_d.weekday()],
+        "jobs_count": 0,
+        "total_m2": 0.0,
+        "total_sand_tons": 0.0,
+        "jobs": [],
+        "grue_overloads": [],
+    }
+    jobs = dp.get("jobs") or []
+    all_chape_teams = _get_non_grue_active_teams(db, org_id)
+    booked_lower = {
+        str(j.get("team_name") or "").lower()
+        for j in jobs
+        if j.get("team_name") and j.get("team_name") != "Neatribuită"
+    }
+    free_names = [
+        re.sub(r"^echip[aă]\s*", "", t.name, flags=re.IGNORECASE).strip()
+        for t, _ in all_chape_teams
+        if t.name.lower() not in booked_lower
+    ]
+
+    lines = [
+        f"📋 *Briefing operațional — {dp['date_display']} ({dp['weekday_ro']})*",
+        "",
+    ]
+
+    # 1. Planning & Logistics
+    if dp["jobs_count"] == 0:
+        free_s = f" · 🟢 Libere: {', '.join(free_names)}" if free_names else ""
+        lines.append(f"📅 *Planning:* Zi liberă (0 lucrări planificate){free_s}")
+    else:
+        lines.append(
+            f"📅 *Planning:* *{dp['jobs_count']} lucrări* · *{dp['total_m2']:g} m²* · *{dp['total_sand_tons']:g} T nisip*"
+        )
+        for idx, j in enumerate(jobs[:6], 1):
+            q_tag = f" ({j['quote_number']})" if j.get("quote_number") else ""
+            lines.append(f"   {idx}. *{j['client_name']}*{q_tag} — {j['address']} ({j['start_time']}) · {j['team_name']}")
+        if len(jobs) > 6:
+            lines.append(f"   _...și încă {len(jobs) - 6} lucrări_")
+        if free_names:
+            lines.append(f"   🟢 *Echipe libere:* {', '.join(free_names)}")
+        else:
+            lines.append("   🔴 *Toate echipele sunt ocupate*")
+
+    overloads = dp.get("grue_overloads") or []
+    if overloads:
+        for ov in overloads:
+            lines.append(
+                f"⚠️ *Alerte Grue:* {ov['team_name']} ({ov['load_tons']:g} T / {ov['capacity_tons']:g} T · +{ov['deficit_tons']:g} T)"
+            )
+
+    # 2. Live Weather & Frost Risk (< 3°C)
+    wx_lat, wx_lng, wx_lbl = 50.793, 4.115, "Gooik / Belgia"
+    try:
+        if jobs:
+            first_wo = db.query(WorkOrder).filter(
+                WorkOrder.organization_id == org_id,
+                WorkOrder.start_date == target_d,
+                WorkOrder.site_latitude.isnot(None),
+                WorkOrder.site_longitude.isnot(None),
+            ).first()
+            if first_wo:
+                wx_lat = float(first_wo.site_latitude)
+                wx_lng = float(first_wo.site_longitude)
+                addr_s = re.sub(r",\s*(Belgi[eë]|Belgique|Belgium)\s*$", "", str(first_wo.site_address or ""), flags=re.IGNORECASE).strip()
+                if addr_s:
+                    wx_lbl = addr_s[:42]
+        delta_days = (target_d - today).days
+        if 0 <= delta_days <= 12:
+            r_wx = httpx.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": wx_lat,
+                    "longitude": wx_lng,
+                    "daily": "weathercode,temperature_2m_min,temperature_2m_max,precipitation_sum",
+                    "timezone": "Europe/Brussels",
+                    "start_date": target_d.isoformat(),
+                    "end_date": target_d.isoformat(),
+                },
+                timeout=4.5,
+            )
+            if r_wx.status_code == 200:
+                d_wx = (r_wx.json().get("daily") or {})
+                tmin = (d_wx.get("temperature_2m_min") or [None])[0]
+                tmax = (d_wx.get("temperature_2m_max") or [None])[0]
+                rain = (d_wx.get("precipitation_sum") or [0])[0] or 0
+                wcode = (d_wx.get("weathercode") or [0])[0]
+                icon_w, desc_w = _wmo_weather_ro(int(wcode or 0))
+                if tmin is not None and tmax is not None:
+                    frost_tag = " · ❄️ *RISC ÎNGHEȚ (<3°C)!*" if float(tmin) < 3.0 else ""
+                    rain_tag = f" · 🌧️ {float(rain):.1f} mm" if float(rain) >= 1.0 else ""
+                    lines.append(
+                        f"{icon_w} *Meteo ({wx_lbl}):* {float(tmin):.0f}°C … {float(tmax):.0f}°C ({desc_w}){rain_tag}{frost_tag}"
+                    )
+    except Exception:
+        pass
+
+    # 3. Pending & Unread Quotes
+    try:
+        pending_wos = db.query(WorkOrder).filter(
+            WorkOrder.organization_id == org_id,
+            WorkOrder.is_quote == True,
+            WorkOrder.status.in_(["draft", "pending", "confirmed"]),
+        ).all()
+        total_pending = len(pending_wos)
+        unread_pending = sum(1 for w in pending_wos if not getattr(w, "is_read", True))
+        unread_part = f" (*{unread_pending} necitite*)" if unread_pending > 0 else ""
+        lines.append(f"📄 *Devize în așteptare:* *{total_pending}*{unread_part}")
+    except Exception:
+        pass
+
+    # 4. Unread Client Chat Messages
+    try:
+        unread_msgs = (
+            db.query(WorkOrderMessage, WorkOrder)
+            .join(WorkOrder, WorkOrderMessage.work_order_id == WorkOrder.id)
+            .filter(
+                WorkOrder.organization_id == org_id,
+                WorkOrderMessage.sender == "client",
+                WorkOrderMessage.is_read == False,
+                WorkOrderMessage.message != "[reaction]",
+            )
+            .order_by(WorkOrderMessage.created_at.desc())
+            .limit(20)
+            .all()
+        )
+        if unread_msgs:
+            client_names = []
+            for _m, w in unread_msgs:
+                cn = (w.client_name or "Client").strip()
+                if cn and cn not in client_names:
+                    client_names.append(cn)
+            names_s = f" ({', '.join(client_names[:3])}{'…' if len(client_names) > 3 else ''})" if client_names else ""
+            lines.append(f"💬 *Mesaje clienți necitite:* *{len(unread_msgs)}*{names_s}")
+        else:
+            lines.append("💬 *Mesaje clienți necitite:* 0")
+    except Exception:
+        pass
+
+    # 5. Fleet Expiring Documents (next 30 days)
+    try:
+        horizon = today + timedelta(days=30)
+        vehs = db.query(Vehicle).filter(Vehicle.organization_id == org_id).all()
+        exp_items = []
+        doc_fields = [
+            ("itp_expiry", "ITP"),
+            ("insurance_expiry", "Asigurare"),
+            ("rca_expiry", "RCA"),
+            ("tachograph_expiry", "Tahograf"),
+        ]
+        for v in vehs:
+            plate = getattr(v, "license_plate", None) or getattr(v, "name", None) or "Vehicul"
+            for attr, lbl in doc_fields:
+                dt_val = getattr(v, attr, None)
+                if dt_val:
+                    d_only = dt_val.date() if hasattr(dt_val, "date") else dt_val
+                    if isinstance(d_only, date) and d_only <= horizon:
+                        exp_items.append(f"{plate} ({lbl} {d_only.strftime('%d.%m')})")
+        if exp_items:
+            lines.append(f"🚛 *Documente auto expiră/expirate:* {', '.join(exp_items[:3])}")
+    except Exception:
+        pass
+
+    return "\n".join(lines)
+
+
 def format_help_message_ro(admin_name: str) -> str:
     greet = get_time_greeting_ro()
     return (

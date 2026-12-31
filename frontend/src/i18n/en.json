@@ -1392,7 +1392,8 @@
         "notifications": "Notifications",
         "see_all_messages": "Vezi toate mesajele",
         "address_update_error": "Error updating address.",
-        "error_reacting": "Error sending reaction."
+        "error_reacting": "Error sending reaction.",
+        "change_avatar": "Change profile photo"
     },
     "users_modal": {
         "role_required": "Please select a role.",
@@ -4086,7 +4087,10 @@
         "cancel_alert_title": "Job cancellation request",
         "grue_alert_title": "Crane supplement needed (sand)",
         "grue_badge": "Crane needed",
-        "bremat_alert_title": "Bremat / reported area mismatch"
+        "bremat_alert_title": "Bremat / reported area mismatch",
+        "ai_title": "AI Assistant",
+        "ai_subtitle": "Briefing, quotes & planning",
+        "ai_briefing": "Briefing"
     },
     "peppol": {
         "tab_label": "Peppol / e-Invoice",
@@ -4450,6 +4454,10 @@
         "qw_need_surface": "Enter at least one surface (m²)",
         "car_tap_start": "Start voice & speak",
         "copy_iphone_shortcut": "iPhone Shortcut Link",
-        "shortcut_copied": "iPhone Action Button link copied!"
+        "shortcut_copied": "iPhone Action Button link copied!",
+        "qp_briefing": "Daily briefing",
+        "qp_briefing_sub": "Sites, crane, frost, quotes & messages",
+        "act_open_chats": "Client Chat",
+        "act_open_quotes": "Open Quotes"
     }
 }

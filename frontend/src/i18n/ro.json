@@ -1436,7 +1436,8 @@
         "notifications": "Notifications",
         "see_all_messages": "Vezi toate mesajele",
         "address_update_error": "Eroare la actualizarea adresei.",
-        "error_reacting": "Eroare la trimiterea reacției."
+        "error_reacting": "Eroare la trimiterea reacției.",
+        "change_avatar": "Schimbă poza de profil"
     },
     "users_modal": {
         "role_required": "Selectează un rol.",
@@ -4160,7 +4161,10 @@
         "cancel_alert_title": "Cerere de anulare lucrare",
         "grue_alert_title": "Necesar suplimentare Grue (nisip)",
         "grue_badge": "Grue necesar",
-        "bremat_alert_title": "Diferență Bremat / suprafață raportată"
+        "bremat_alert_title": "Diferență Bremat / suprafață raportată",
+        "ai_title": "Asistent AI",
+        "ai_subtitle": "Briefing, devize & planning",
+        "ai_briefing": "Briefing"
     },
     "peppol": {
         "tab_label": "Peppol / e-Factură",
@@ -4524,6 +4528,10 @@
         "qw_need_surface": "Introdu cel puțin o suprafață (m²)",
         "car_tap_start": "Pornește vocea și vorbește",
         "copy_iphone_shortcut": "Link Shortcut iPhone",
-        "shortcut_copied": "Link-ul pentru iPhone Action Button a fost copiat!"
+        "shortcut_copied": "Link-ul pentru iPhone Action Button a fost copiat!",
+        "qp_briefing": "Briefing azi",
+        "qp_briefing_sub": "Șantiere, Grue, îngheț, devize & mesaje",
+        "act_open_chats": "Chat Clienți",
+        "act_open_quotes": "Deschide Devize"
     }
 }

@@ -1391,7 +1391,8 @@
         "notifications": "Notifications",
         "see_all_messages": "Vezi toate mesajele",
         "address_update_error": "Fehler beim Aktualisieren der Adresse.",
-        "error_reacting": "Fehler beim Senden der Reaktion."
+        "error_reacting": "Fehler beim Senden der Reaktion.",
+        "change_avatar": "Profilfoto ändern"
     },
     "users_modal": {
         "role_required": "Bitte wählen Sie eine Rolle.",
@@ -3982,7 +3983,10 @@
         "cancel_alert_title": "Stornierungsanfrage",
         "grue_alert_title": "Kran-Nachlieferung nötig (Sand)",
         "grue_badge": "Kran nötig",
-        "bremat_alert_title": "Abweichung Bremat / gemeldete Fläche"
+        "bremat_alert_title": "Abweichung Bremat / gemeldete Fläche",
+        "ai_title": "KI-Assistent",
+        "ai_subtitle": "Briefing, Angebote & Planung",
+        "ai_briefing": "Briefing"
     },
     "peppol": {
         "tab_label": "Peppol / E-Rechnung",
@@ -4364,6 +4368,10 @@
         "qw_need_surface": "Mindestens eine Fläche (m²) eingeben",
         "car_tap_start": "Stimme starten & sprechen",
         "copy_iphone_shortcut": "iPhone-Kurzbefehl-Link",
-        "shortcut_copied": "iPhone-Kurzbefehl-Link kopiert!"
+        "shortcut_copied": "iPhone-Kurzbefehl-Link kopiert!",
+        "qp_briefing": "Tagesbriefing",
+        "qp_briefing_sub": "Baustellen, Kran, Frost, Angebote & Chat",
+        "act_open_chats": "Kundenchat",
+        "act_open_quotes": "Angebote öffnen"
     }
 }

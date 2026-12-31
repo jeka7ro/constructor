@@ -12,6 +12,7 @@ import {
     X,
     Check,
     AlertTriangle,
+    Mic,
 } from 'lucide-react'
 import api from '../lib/api'
 import { getAlertCopy } from './HeaderWeatherPopover'
@@ -770,6 +771,7 @@ export default function HeaderDynamicIsland({
                     if (isOpen) {
                         closePopover()
                     } else {
+                        setActiveSectionTab(summary.todayJobsCount === 0 && summary.pendingQuotesTotal > 0 ? 'quotes' : 'today')
                         triggerLaunchPulse()
                         setIsOpen(true)
                         void fetchIslandData()
@@ -791,7 +793,7 @@ export default function HeaderDynamicIsland({
                             : 'transform 520ms cubic-bezier(0.22, 1.24, 0.36, 1), padding 460ms cubic-bezier(0.22, 1, 0.36, 1), background-color 280ms ease, border-color 280ms ease, box-shadow 280ms ease',
                 }}
                 className={`relative z-20 h-8 md:h-[34px] min-w-8 md:min-w-[34px] ${
-                    showExpandedText ? 'px-2.5 md:px-3.5' : 'px-2 md:px-[9px]'
+                    showExpandedText ? 'px-2.5 md:px-3.5' : 'w-8 md:w-[34px] px-0'
                 } rounded-full bg-white hover:bg-slate-50/95 dark:bg-[#1C1C1E] dark:hover:bg-[#242426] border border-slate-200/90 dark:border-white/15 text-slate-900 dark:text-white inline-flex items-center justify-center cursor-pointer overflow-hidden shadow-[0_4px_14px_rgba(15,23,42,0.16),0_1px_2px_rgba(15,23,42,0.08)] ${
                     isAlertVisible ? 'ring-2 ring-emerald-400/70' : isOpen ? 'ring-2 ring-white/50' : ''
                 }`}
@@ -806,11 +808,11 @@ export default function HeaderDynamicIsland({
                     </div>
                 </div>
 
-                {/* Always-visible Bell Icon (the resting icon state) */}
-                <span className="relative flex items-center justify-center shrink-0">
-                    <Bell className="w-4 h-4 text-slate-700 dark:text-slate-200 shrink-0" strokeWidth={2} />
+                {/* Always-visible Bell Icon (mathematically centered inside circular capsule) */}
+                <span className="relative w-4 h-4 flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4 text-slate-700 dark:text-slate-200 shrink-0 block" strokeWidth={2} />
                     {(totalBadgeCount > 0 || isAlertVisible) && (
-                        <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#1C1C1E]" />
+                        <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-rose-500 ring-[1.5px] ring-white dark:ring-[#1C1C1E]" />
                     )}
                 </span>
             </button>
@@ -1108,7 +1110,7 @@ export default function HeaderDynamicIsland({
                 )}
 
                 {/* 1. Unified Apple Inset Grouped Summary Strip */}
-                <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-700 rounded-[14px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] mb-3.5 overflow-hidden">
+                <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-700 rounded-[14px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] mb-3 overflow-hidden">
                     <div
                         onClick={() => { closePopover(); navigate('/admin/planning') }}
                         className="px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-white/[0.06] cursor-pointer transition-colors"
@@ -1162,6 +1164,63 @@ export default function HeaderDynamicIsland({
                         <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 truncate">
                             {t('dynamic_island.quotes_title', 'Nouveaux devis')}
                         </div>
+                    </div>
+                </div>
+
+                {/* 1b. Davide Chape AI Quick Launch Bar (1-tap Briefing + Instant Voice Mode) */}
+                <div className="mb-3.5 rounded-[14px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] px-3 py-2 flex items-center justify-between gap-2">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            closePopover()
+                            navigate('/admin/assistant')
+                        }}
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+                    >
+                        <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-black/10 dark:ring-white/15 shrink-0">
+                            <img
+                                src="/davide_ai_assistant.svg"
+                                alt="Davide Chape AI"
+                                className="w-full h-full object-cover block"
+                            />
+                        </div>
+                        <div className="min-w-0">
+                            <div className="text-[12.5px] font-extrabold text-slate-950 dark:text-white leading-tight truncate group-hover:text-[color:var(--tenant-bg)] transition-colors">
+                                {t('dynamic_island.ai_title', 'Assistant IA')}
+                            </div>
+                            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                                {t('dynamic_island.ai_subtitle', 'Briefing, devis & planning')}
+                            </div>
+                        </div>
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                closePopover()
+                                navigate('/admin/assistant?new=1&prompt=Briefing%20complet%20pentru%20azi')
+                            }}
+                            style={{
+                                backgroundColor: 'var(--tenant-bg, #18181B)',
+                                color: 'var(--tenant-accent-fg, #FFFFFF)',
+                            }}
+                            className="h-8 px-3 rounded-full text-[11.5px] font-bold inline-flex items-center gap-1 shadow-2xs hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+                        >
+                            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t('dynamic_island.ai_briefing', 'Briefing')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                closePopover()
+                                navigate('/admin/assistant?new=1&speak=1')
+                            }}
+                            title={t('assistant.car_mode_btn', 'Mode Voiture (Mains libres)')}
+                            aria-label={t('assistant.car_mode_btn', 'Mode Voiture (Mains libres)')}
+                            className="w-8 h-8 rounded-full inline-flex items-center justify-center border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700/70 text-slate-800 dark:text-slate-100 hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] transition-colors cursor-pointer shrink-0"
+                        >
+                            <Mic className="w-3.5 h-3.5" />
+                        </button>
                     </div>
                 </div>
 

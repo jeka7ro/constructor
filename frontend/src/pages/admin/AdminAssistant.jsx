@@ -41,10 +41,25 @@ import {
     Car,
     Keyboard,
     ChevronLeft,
+    CheckCircle2,
+    AlertTriangle,
+    BarChart3,
+    Ruler,
+    HardHat,
+    ClipboardList,
+    Snowflake,
+    CloudRain,
+    Sun,
+    Cloud,
+    Euro,
+    Navigation,
+    Package,
+    ArrowRight,
 } from 'lucide-react'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
 import { useTenantStore } from '../../store/tenantStore'
+import { useAdminStore } from '../../store/adminStore'
 
 const ACTION_ICONS = {
     'external-link': ExternalLink,
@@ -185,6 +200,142 @@ function formatThreadDate(iso, lang = 'fr') {
     }
 }
 
+const CHAT_EMOJI_ICON_MAP = {
+    '✅': { Icon: CheckCircle2, cls: 'text-emerald-600 dark:text-emerald-400' },
+    '☑️': { Icon: CheckCircle2, cls: 'text-emerald-600 dark:text-emerald-400' },
+    '❌': { Icon: X, cls: 'text-rose-600 dark:text-rose-400' },
+    '⛔': { Icon: X, cls: 'text-rose-600 dark:text-rose-400' },
+    '🚫': { Icon: X, cls: 'text-rose-600 dark:text-rose-400' },
+    '⚠️': { Icon: AlertTriangle, cls: 'text-amber-500' },
+    '⚠': { Icon: AlertTriangle, cls: 'text-amber-500' },
+    '🟢': { dot: 'bg-emerald-500' },
+    '🔴': { dot: 'bg-rose-500' },
+    '🟡': { dot: 'bg-amber-400' },
+    '🟠': { dot: 'bg-amber-500' },
+    '👷‍♂️': { Icon: HardHat, cls: 'text-[color:var(--tenant-bg)]' },
+    '👷‍♀️': { Icon: HardHat, cls: 'text-[color:var(--tenant-bg)]' },
+    '👷': { Icon: HardHat, cls: 'text-[color:var(--tenant-bg)]' },
+    '📊': { Icon: BarChart3, cls: 'text-[color:var(--tenant-bg)]' },
+    '📈': { Icon: BarChart3, cls: 'text-[color:var(--tenant-bg)]' },
+    '📐': { Icon: Ruler, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '📏': { Icon: Ruler, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '📋': { Icon: ClipboardList, cls: 'text-[color:var(--tenant-bg)]' },
+    '📝': { Icon: ClipboardList, cls: 'text-[color:var(--tenant-bg)]' },
+    '📅': { Icon: CalendarDays, cls: 'text-[color:var(--tenant-bg)]' },
+    '📆': { Icon: CalendarDays, cls: 'text-[color:var(--tenant-bg)]' },
+    '🗓️': { Icon: CalendarDays, cls: 'text-[color:var(--tenant-bg)]' },
+    '🗓': { Icon: CalendarDays, cls: 'text-[color:var(--tenant-bg)]' },
+    '📄': { Icon: FileText, cls: 'text-[color:var(--tenant-bg)]' },
+    '📑': { Icon: FileText, cls: 'text-[color:var(--tenant-bg)]' },
+    '🧾': { Icon: FileText, cls: 'text-[color:var(--tenant-bg)]' },
+    '💬': { Icon: MessageCircle, cls: 'text-[color:var(--tenant-bg)]' },
+    '📩': { Icon: MessageCircle, cls: 'text-[color:var(--tenant-bg)]' },
+    '🚛': { Icon: Truck, cls: 'text-[color:var(--tenant-bg)]' },
+    '🚚': { Icon: Truck, cls: 'text-[color:var(--tenant-bg)]' },
+    '🚗': { Icon: Car, cls: 'text-[color:var(--tenant-bg)]' },
+    '❄️': { Icon: Snowflake, cls: 'text-sky-500' },
+    '❄': { Icon: Snowflake, cls: 'text-sky-500' },
+    '🥶': { Icon: Snowflake, cls: 'text-sky-500' },
+    '🌧️': { Icon: CloudRain, cls: 'text-sky-500' },
+    '🌧': { Icon: CloudRain, cls: 'text-sky-500' },
+    '🌦️': { Icon: CloudRain, cls: 'text-sky-500' },
+    '🌦': { Icon: CloudRain, cls: 'text-sky-500' },
+    '⛈️': { Icon: CloudRain, cls: 'text-sky-500' },
+    '⛈': { Icon: CloudRain, cls: 'text-sky-500' },
+    '☀️': { Icon: Sun, cls: 'text-amber-500' },
+    '☀': { Icon: Sun, cls: 'text-amber-500' },
+    '⛅': { Icon: CloudSun, cls: 'text-amber-500' },
+    '🌤️': { Icon: CloudSun, cls: 'text-amber-500' },
+    '🌤': { Icon: CloudSun, cls: 'text-amber-500' },
+    '☁️': { Icon: Cloud, cls: 'text-[#8E8E93]' },
+    '☁': { Icon: Cloud, cls: 'text-[#8E8E93]' },
+    '🌫️': { Icon: Cloud, cls: 'text-[#8E8E93]' },
+    '🌫': { Icon: Cloud, cls: 'text-[#8E8E93]' },
+    '🗺️': { Icon: Navigation, cls: 'text-[color:var(--tenant-bg)]' },
+    '🗺': { Icon: Navigation, cls: 'text-[color:var(--tenant-bg)]' },
+    '🧭': { Icon: Navigation, cls: 'text-[color:var(--tenant-bg)]' },
+    '📍': { Icon: MapPin, cls: 'text-rose-500' },
+    '📌': { Icon: MapPin, cls: 'text-rose-500' },
+    '💶': { Icon: Euro, cls: 'text-emerald-600 dark:text-emerald-400' },
+    '💰': { Icon: Euro, cls: 'text-emerald-600 dark:text-emerald-400' },
+    '💵': { Icon: Euro, cls: 'text-emerald-600 dark:text-emerald-400' },
+    '🪨': { Icon: Package, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '📦': { Icon: Package, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '🧱': { Icon: Package, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '📞': { Icon: Phone, cls: 'text-[color:var(--tenant-bg)]' },
+    '☎️': { Icon: Phone, cls: 'text-[color:var(--tenant-bg)]' },
+    '☎': { Icon: Phone, cls: 'text-[color:var(--tenant-bg)]' },
+    '📱': { Icon: Smartphone, cls: 'text-[color:var(--tenant-bg)]' },
+    '📧': { Icon: Mail, cls: 'text-[color:var(--tenant-bg)]' },
+    '✉️': { Icon: Mail, cls: 'text-[color:var(--tenant-bg)]' },
+    '✉': { Icon: Mail, cls: 'text-[color:var(--tenant-bg)]' },
+    '👉': { Icon: ArrowRight, cls: 'text-[color:var(--tenant-bg)]' },
+    '➡️': { Icon: ArrowRight, cls: 'text-[color:var(--tenant-bg)]' },
+    '➡': { Icon: ArrowRight, cls: 'text-[color:var(--tenant-bg)]' },
+    '✨': { Icon: Sparkles, cls: 'text-[color:var(--tenant-bg)]' },
+    '⭐': { Icon: Sparkles, cls: 'text-amber-500' },
+    '🌟': { Icon: Sparkles, cls: 'text-amber-500' },
+    '⏰': { Icon: Clock, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '⏱️': { Icon: Clock, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '🕒': { Icon: Clock, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '👤': { Icon: User, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+    '👥': { Icon: Users, cls: 'text-[#636366] dark:text-[#AEAEB2]' },
+}
+
+const CHAT_EMOJI_KEYS_SORTED = Object.keys(CHAT_EMOJI_ICON_MAP).sort((a, b) => b.length - a.length)
+const CHAT_EMOJI_MATCH_RE = new RegExp(
+    `(${CHAT_EMOJI_KEYS_SORTED.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}|[\\p{Extended_Pictographic}\\uFE0F\\u200D]+)`,
+    'gu'
+)
+
+function stripAllEmojis(str) {
+    return String(str || '')
+        .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]+/gu, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+}
+
+function renderTextWithLucideIcons(str, keyPrefix) {
+    if (!str) return null
+    const out = []
+    let last = 0
+    let idx = 0
+    CHAT_EMOJI_MATCH_RE.lastIndex = 0
+    let m
+    while ((m = CHAT_EMOJI_MATCH_RE.exec(str)) !== null) {
+        if (m.index > last) {
+            out.push(str.slice(last, m.index))
+        }
+        const raw = m[0]
+        const spec = CHAT_EMOJI_ICON_MAP[raw]
+        if (spec?.Icon) {
+            const IconComp = spec.Icon
+            out.push(
+                <IconComp
+                    key={`${keyPrefix}-ic-${idx++}`}
+                    className={`inline-block w-[15px] h-[15px] align-[-2.5px] mr-0.5 shrink-0 ${spec.cls}`}
+                    strokeWidth={2.1}
+                    aria-hidden="true"
+                />
+            )
+        } else if (spec?.dot) {
+            out.push(
+                <span
+                    key={`${keyPrefix}-dt-${idx++}`}
+                    className={`inline-block w-2.5 h-2.5 rounded-full align-middle mr-1 shrink-0 ${spec.dot}`}
+                    aria-hidden="true"
+                />
+            )
+        }
+        // Unmapped emojis (e.g. 👋, 🎉, etc.) are cleanly omitted so ZERO cartoonish emojis appear
+        last = m.index + raw.length
+    }
+    if (last < str.length) {
+        out.push(str.slice(last))
+    }
+    return out.length === 1 && typeof out[0] === 'string' ? out[0] : out
+}
+
 function RichAssistantText({ text, onOpenInternal, openQuoteLabel }) {
     const lines = String(text || '').split('\n')
 
@@ -196,19 +347,19 @@ function RichAssistantText({ text, onOpenInternal, openQuoteLabel }) {
         let keyIdx = 0
         while ((m = tokenRegex.exec(line)) !== null) {
             if (m.index > lastIdx) {
-                parts.push(line.slice(lastIdx, m.index))
+                parts.push(renderTextWithLucideIcons(line.slice(lastIdx, m.index), `${lineIdx}-p-${keyIdx++}`))
             }
             const tok = m[0]
             if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
                 parts.push(
                     <strong key={`${lineIdx}-${keyIdx++}`} className="font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        {tok.slice(1, -1)}
+                        {renderTextWithLucideIcons(tok.slice(1, -1), `${lineIdx}-b-${keyIdx}`)}
                     </strong>
                 )
             } else if (tok.startsWith('_') && tok.endsWith('_') && tok.length > 2) {
                 parts.push(
                     <em key={`${lineIdx}-${keyIdx++}`} className="italic opacity-80">
-                        {tok.slice(1, -1)}
+                        {renderTextWithLucideIcons(tok.slice(1, -1), `${lineIdx}-i-${keyIdx}`)}
                     </em>
                 )
             } else if (tok.startsWith('http')) {
@@ -243,7 +394,7 @@ function RichAssistantText({ text, onOpenInternal, openQuoteLabel }) {
             lastIdx = m.index + tok.length
         }
         if (lastIdx < line.length) {
-            parts.push(line.slice(lastIdx))
+            parts.push(renderTextWithLucideIcons(line.slice(lastIdx), `${lineIdx}-t-${keyIdx++}`))
         }
         return parts
     }
@@ -268,10 +419,14 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
     const [searchParams] = useSearchParams()
     const { showDialog, showToast } = useUIStore()
     const { tenant } = useTenantStore()
+    const { admin: currentAdminStore } = useAdminStore()
 
+    const initialPromptParam = !compact ? (searchParams.get('prompt') || '').trim() : ''
+    const initialPromptSentRef = useRef(false)
     const isNewLaunch =
         !compact &&
-        (searchParams.get('new') === '1' ||
+        (Boolean(initialPromptParam) ||
+            searchParams.get('new') === '1' ||
             searchParams.get('speak') === '1' ||
             searchParams.get('car') === '1')
     const isSpeakLaunch =
@@ -316,7 +471,6 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
     const [sidebarOpenDesktop, setSidebarOpenDesktop] = useState(!compact)
     const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false)
     const [threadSearch, setThreadSearch] = useState('')
-    const [threadScope, setThreadScope] = useState('all')
     const [renamingId, setRenamingId] = useState(null)
     const [renameValue, setRenameValue] = useState('')
 
@@ -578,6 +732,15 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
     useEffect(() => {
         loadInitial()
     }, [loadInitial])
+
+    // Auto-run 1-tap prompt launched from Dynamic Island (e.g. ?new=1&prompt=Briefing+complet+pentru+azi)
+    useEffect(() => {
+        if (!initialPromptParam || loadingInit || initialPromptSentRef.current) return
+        initialPromptSentRef.current = true
+        const pText = initialPromptParam
+        navigate('/admin/assistant', { replace: true })
+        sendPayload({ textVal: pText })
+    }, [initialPromptParam, loadingInit, navigate])
 
     // iPhone Action Button / Car Mode spoken greeting: plays ONCE on `?new=1&speak=1` ONLY AFTER DB prefs load AND ONLY when Auto-read is explicitly ON
     const buildSpokenGreetingText = useCallback(
@@ -1236,10 +1399,10 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
 
     const quickPrompts = [
         {
-            icon: CalendarDays,
-            title: t('assistant.qp_today', 'Planning aujourd’hui'),
-            subtitle: t('assistant.qp_today_sub', 'Chantiers, m² & tonnage sable'),
-            prompt: 'Ce avem azi în planning?',
+            icon: Sparkles,
+            title: t('assistant.qp_briefing', 'Briefing du jour'),
+            subtitle: t('assistant.qp_briefing_sub', 'Chantiers, Grue, gel, devis & messages'),
+            prompt: 'Briefing complet pentru azi',
         },
         {
             icon: CalendarDays,
@@ -1599,7 +1762,12 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
 
     const translateActionLabel = (act) => {
         if (act.preview_draft_id) return t('assistant.open_pdf', 'Voir PDF')
-        if (act.href) return t('assistant.open_quote', 'Ouvrir la fiche')
+        if (act.href) {
+            if (String(act.href).includes('/admin/work-orders/')) return t('assistant.open_quote', 'Ouvrir la fiche')
+            if (String(act.href).includes('/admin/chats')) return t('assistant.act_open_chats', 'Chat Clients')
+            if (String(act.href).includes('/admin/quotes')) return t('assistant.act_open_quotes', 'Ouvrir les devis')
+            return act.label
+        }
         const c = String(act.cmd || '').toUpperCase()
         if (c === 'ÎN AȘTEPTARE') return t('assistant.act_pending', 'En attente')
         if (c === 'PLANNING') return t('assistant.act_planning', 'Direct Planning')
@@ -1614,19 +1782,13 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         return act.label
     }
 
-    const myThreadsCount = threads.filter((th) => th.is_mine || (currentAdminId && th.admin_id === currentAdminId)).length
-    const scopedThreads =
-        threadScope === 'mine'
-            ? threads.filter((th) => th.is_mine || (currentAdminId && th.admin_id === currentAdminId))
-            : threads
-
     const filteredThreads = threadSearch.trim()
-        ? scopedThreads.filter((th) =>
-              `${th.title} ${th.preview} ${th.admin_name || ''} ${th.last_admin_name || ''}`
+        ? threads.filter((th) =>
+              `${th.title} ${th.preview}`
                   .toLowerCase()
                   .includes(threadSearch.trim().toLowerCase())
           )
-        : scopedThreads
+        : threads
 
     const activeThreadObj = threads.find((th) => th.id === activeThreadId) || null
 
@@ -1640,51 +1802,11 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                         backgroundColor: 'var(--tenant-bg, #18181B)',
                         color: 'var(--tenant-accent-fg, #FFFFFF)',
                     }}
-                    className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-[12.5px] font-bold shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation"
+                    className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-full text-[12.5px] font-bold shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation"
                 >
                     <Plus className="w-4 h-4 shrink-0" />
                     <span>{t('assistant.new_chat_btn', 'Nouvelle conversation')}</span>
                 </button>
-                <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                        type="button"
-                        onClick={() => setThreadScope('all')}
-                        style={
-                            threadScope === 'all'
-                                ? {
-                                      backgroundColor: 'var(--tenant-bg, #18181B)',
-                                      color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                  }
-                                : undefined
-                        }
-                        className={`h-9 px-3 rounded-xl text-[12.5px] font-bold inline-flex items-center justify-center transition-all cursor-pointer touch-manipulation truncate ${
-                            threadScope === 'all'
-                                ? 'shadow-xs'
-                                : 'bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#AEAEB2] hover:text-[#1D1D1F] dark:hover:text-white'
-                        }`}
-                    >
-                        {t('assistant.filter_all', 'Tous')} ({threads.length})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setThreadScope('mine')}
-                        style={
-                            threadScope === 'mine'
-                                ? {
-                                      backgroundColor: 'var(--tenant-bg, #18181B)',
-                                      color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                  }
-                                : undefined
-                        }
-                        className={`h-9 px-3 rounded-xl text-[12.5px] font-bold inline-flex items-center justify-center transition-all cursor-pointer touch-manipulation truncate ${
-                            threadScope === 'mine'
-                                ? 'shadow-xs'
-                                : 'bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#AEAEB2] hover:text-[#1D1D1F] dark:hover:text-white'
-                        }`}
-                    >
-                        {t('assistant.filter_mine', 'Les miennes')} ({myThreadsCount})
-                    </button>
-                </div>
                 {threads.length > 3 && (
                     <div className="relative">
                         <Search className="w-3.5 h-3.5 text-[#8E8E93] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1735,20 +1857,28 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 <div
                                     title={authorLabel}
                                     style={
-                                        isActive
+                                        isActive && !(th.admin_avatar || (th.is_mine && currentAdminStore?.avatar_path))
                                             ? {
                                                   backgroundColor: 'var(--tenant-bg, #18181B)',
                                                   color: 'var(--tenant-accent-fg, #FFFFFF)',
                                               }
                                             : undefined
                                     }
-                                    className={`w-7 h-7 rounded-lg flex items-center justify-center text-[10.5px] font-extrabold shrink-0 ${
+                                    className={`w-8 h-8 rounded-full overflow-hidden flex items-center justify-center text-[11px] font-extrabold shrink-0 ring-1 ${
                                         isActive
-                                            ? 'shadow-2xs'
-                                            : 'bg-black/[0.065] dark:bg-white/[0.1] text-[#48484A] dark:text-[#E5E5EA]'
+                                            ? 'shadow-2xs ring-[color:var(--tenant-bg)]/40'
+                                            : 'bg-black/[0.065] dark:bg-white/[0.1] text-[#48484A] dark:text-[#E5E5EA] ring-black/[0.06] dark:ring-white/[0.1]'
                                     }`}
                                 >
-                                    {getInitials(authorLabel)}
+                                    {th.admin_avatar || (th.is_mine && currentAdminStore?.avatar_path) ? (
+                                        <img
+                                            src={th.admin_avatar || currentAdminStore.avatar_path}
+                                            alt={authorLabel}
+                                            className="w-full h-full object-cover object-center rounded-full block"
+                                        />
+                                    ) : (
+                                        getInitials(authorLabel)
+                                    )}
                                 </div>
                                 <div className="min-w-0 flex-1">
                                     {isRenaming ? (
@@ -1768,7 +1898,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     ) : (
                                         <>
                                             <div className="text-[13px] leading-snug truncate">
-                                                {th.title || t('assistant.untitled_thread', 'Nouvelle conversation')}
+                                                {stripAllEmojis(th.title) || t('assistant.untitled_thread', 'Nouvelle conversation')}
                                             </div>
                                             <div className="flex items-center gap-1.5 text-[11px] text-[#8E8E93] mt-0.5 min-w-0">
                                                 <span className="font-semibold text-[#636366] dark:text-[#AEAEB2] truncate">
@@ -1816,7 +1946,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                 <button
                     type="button"
                     onClick={handleCopyPhoneShortcutLink}
-                    className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl text-[12.5px] font-bold bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation"
+                    className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-full text-[12.5px] font-bold bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation"
                 >
                     <Smartphone className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{t('assistant.copy_iphone_shortcut', 'Lien iPhone / Action Button')}</span>
@@ -1888,7 +2018,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     setCarMode(false)
                                 }}
                                 title={t('common.back', 'Retour')}
-                                className="w-10 h-10 rounded-xl flex items-center justify-center bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] cursor-pointer touch-manipulation shrink-0"
+                                className="w-10 h-10 rounded-full flex items-center justify-center bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] cursor-pointer touch-manipulation shrink-0"
                             >
                                 <ChevronLeft className="w-5 h-5" />
                             </button>
@@ -1903,7 +2033,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     }
                                 }}
                                 title={t('assistant.toggle_sidebar', 'Conversations')}
-                                className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
+                                className="w-9 h-9 rounded-full flex items-center justify-center bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
                             >
                                 <PanelLeft className="w-4 h-4" />
                             </button>
@@ -1920,7 +2050,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 <h1 className="text-[14px] sm:text-[14.5px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight truncate">
                                     {compact || carMode
                                         ? `${orgDisplayName} AI`
-                                        : activeThreadObj?.title || `${t('assistant.title', 'Assistant IA')} · ${orgDisplayName}`}
+                                        : stripAllEmojis(activeThreadObj?.title) || `${t('assistant.title', 'Assistant IA')} · ${orgDisplayName}`}
                                 </h1>
                                 {!compact && !carMode && activeThreadObj?.admin_name && (
                                     <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#48484A] dark:text-[#AEAEB2] shrink-0 whitespace-nowrap">
@@ -1950,7 +2080,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 type="button"
                                 onClick={() => setCarMode(true)}
                                 title={t('assistant.car_mode_btn', 'Mode Voiture (Mains libres)')}
-                                className="inline-flex items-center justify-center gap-1.5 h-9 w-9 sm:w-auto sm:px-3 rounded-xl text-[12.5px] font-bold border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
+                                className="inline-flex items-center justify-center gap-1.5 h-9 w-9 sm:w-auto sm:px-3.5 rounded-full text-[12.5px] font-bold border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
                             >
                                 <Car className="w-4 h-4 shrink-0" />
                                 <span className="hidden md:inline">{t('assistant.car_mode_short', 'Mașină')}</span>
@@ -1968,7 +2098,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                       }
                                     : undefined
                             }
-                            className={`inline-flex items-center justify-center gap-1.5 h-9 ${compact || carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : 'w-9 sm:w-auto sm:px-3'} rounded-xl text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
+                            className={`inline-flex items-center justify-center gap-1.5 h-9 ${compact || carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : 'w-9 sm:w-auto sm:px-3.5'} rounded-full text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
                                 autoSpeak
                                     ? 'shadow-xs'
                                     : 'border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#48484A] dark:text-[#AEAEB2]'
@@ -1992,7 +2122,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 type="button"
                                 onClick={() => setSidebarOpenMobile(true)}
                                 title={t('assistant.toggle_sidebar', 'Conversations')}
-                                className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] cursor-pointer touch-manipulation"
+                                className="w-10 h-10 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] cursor-pointer touch-manipulation"
                             >
                                 <PanelLeft className="w-4 h-4" />
                             </button>
@@ -2001,7 +2131,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                             type="button"
                             onClick={startNewConversation}
                             title={t('assistant.new_chat_btn', 'Nouvelle conversation')}
-                            className={`inline-flex items-center justify-center gap-1.5 ${carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : compact ? 'w-9 h-9' : 'w-9 h-9 sm:w-auto sm:px-3'} rounded-xl text-[12.5px] font-bold border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation`}
+                            className={`${!compact && !carMode && sidebarOpenDesktop ? 'lg:hidden ' : ''}inline-flex items-center justify-center gap-1.5 ${carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : compact ? 'w-9 h-9' : 'w-9 h-9 sm:w-auto sm:px-3.5'} rounded-full text-[12.5px] font-bold border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation`}
                         >
                             <Plus className="w-4 h-4 shrink-0" />
                             {!compact && !carMode && <span className="hidden sm:inline">{t('assistant.new_chat_short', 'Nouveau chat')}</span>}
@@ -2015,7 +2145,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                         ? t('common.exit_fullscreen', 'Quitter le plein écran')
                                         : t('common.fullscreen', 'Plein écran')
                                 }
-                                className={`${carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : 'w-9 h-9'} rounded-xl inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0`}
+                                className={`${carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : 'w-9 h-9'} rounded-full inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0`}
                             >
                                 {isFullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                             </button>
@@ -2025,7 +2155,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 type="button"
                                 onClick={onExpand}
                                 title={t('assistant.open_new_tab', 'Ouvrir')}
-                                className="w-9 h-9 rounded-xl inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation"
+                                className="w-9 h-9 rounded-full inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation"
                             >
                                 <Maximize2 className="w-4 h-4" />
                             </button>
@@ -2038,7 +2168,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     onClose()
                                 }}
                                 title={t('common.close', 'Fermer')}
-                                className="w-9 h-9 rounded-xl inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-rose-500/15 hover:text-rose-600 transition-colors cursor-pointer touch-manipulation"
+                                className="w-9 h-9 rounded-full inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-rose-500/15 hover:text-rose-600 transition-colors cursor-pointer touch-manipulation"
                             >
                                 <X className="w-4 h-4" />
                             </button>
@@ -2094,7 +2224,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                     type="button"
                                                     onClick={() => openQuoteWizard('existing')}
                                                     style={{ backgroundColor: 'var(--tenant-bg, #18181B)', color: 'var(--tenant-accent-fg, #FFFFFF)' }}
-                                                    className="h-11 px-3 rounded-xl text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] cursor-pointer touch-manipulation"
+                                                    className="h-11 px-3.5 rounded-full text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] cursor-pointer touch-manipulation"
                                                 >
                                                     <User className="w-4 h-4 shrink-0" />
                                                     <span>{t('assistant.qw_existing_client', 'Client existant')}</span>
@@ -2102,7 +2232,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                 <button
                                                     type="button"
                                                     onClick={() => openQuoteWizard('new')}
-                                                    className="h-11 px-3 rounded-xl text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] active:scale-[0.98] cursor-pointer touch-manipulation"
+                                                    className="h-11 px-3.5 rounded-full text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] active:scale-[0.98] cursor-pointer touch-manipulation"
                                                 >
                                                     <Plus className="w-4 h-4 shrink-0" />
                                                     <span>{t('assistant.qw_new_client', 'Nouveau client')}</span>
@@ -2167,7 +2297,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                             backgroundColor: 'var(--tenant-bg, #18181B)',
                                             color: 'var(--tenant-accent-fg, #FFFFFF)',
                                         }}
-                                        className="inline-flex items-center justify-center gap-2.5 h-12 sm:h-10 px-6 sm:px-5 rounded-2xl text-[15px] sm:text-[13px] font-extrabold shadow-sm hover:opacity-92 active:scale-[0.98] transition-all cursor-pointer touch-manipulation"
+                                        className="inline-flex items-center justify-center gap-2.5 h-12 sm:h-10 px-6 sm:px-5 rounded-full text-[15px] sm:text-[13px] font-extrabold shadow-sm hover:opacity-92 active:scale-[0.98] transition-all cursor-pointer touch-manipulation"
                                     >
                                         <Mic className={`w-5 h-5 sm:w-4 sm:h-4 shrink-0 ${isRecording ? 'animate-pulse' : ''}`} />
                                         <span>{t('assistant.speak_now', 'Apasă și vorbește')}</span>
@@ -2198,7 +2328,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                 type="button"
                                                 onClick={() => openQuoteWizard('existing')}
                                                 style={{ backgroundColor: 'var(--tenant-bg, #18181B)', color: 'var(--tenant-accent-fg, #FFFFFF)' }}
-                                                className="flex-1 sm:flex-initial h-9 px-3.5 rounded-xl text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs hover:opacity-90 cursor-pointer touch-manipulation whitespace-nowrap"
+                                                className="flex-1 sm:flex-initial h-9 px-4 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs hover:opacity-90 cursor-pointer touch-manipulation whitespace-nowrap"
                                             >
                                                 <User className="w-3.5 h-3.5 shrink-0" />
                                                 <span>{t('assistant.qw_existing_client', 'Client existant')}</span>
@@ -2206,7 +2336,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                             <button
                                                 type="button"
                                                 onClick={() => openQuoteWizard('new')}
-                                                className="flex-1 sm:flex-initial h-9 px-3.5 rounded-xl text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] cursor-pointer touch-manipulation whitespace-nowrap"
+                                                className="flex-1 sm:flex-initial h-9 px-4 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] cursor-pointer touch-manipulation whitespace-nowrap"
                                             >
                                                 <Plus className="w-3.5 h-3.5 shrink-0" />
                                                 <span>{t('assistant.qw_new_client', 'Nouveau client')}</span>
@@ -2261,8 +2391,16 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                         <div key={msg.id} className="flex justify-end">
                                             <div className="max-w-[85%] sm:max-w-[75%] space-y-1">
                                                 <div className="flex items-center justify-end gap-1.5 pr-1 text-[11px] font-semibold text-[#636366] dark:text-[#AEAEB2]">
-                                                    <span className="w-4.5 h-4.5 rounded-md bg-black/[0.07] dark:bg-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
-                                                        {getInitials(senderName)}
+                                                    <span className="w-5 h-5 rounded-full overflow-hidden bg-black/[0.07] dark:bg-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.06] dark:ring-white/[0.1]">
+                                                        {msg.admin_avatar || (isOwnMsg && currentAdminStore?.avatar_path) ? (
+                                                            <img
+                                                                src={msg.admin_avatar || currentAdminStore.avatar_path}
+                                                                alt={senderName}
+                                                                className="w-full h-full object-cover object-center rounded-full block"
+                                                            />
+                                                        ) : (
+                                                            getInitials(senderName)
+                                                        )}
                                                     </span>
                                                     <span className="truncate">{senderName}</span>
                                                 </div>
@@ -2707,14 +2845,14 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                         <button
                                             type="button"
                                             onClick={handleCancelRecording}
-                                            className="h-[68px] px-4 rounded-2xl bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-extrabold text-[15px] flex items-center justify-center shrink-0 cursor-pointer touch-manipulation active:scale-[0.98]"
+                                            className="h-[64px] w-[64px] rounded-full bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-extrabold text-[15px] flex items-center justify-center shrink-0 cursor-pointer touch-manipulation active:scale-[0.98]"
                                         >
                                             <X className="w-6 h-6" />
                                         </button>
                                         <button
                                             type="button"
                                             onClick={handleToggleRecording}
-                                            className="flex-1 h-[68px] rounded-2xl bg-rose-600 text-white font-black text-[18px] flex items-center justify-center gap-3 shadow-lg shadow-rose-600/30 animate-pulse cursor-pointer touch-manipulation active:scale-[0.99]"
+                                            className="flex-1 h-[64px] rounded-full bg-rose-600 text-white font-black text-[18px] flex items-center justify-center gap-3 shadow-lg shadow-rose-600/30 animate-pulse cursor-pointer touch-manipulation active:scale-[0.99]"
                                         >
                                             <Square className="w-5 h-5 fill-current shrink-0" />
                                             <span className="tabular-nums">
@@ -2735,7 +2873,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                             backgroundColor: 'var(--tenant-bg, #18181B)',
                                             color: 'var(--tenant-accent-fg, #FFFFFF)',
                                         }}
-                                        className="w-full h-[68px] rounded-2xl font-black text-[18px] flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] transition-transform cursor-pointer touch-manipulation disabled:opacity-55"
+                                        className="w-full h-[64px] rounded-full font-black text-[18px] flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] transition-transform cursor-pointer touch-manipulation disabled:opacity-55"
                                     >
                                         {sending ? (
                                             <>
@@ -2761,7 +2899,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                         type="button"
                                         disabled={sending || gpsLoading}
                                         onClick={handleShareGps}
-                                        className="h-11 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
+                                        className="h-11 rounded-full bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
                                     >
                                         {gpsLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4 text-[color:var(--tenant-bg)]" />}
                                         <span>GPS</span>
@@ -2770,7 +2908,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                         type="button"
                                         disabled={sending}
                                         onClick={() => fileInputRef.current?.click()}
-                                        className="h-11 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
+                                        className="h-11 rounded-full bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
                                     >
                                         <Paperclip className="w-4 h-4 text-[color:var(--tenant-bg)]" />
                                         <span>{t('assistant.attach_short', 'Poză / PDF')}</span>
@@ -2781,7 +2919,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                             setCarKeyboardOpen(true)
                                             setTimeout(() => textareaRef.current?.focus(), 60)
                                         }}
-                                        className="h-11 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98]"
+                                        className="h-11 rounded-full bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98]"
                                     >
                                         <Keyboard className="w-4 h-4 text-[color:var(--tenant-bg)]" />
                                         <span>{t('assistant.type_short', 'Scrie')}</span>

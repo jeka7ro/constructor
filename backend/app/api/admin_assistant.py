@@ -484,7 +484,15 @@ def _ensure_assistant_chat_tables(db: Session) -> None:
                 )
             ).fetchone()
         )
-        if {"admin_assistant_threads", "admin_assistant_messages", "admin_assistant_attachments", "admin_ui_preferences"}.issubset(tbls) and has_tid_col:
+        has_avatar_col = bool(
+            db.execute(
+                sqlt(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_schema = 'saas_app' AND table_name = 'admin_ui_preferences' AND column_name = 'avatar_url'"
+                )
+            ).fetchone()
+        )
+        if {"admin_assistant_threads", "admin_assistant_messages", "admin_assistant_attachments", "admin_ui_preferences"}.issubset(tbls) and has_tid_col and has_avatar_col:
             _ASSISTANT_TABLES_ENSURED = True
             return
 
@@ -494,9 +502,12 @@ def _ensure_assistant_chat_tables(db: Session) -> None:
                 organization_id VARCHAR(36) NOT NULL,
                 ui_language VARCHAR(8),
                 assistant_auto_speak BOOLEAN,
+                avatar_url TEXT,
                 updated_at TIMESTAMP DEFAULT NOW()
             )
         """))
+        if not has_avatar_col:
+            db.execute(sqlt("ALTER TABLE saas_app.admin_ui_preferences ADD COLUMN IF NOT EXISTS avatar_url TEXT"))
 
         db.execute(sqlt("""
             CREATE TABLE IF NOT EXISTS saas_app.admin_assistant_threads (
@@ -729,6 +740,80 @@ def _extract_web_actions(
         actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "secondary"})
         return actions
 
+    # Contextual smart follow-up chips (zero extra LLM cost — deterministic next best actions)
+    m_dt = re.search(r"\b(\d{2}\.\d{2}\.\d{4})\b", s)
+    date_full = m_dt.group(1) if m_dt else None
+    date_short = date_full[:5] if date_full else None
+
+    if "Briefing operațional" in s:
+        if date_full and "0 lucrări" not in s and "Zi liberă" not in s:
+            actions.append({
+                "label": f"Optimizează ruta {date_short}",
+                "cmd": f"Care ar fi ordinea optimă a lucrărilor pe {date_full}?",
+                "icon": "truck",
+                "variant": "secondary",
+            })
+        if date_full:
+            actions.append({
+                "label": f"Meteo {date_short}",
+                "cmd": f"Care este vremea pe șantiere pe {date_full}?",
+                "icon": "clock",
+                "variant": "secondary",
+            })
+        if re.search(r"Devize în așteptare:\*\*\s*\*?[1-9]|Devize în așteptare:\*\s*\*[1-9]", s):
+            actions.append({
+                "label": "Devize în așteptare",
+                "cmd": "Câte devize avem în așteptare?",
+                "icon": "file",
+                "variant": "secondary",
+            })
+        if re.search(r"Mesaje clienți necitite:\*\s*\*[1-9]", s):
+            actions.append({
+                "label": "Chat Clienți",
+                "href": "/admin/chats",
+                "icon": "message",
+                "variant": "secondary",
+            })
+        return actions
+
+    if date_full and ("Uite ce avem pe" in s or "programul pentru" in s):
+        if "Zi complet liberă" not in s and "0 lucrări" not in s:
+            actions.append({
+                "label": f"Optimizează ruta {date_short}",
+                "cmd": f"Care ar fi ordinea optimă a lucrărilor pe {date_full}?",
+                "icon": "truck",
+                "variant": "secondary",
+            })
+        actions.append({
+            "label": f"Meteo {date_short}",
+            "cmd": f"Care este vremea pe șantiere pe {date_full}?",
+            "icon": "clock",
+            "variant": "secondary",
+        })
+        actions.append({
+            "label": f"Briefing {date_short}",
+            "cmd": f"Briefing complet pentru {date_full}",
+            "icon": "calendar",
+            "variant": "secondary",
+        })
+        return actions
+
+    if "săptămâna" in s.lower() and "Total săptămână" in s:
+        actions.append({"label": "Briefing azi", "cmd": "Briefing complet pentru azi", "icon": "calendar", "variant": "secondary"})
+        actions.append({"label": "Cine e liber mâine?", "cmd": "Cine e liber mâine?", "icon": "truck", "variant": "secondary"})
+        actions.append({"label": "Meteo Belgia", "cmd": "Care este vremea azi și mâine în Belgia?", "icon": "clock", "variant": "secondary"})
+        return actions
+
+    if "devize în așteptare" in s.lower() or "devize neprogramate" in s.lower():
+        actions.append({"label": "Deschide Devize", "href": "/admin/quotes", "icon": "file", "variant": "secondary"})
+        actions.append({"label": "Briefing azi", "cmd": "Briefing complet pentru azi", "icon": "calendar", "variant": "secondary"})
+        return actions
+
+    if "°C" in s and ("Prognoz" in s or "Meteo" in s or "vremea" in s.lower()):
+        actions.append({"label": "Planning mâine", "cmd": "Ce avem mâine în planning?", "icon": "calendar", "variant": "secondary"})
+        actions.append({"label": "Săptămâna viitoare", "cmd": "Ce avem săptămâna viitoare?", "icon": "calendar", "variant": "secondary"})
+        return actions
+
     return actions
 
 
@@ -773,13 +858,17 @@ def _create_thread_row(db: Session, org_id: str, admin_id: str, admin_name: str 
 
 
 def _list_threads(db: Session, org_id: str, current_admin_id: str, is_super: bool = False, limit: int = 80) -> List[dict]:
-    """Lists all assistant conversations for the organization, with clear creator & last-sender admin attribution."""
+    """Lists strictly the current admin's own private assistant conversations (never mixed across admins)."""
     rows = db.execute(
         sqlt("""
             SELECT
                 t.id,
                 t.admin_id,
                 COALESCE(NULLIF(TRIM(a.full_name), ''), NULLIF(TRIM(a.email), ''), 'Admin') AS admin_name,
+                COALESCE(
+                    NULLIF(TRIM(p.avatar_url), ''),
+                    (SELECT u.avatar_path FROM saas_app.users u WHERE LOWER(u.email) = LOWER(a.email) AND NULLIF(TRIM(u.avatar_path), '') IS NOT NULL LIMIT 1)
+                ) AS admin_avatar,
                 t.title,
                 t.created_at,
                 t.updated_at,
@@ -801,13 +890,14 @@ def _list_threads(db: Session, org_id: str, current_admin_id: str, is_super: boo
                 ) AS last_admin_name
             FROM saas_app.admin_assistant_threads t
             LEFT JOIN saas_app.admins a ON a.id = t.admin_id
+            LEFT JOIN saas_app.admin_ui_preferences p ON p.admin_id = t.admin_id
             LEFT JOIN saas_app.admin_assistant_messages m ON m.thread_id = t.id
-            WHERE t.organization_id = :oid
-            GROUP BY t.id, t.admin_id, a.full_name, a.email, t.title, t.created_at, t.updated_at
+            WHERE t.organization_id = :oid AND t.admin_id = :aid
+            GROUP BY t.id, t.admin_id, a.full_name, a.email, p.avatar_url, t.title, t.created_at, t.updated_at
             ORDER BY t.updated_at DESC
             LIMIT :lim
         """),
-        {"oid": org_id, "lim": limit},
+        {"oid": org_id, "aid": current_admin_id, "lim": limit},
     ).fetchall()
     out = []
     for r in rows:
@@ -817,6 +907,7 @@ def _list_threads(db: Session, org_id: str, current_admin_id: str, is_super: boo
             "title": r.title or "",
             "admin_id": r.admin_id,
             "admin_name": r.admin_name or "Admin",
+            "admin_avatar": r.admin_avatar or None,
             "last_admin_name": r.last_admin_name or r.admin_name or "Admin",
             "is_mine": is_mine,
             "can_manage": bool(is_mine or is_super),
@@ -835,12 +926,17 @@ def _get_thread_messages(db: Session, org_id: str, current_admin_id: str, thread
                 m.id,
                 m.admin_id,
                 COALESCE(NULLIF(TRIM(a.full_name), ''), NULLIF(TRIM(a.email), ''), 'Admin') AS admin_name,
+                COALESCE(
+                    NULLIF(TRIM(p.avatar_url), ''),
+                    (SELECT u.avatar_path FROM saas_app.users u WHERE LOWER(u.email) = LOWER(a.email) AND NULLIF(TRIM(u.avatar_path), '') IS NOT NULL LIMIT 1)
+                ) AS admin_avatar,
                 m.role,
                 m.content,
                 m.meta,
                 m.created_at
             FROM saas_app.admin_assistant_messages m
             LEFT JOIN saas_app.admins a ON a.id = m.admin_id
+            LEFT JOIN saas_app.admin_ui_preferences p ON p.admin_id = m.admin_id
             WHERE m.organization_id = :oid AND m.thread_id = :tid
             ORDER BY m.created_at ASC
             LIMIT :lim
@@ -883,6 +979,7 @@ def _get_thread_messages(db: Session, org_id: str, current_admin_id: str, thread
             "id": r.id,
             "admin_id": r.admin_id,
             "admin_name": a_name,
+            "admin_avatar": getattr(r, "admin_avatar", None) or None,
             "is_mine": str(r.admin_id or "") == str(current_admin_id or ""),
             "role": r.role,
             "content": r.content,
@@ -1016,9 +1113,9 @@ def get_assistant_thread_messages(
                 t.updated_at
             FROM saas_app.admin_assistant_threads t
             LEFT JOIN saas_app.admins a ON a.id = t.admin_id
-            WHERE t.id = :tid AND t.organization_id = :oid
+            WHERE t.id = :tid AND t.organization_id = :oid AND t.admin_id = :aid
         """),
-        {"tid": thread_id, "oid": org_id},
+        {"tid": thread_id, "oid": org_id, "aid": admin_id},
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -1057,25 +1154,16 @@ def rename_assistant_thread(
         raise HTTPException(status_code=422, detail="Title cannot be empty")
 
     _ensure_assistant_chat_tables(db)
-    if _is_super_admin(current_admin):
-        res = db.execute(
-            sqlt(
-                "UPDATE saas_app.admin_assistant_threads SET title = :title, updated_at = NOW() "
-                "WHERE id = :tid AND organization_id = :oid"
-            ),
-            {"title": clean_title, "tid": thread_id, "oid": org_id},
-        )
-    else:
-        res = db.execute(
-            sqlt(
-                "UPDATE saas_app.admin_assistant_threads SET title = :title, updated_at = NOW() "
-                "WHERE id = :tid AND organization_id = :oid AND admin_id = :aid"
-            ),
-            {"title": clean_title, "tid": thread_id, "oid": org_id, "aid": admin_id},
-        )
+    res = db.execute(
+        sqlt(
+            "UPDATE saas_app.admin_assistant_threads SET title = :title, updated_at = NOW() "
+            "WHERE id = :tid AND organization_id = :oid AND admin_id = :aid"
+        ),
+        {"title": clean_title, "tid": thread_id, "oid": org_id, "aid": admin_id},
+    )
     db.commit()
     if res.rowcount == 0:
-        raise HTTPException(status_code=403, detail="Only the conversation author or super admin can rename it")
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return {"id": thread_id, "title": clean_title}
 
 
@@ -1092,13 +1180,11 @@ def delete_assistant_thread(
 
     _ensure_assistant_chat_tables(db)
     t_row = db.execute(
-        sqlt("SELECT admin_id FROM saas_app.admin_assistant_threads WHERE id = :tid AND organization_id = :oid"),
-        {"tid": thread_id, "oid": org_id},
+        sqlt("SELECT admin_id FROM saas_app.admin_assistant_threads WHERE id = :tid AND organization_id = :oid AND admin_id = :aid"),
+        {"tid": thread_id, "oid": org_id, "aid": admin_id},
     ).fetchone()
     if not t_row:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if str(t_row.admin_id or "") != admin_id and not _is_super_admin(current_admin):
-        raise HTTPException(status_code=403, detail="Only the conversation author or super admin can delete it")
 
     db.execute(
         sqlt("DELETE FROM saas_app.admin_assistant_attachments WHERE thread_id = :tid AND organization_id = :oid"),
@@ -1466,16 +1552,16 @@ async def send_assistant_message(
 
     admin_full = _admin_display_name(current_admin)
 
-    # Resolve or create organization-shared conversation thread
+    # Resolve or create the current admin's own private conversation thread (never shared across admins)
     active_tid = (thread_id or "").strip()
     thread_title = ""
     if active_tid:
         t_row = db.execute(
             sqlt(
                 "SELECT id, title FROM saas_app.admin_assistant_threads "
-                "WHERE id = :tid AND organization_id = :oid"
+                "WHERE id = :tid AND organization_id = :oid AND admin_id = :aid"
             ),
-            {"tid": active_tid, "oid": org_id},
+            {"tid": active_tid, "oid": org_id, "aid": admin_id},
         ).fetchone()
         if t_row:
             thread_title = str(t_row.title or "")
@@ -1487,7 +1573,7 @@ async def send_assistant_message(
         active_tid = created_t["id"]
         thread_title = ""
 
-    web_group_key = f"web:{org_id}:thread:{active_tid}"
+    web_group_key = f"web:{org_id}:{admin_id}:thread:{active_tid}"
     team_names = get_active_team_names(db, org_id)
 
     raw_data: Dict[str, Any] = {}
@@ -1596,6 +1682,13 @@ async def send_assistant_message(
     transport_state["send_image"] = _cap_image
     transport_state["send_vcard"] = _cap_vcard
 
+    effective_ai_body = clean_text
+    if (doc_bytes or image_bytes) and not effective_ai_body:
+        effective_ai_body = (
+            "Analizează planul / documentul / imaginea atașată, extrage toate suprafețele (m²), "
+            "grosimile (cm), datele clientului și adresa din Belgia, și pregătește devizul."
+        )
+
     token = _ACTIVE_CHANNEL_TRANSPORT.set(transport_state)
     res_obj: Optional[dict] = None
     try:
@@ -1604,7 +1697,7 @@ async def send_assistant_message(
             group_id=web_group_key,
             sender_phone=f"web:{admin_id}",
             sender_name=admin_full,
-            body=clean_text,
+            body=effective_ai_body,
             media_url="",
             message_type=message_type,
             raw_data=raw_data,
@@ -1618,15 +1711,29 @@ async def send_assistant_message(
     finally:
         _ACTIVE_CHANNEL_TRANSPORT.reset(token)
 
+    _GENERIC_TITLES = {"", "message vocal", "mesaj vocal", "voice message", "nouvelle conversation", "conversație nouă"}
     if audio_bytes and transport_state.get("last_transcript"):
-        user_meta["transcript"] = transport_state["last_transcript"]
-        if not clean_text:
-            user_display = transport_state["last_transcript"]
+        tr_clean = str(transport_state["last_transcript"]).strip()
+        if tr_clean and tr_clean.lower() not in _GENERIC_TITLES:
+            user_meta["transcript"] = tr_clean
+            if not clean_text:
+                user_display = tr_clean
 
-    # Auto-title thread from the first real user prompt / transcript
-    if not thread_title:
-        auto_t = _auto_title_from_text(user_display)
-        if auto_t:
+    # Auto-title thread from the first real user prompt / voice transcript (replaces generic "Message vocal"!)
+    if (thread_title or "").strip().lower() in _GENERIC_TITLES:
+        title_source = ""
+        if (user_display or "").strip().lower() not in _GENERIC_TITLES:
+            title_source = user_display
+        elif captured:
+            first_reply = str(captured[0].get("content") or "")
+            m_dev = re.search(r"\bDEV\d{4}-\d{3,5}\b", first_reply)
+            if m_dev:
+                title_source = f"Deviz {m_dev.group(0)}"
+            else:
+                first_line = re.sub(r"[*_`#]", "", first_reply.splitlines()[0] if first_reply.splitlines() else "").strip()
+                title_source = first_line
+        auto_t = _auto_title_from_text(title_source)
+        if auto_t and auto_t.lower() not in _GENERIC_TITLES:
             thread_title = auto_t
             db.execute(
                 sqlt("UPDATE saas_app.admin_assistant_threads SET title = :title, updated_at = NOW() WHERE id = :tid"),
@@ -1713,18 +1820,22 @@ def get_assistant_attachment(
     db: Session = Depends(get_db),
     current_admin=Depends(get_current_admin),
 ):
-    """Streams an authenticated chat photo or generated quote PDF inline or as download (tenant-isolated)."""
+    """Streams an authenticated chat photo or generated quote PDF inline or as download (admin-isolated)."""
     org_id = str(getattr(current_admin, "organization_id", "") or "")
+    admin_id = str(getattr(current_admin, "id", "") or "")
     if not org_id:
         raise HTTPException(status_code=400, detail="Organization context missing")
 
     _ensure_assistant_chat_tables(db)
     row = db.execute(
         sqlt(
-            "SELECT filename, mime_type, data FROM saas_app.admin_assistant_attachments "
-            "WHERE id = :id AND organization_id = :oid"
+            "SELECT a.filename, a.mime_type, a.data "
+            "FROM saas_app.admin_assistant_attachments a "
+            "LEFT JOIN saas_app.admin_assistant_threads t ON t.id = a.thread_id "
+            "WHERE a.id = :id AND a.organization_id = :oid "
+            "AND (a.thread_id IS NULL OR t.admin_id = :aid)"
         ),
-        {"id": attachment_id, "oid": org_id},
+        {"id": attachment_id, "oid": org_id, "aid": admin_id},
     ).fetchone()
     if not row or row.data is None:
         raise HTTPException(status_code=404, detail="Attachment not found")

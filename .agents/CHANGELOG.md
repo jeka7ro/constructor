@@ -1,5 +1,29 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 14:40 — Eliminat blur-ul de margine (sidebar `shadow-2xl` ascuns + header mobil) & ignorare completă limbă telefon iOS
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/AdminDashboard.jsx` & `frontend/src/index.css`:
+    - Eliminat umbra blurată care se revărsa pe marginea stângă/sus pe mobil (`<aside>` avea `shadow-2xl` chiar când era închis la `-translate-x-full` → acum `invisible shadow-none` când e închis, și eliminat `box-shadow` / `background-image` blurat pe `.pwa-safe-header` sub `768px`).
+    - Afișat steagul `LanguageSelector` direct în bara de sus pe mobil (1-tap schimbare limbă direct pe iPhone, salvată instant în PostgreSQL).
+    - Sincronizat automat în DB (`admin_ui_preferences`) și vechea cheie `localStorage.language` (`ro`/`nl`/`en`/`de`) dacă DB-ul nu are încă `ui_language` salvat.
+  - `frontend/src/components/HeaderDynamicIsland.jsx`, `frontend/src/pages/admin/AdminAssistant.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`:
+    - **Chat-uri 100% private per admin:** fiecare utilizator admin vede și gestionează exclusiv conversațiile, ciornele (`web:{org_id}:{admin_id}:thread:{tid}`) și atașamentele sale proprii (fără intersecție între admini); scos filtrul redundant `Toți / Ale mele` din sidebar.
+    - **Uniformizare 100% Apple pill/circle (`rounded-full`)** pe toate butoanele din Asistent AI (bara de sus, Mod Mașină mobil/desktop, sidebar, card `Creează deviz nou`) și pe butoanele `Briefing` / `🎤` din Dynamic Island + centrare la pixel a clopoțelului din Dynamic Island.
+    - **Dynamic Island upgrade:** când astăzi sunt `0` lucrări și există devize în așteptare, deschide automat direct tab-ul **`Devize (10)`** ca devizele să fie vizibile imediat (nu ascunse în spatele lui *„Nicio lucrare planificată astăzi”*); adăugat bara rapidă **`Asistent AI`** în Dynamic Island cu logo `DC AI`, buton 1-tap **`Briefing`** (deschide Asistentul și rulează automat briefing-ul zilei prin `?new=1&prompt=...`) și buton rapid **`🎤` Vocal / Mașină**.
+  - `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_assistant.py`, `frontend/src/pages/admin/AdminAssistant.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`:
+    - **#1 Briefing complet de dimineață (`daily_briefing`):** șantiere, m², tone nisip, echipe libere, alerte **Grue**, risc **îngheț (`<3°C`)** live Open-Meteo, devize în așteptare/necitite, mesaje clienți necitite și documente auto expirând în 30 zile + card 1-tap **`Briefing azi`** pe ecranul principal.
+    - **#2 Butoane inteligente de continuare (Follow-up chips):** după orice răspuns de Briefing / Planning / Săptămână / Devize / Meteo apar automat 2–3 acțiuni rapide contextuale (`Optimizează ruta`, `Meteo`, `Briefing`, `Chat Clienți`, `Deschide Devize`) fără cost suplimentar AI.
+    - **#4 Extracție automată deviz din poze/PDF cu planuri arhitect / cereri clienți:** prompt dedicat în Gemini 3.1 Pro pentru adunarea camerelor pe `Chape / PUR / EPS`, conversie `mm → cm`, rezumat camere în `notes` și trecere directă la `VERIFICĂ DEVIZUL` + `Vezi PDF` (inclusiv când trimiți fișierul fără text).
+    - **Zero emoji în chat-ul Asistentului AI:** în `RichAssistantText` din `AdminAssistant.jsx`, toate emoji-urile (atât din mesajele vechi din DB, cât și din cele noi: `✅`, `👷`, `📊`, `📐`, `⚠️`, `🟢/🔴`, `📋`, `📅`, `📄`, `💬`, `🚛`, `❄️`, `🌧️`, `☀️`, `🗺️`, `💶`, `📍`, `🪨`, `👉` etc.) sunt randate automat ca **iconițe vectoriale Lucide curate** în paleta aplicației, iar restul emoji-urilor decorative sunt eliminate automat.
+    - **#5 Auto-titlu real pentru conversații vocale** (înlocuiește titlul generic `Message vocal` cu transcrierea reală) + **ascuns dublura `+ Chat nou`** din bara de sus pe desktop când sidebar-ul cu `+ Conversație nouă` este deschis.
+  - `backend/app/api/admin_auth.py`, `backend/app/api/admin_assistant.py`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/pages/admin/AdminAssistant.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`:
+    - **Avataruri rotunde (`rounded-full`)** peste tot în Asistent AI (lista de conversații + mesaje chat) și **upload 1-click poză de profil admin** (`POST /api/admin/me/avatar`) direct cu click/tap pe cercul avatarului din bara de sus (Mac + iPhone), cu crop pătrat automat 512×512 și salvare persistentă în `saas_app.admin_ui_preferences.avatar_url`.
+  - `frontend/src/i18n/index.js`: eliminat complet `getBrowserPreferredLanguage()` — aplicația nu mai ține cont niciodată de limba sistemului iOS/Android al telefonului, ci strict de limba contului admin.
+- **Fișiere:** `backend/app/api/admin_auth.py`, `backend/app/api/admin_assistant.py`, `frontend/src/i18n/index.js`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/pages/admin/AdminAssistant.jsx`, `frontend/src/index.css`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 14:15 — Mod Mașină Full-Screen (`createPortal`) + Optimizare Mobil iPhone pentru Asistentul AI (`/admin/assistant`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

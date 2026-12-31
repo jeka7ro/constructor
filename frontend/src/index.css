@@ -1235,6 +1235,14 @@ a:focus-visible,
   .pwa-safe-header {
     padding-top: 0 !important;
     background-image: none !important;
-    box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.14) !important;
+    box-shadow: none !important;
+  }
+}
+
+/* Crisp mobile header — zero blurry drop-shadow bleeding over top toolbars on iOS Chrome/Safari */
+@media (max-width: 767px) {
+  .pwa-safe-header {
+    background-image: none !important;
+    box-shadow: none !important;
   }
 }

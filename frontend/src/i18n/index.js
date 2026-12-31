@@ -18,19 +18,6 @@ export function getSavedUserLanguage() {
     return ''
 }
 
-export function getBrowserPreferredLanguage() {
-    try {
-        const langs = Array.isArray(navigator.languages) && navigator.languages.length > 0
-            ? navigator.languages
-            : [navigator.language || '']
-        for (const l of langs) {
-            const base = String(l || '').slice(0, 2).toLowerCase()
-            if (VALID_LANGS.has(base)) return base
-        }
-    } catch {}
-    return ''
-}
-
 export function setPersistentUserLanguage(code) {
     const clean = String(code || '').slice(0, 2).toLowerCase()
     if (!VALID_LANGS.has(clean)) return
@@ -51,7 +38,7 @@ i18n
             fr: { translation: fr },
             nl: { translation: nl }
         },
-        lng: getSavedUserLanguage() || getBrowserPreferredLanguage() || 'fr',
+        lng: getSavedUserLanguage() || 'fr',
         fallbackLng: 'fr',
         interpolation: { escapeValue: false },
     })

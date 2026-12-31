@@ -113,7 +113,31 @@ export default function AdminDashboard() {
     const { t, i18n } = useTranslation()
     const [isRefreshingPage, setIsRefreshingPage] = useState(false)
     const [quickAiOpen, setQuickAiOpen] = useState(false)
+    const [uploadingAvatar, setUploadingAvatar] = useState(false)
+    const avatarInputRef = useRef(null)
     const [isMobileNavCompact, setIsMobileNavCompact] = useState(false)
+
+    const handleUploadAdminAvatar = async (e) => {
+        const file = e.target?.files?.[0]
+        e.target.value = ''
+        if (!file || uploadingAvatar) return
+        if (!file.type?.startsWith('image/')) return
+        try {
+            setUploadingAvatar(true)
+            const fd = new FormData()
+            fd.append('file', file)
+            const res = await api.post('/admin/me/avatar', fd, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            })
+            if (res?.data?.avatar_path) {
+                updateAdmin({ ...admin, avatar_path: res.data.avatar_path })
+            }
+        } catch (err) {
+            console.error('Avatar upload failed:', err)
+        } finally {
+            setUploadingAvatar(false)
+        }
+    }
     const lastScrollYRef = useRef(0)
     const mainWorkspaceRef = useRef(null)
     const touchStartYRef = useRef(null)
@@ -137,11 +161,17 @@ export default function AdminDashboard() {
             .then((res) => {
                 const prefs = res?.data || {}
                 const localLang = getSavedUserLanguage()
+                let legacyNonDefaultLang = ''
+                try {
+                    const leg = (localStorage.getItem('language') || '').slice(0, 2).toLowerCase()
+                    if (['ro', 'nl', 'en', 'de'].includes(leg)) legacyNonDefaultLang = leg
+                } catch {}
                 if (prefs.ui_language) {
                     setPersistentUserLanguage(prefs.ui_language)
-                } else if (localLang) {
-                    // First-time seed from current browser so iPhone/other devices inherit it automatically
-                    api.put('/admin/assistant/preferences', { ui_language: localLang }).catch(() => {})
+                } else if (localLang || legacyNonDefaultLang) {
+                    const seedLang = localLang || legacyNonDefaultLang
+                    setPersistentUserLanguage(seedLang)
+                    api.put('/admin/assistant/preferences', { ui_language: seedLang }).catch(() => {})
                 }
                 if (typeof prefs.assistant_auto_speak === 'boolean') {
                     try {
@@ -1210,9 +1240,9 @@ export default function AdminDashboard() {
                         </div>
 
                         {/* Right side items: Language, Theme, Notifications */}
-                        <div className="flex items-center gap-2.5 md:gap-2">
-                           <div className="hidden md:block">
-                               <LanguageSelector variant="dark" className="!text-white !border-white/30 !bg-white/10 hover:!bg-white/20" />
+                        <div className="flex items-center gap-1.5 md:gap-2">
+                           <div className="block">
+                               <LanguageSelector variant="dark" className="!text-white !border-white/30 !bg-white/10 hover:!bg-white/20 !px-2 !py-1 md:!px-2.5 md:!py-1.5" />
                            </div>
                            <div className="w-[1px] h-5 bg-white/20 mx-1 hidden md:block"></div>
                            
@@ -1297,25 +1327,44 @@ export default function AdminDashboard() {
                         
                         <div className="w-[1px] h-7 md:h-8 bg-current/20 hidden sm:block shrink-0"></div>
 
+                        {/* Hidden 1-click profile photo input (desktop + mobile) */}
+                        <input
+                            ref={avatarInputRef}
+                            type="file"
+                            accept="image/*"
+                            onChange={handleUploadAdminAvatar}
+                            className="hidden"
+                        />
+
                         {/* User Profile */}
-                        <div className="hidden sm:flex items-center gap-2 md:gap-2.5 shrink-0 min-w-0">
+                        <div className="flex items-center gap-2 md:gap-2.5 shrink-0 min-w-0">
                             <div className="text-right hidden sm:block min-w-0">
                                 <p className="text-[13px] md:text-sm font-bold leading-none whitespace-nowrap max-w-[130px] lg:max-w-[180px] truncate">{admin?.full_name}</p>
                                 <button type="button" onClick={handleLogout} className="text-[11px] md:text-xs opacity-85 hover:opacity-100 font-semibold flex items-center justify-end w-full gap-1 mt-1 cursor-pointer hover:underline group whitespace-nowrap">
                                     <LogOut className="w-3 h-3 shrink-0 group-hover:-translate-x-0.5 transition-transform"/> {t('admin.logout', 'Déconnexion')}
                                 </button>
                             </div>
-                            {admin?.avatar_path ? (
-                                <img 
-                                    src={admin.avatar_path.startsWith('http') ? admin.avatar_path : `${API_BASE}${admin.avatar_path}`}
-                                    alt={admin.full_name}
-                                    className="hidden sm:block w-8 h-8 md:w-9 md:h-9 rounded-full object-cover object-[center_20%] ring-2 ring-white/20 shadow-md transition-all cursor-pointer hover:scale-105 shrink-0"
-                                    onError={(e) => { e.target.style.display = 'none'; e.target.nextElementSibling.style.display = 'flex' }}
-                                />
-                            ) : null}
-                            <div className={`w-8 h-8 md:w-9 md:h-9 bg-black/15 rounded-full items-center justify-center font-bold shadow-sm cursor-pointer hover:bg-black/25 transition-all border border-current/25 shrink-0 ${admin?.avatar_path ? 'hidden' : 'hidden sm:flex'}`}>
-                                {admin?.full_name?.charAt(0)}
-                            </div>
+                            <button
+                                type="button"
+                                onClick={() => avatarInputRef.current?.click()}
+                                disabled={uploadingAvatar}
+                                title={t('admin.change_avatar', 'Changer la photo de profil')}
+                                aria-label={t('admin.change_avatar', 'Changer la photo de profil')}
+                                className="relative group w-8 h-8 md:w-9 md:h-9 rounded-full overflow-hidden ring-2 ring-white/30 shadow-md transition-all cursor-pointer hover:scale-105 shrink-0 flex items-center justify-center bg-black/20 font-bold"
+                            >
+                                {admin?.avatar_path ? (
+                                    <img
+                                        src={admin.avatar_path.startsWith('http') ? admin.avatar_path : `${API_BASE}${admin.avatar_path}`}
+                                        alt={admin.full_name}
+                                        className="w-full h-full object-cover object-center rounded-full block"
+                                    />
+                                ) : (
+                                    <span className="text-[13px] font-extrabold">{admin?.full_name?.charAt(0)}</span>
+                                )}
+                                <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                    <Camera className="w-3.5 h-3.5 text-white" />
+                                </span>
+                            </button>
                         </div>
                     </div>
                 </header>
@@ -1338,14 +1387,14 @@ export default function AdminDashboard() {
                 onMouseLeave={handleSidebarMouseLeave}
                 className={`
                 ${sidebarExpanded ? 'w-56' : 'w-20'}
-                ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
+                ${sidebarOpen ? 'translate-x-0 visible shadow-2xl' : '-translate-x-full invisible shadow-none md:translate-x-0 md:visible md:shadow-2xl'}
                 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-[80]
                 md:absolute md:inset-y-0 md:left-0 md:h-full md:rounded-[24px]
                 ${darkMode
                     ? 'bg-[#1C1C1E] border border-white/10 text-[#F5F5F7]'
                     : 'bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)]'
                 }
-                ${sidebarHovered && !sidebarOpen ? 'shadow-[0_24px_60px_-12px_rgba(0,0,0,0.45)] ring-1 ring-white/15' : 'shadow-2xl'}
+                ${sidebarHovered && !sidebarOpen ? 'shadow-[0_24px_60px_-12px_rgba(0,0,0,0.45)] ring-1 ring-white/15' : ''}
                 max-md:border-r transition-[width,transform,box-shadow] duration-200 ease-out flex flex-col shrink-0 overflow-hidden
             `}>
                 

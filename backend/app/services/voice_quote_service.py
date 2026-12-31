@@ -1324,7 +1324,7 @@ IMPORTANT TON: {greeting_rule}
 
 Înțelege PERFECT SENSUL real al mesajului (sute de formulări naturale posibile!) și returnează STRICT JSON valid (fără markdown):
 {{
-  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_weather" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "generate_image" | "help" | "assistant_chat" | "ignore",
+  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "daily_briefing" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_weather" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "generate_image" | "help" | "assistant_chat" | "ignore",
   "image_prompt": "dacă intent='generate_image': prompt detaliat de design grafic (compoziție, stil premium, textul EXACT care trebuie scris pe imagine în limba cerută — ex. franceză/română, culori festive/corporate); altfel null",
   "include_org_logo": true/false (pentru generate_image: true dacă cere logo-ul firmei / branding Davide Chape sau o felicitare/poster pentru clienți),
   "image_caption": "dacă intent='generate_image': un mesaj scurt de însoțire în română + textul de trimis clienților dacă e o felicitare/postare; altfel null",
@@ -1347,7 +1347,7 @@ IMPORTANT TON: {greeting_rule}
   "entry_mode": "order" (dacă cere să îl pună DIRECT ÎN PLANNING / comandă programată, ex: „pune direct în planning”, „pune în planning”, „comandă nouă”, „programează”, „planifică”, sau menționează o echipă + o dată, sau client B2B recurent gen Isoflex/Lemmer/Royaux cu dată fixă clară + adresă + suprafață) sau "quote" (dacă cere „pune în devize în așteptare”, „în așteptare”, „lasă-l în așteptare”, sau un deviz estimativ fără programare directă în calendar),
   "team_name": "numele EXACT al echipei din ECHIPE DISPONIBILE dacă a fost menționată vocal/text (ex. 'Badea' -> 'Echipa Badea', 'Vitioc' -> 'Echipa Vitiok', 'Vasia' -> 'Echipa Vasea', 'Petre' -> 'Echipa Petrea', 'echipa cinci'/'echipa 5' -> 'Echipa 5', 'Ionel' -> 'Grue Ionel') sau null",
   "start_time": "ora de start HH:MM dacă a fost menționată (ex: 08:00, 11:30) sau null",
-  "transcript": "transcrierea scurtă a ce a zis",
+  "transcript": "OBLIGATORIU: transcrierea exactă și scurtă în română a ce a dictat adminul în mesajul vocal (ex: 'Aplică discount 20% la devizul 0017' — NICIODATĂ null sau 'Message vocal' când există audio!)",
   "client_name": "Nume Prenume sau Nume Firmă (păstrează ortografia exactă când e scris ca text, corectând doar majuscule evidente gen 'CHiperi'->'Chiperi', sau null)",
   "force_new_client": false (pune true dacă scrie/zice „client nou <Nume>”, „nouveau client ...”, sau „nu, e client nou, îl cheamă ...”),
   "client_type": "fizica" sau "juridica",
@@ -1389,6 +1389,7 @@ IMPORTANT TON: {greeting_rule}
 }}
 
 Ghid complet de intenții (alege EXACT intenția potrivită):
+0. `daily_briefing`: „briefing azi”, „briefing mâine”, „briefing complet”, „rezumatul zilei”, „dă-mi briefing-ul pentru 11 ianuarie”, „cum stăm azi pe scurt (planning + meteo + mesaje + devize)?” => OBLIGATORIU `intent="daily_briefing"` + `check_date` (azi dacă nu specifică, sau data cerută).
 1. `check_date`: „ce avem pe 18 februarie?”, „ce e mâine?”, „ce lucrări are Badea joi?” (pune check_date + team_name dacă a întrebat de o echipă).
 2. `check_week`: „cum stăm săptămâna asta?”, „ce avem săptămâna viitoare?” (pune check_date = o zi din săptămâna cerută).
 3. `check_free_teams`: „cine e liber joi?”, „când avem prima zi liberă pentru 200 m²?”, „care camion e liber mâine?” (pune check_date dacă a zis o zi, și surfaces dacă a zis m²).
@@ -1421,7 +1422,11 @@ Reguli tehnice:
 - „EPS” / „izolație lichidă” / „polistiren lichid” => isolations cu type="eps".
 - Dacă clientul zice „firmă” / „SRL” / „BV” / „Isoflex” / „Lemmer” / „Royaux” / „cu TVA 0 / autolichidare” => client_type="juridica".
 - Dacă cere adresa de unde se află acum („adresa unde mă aflu acuma”, „unde sunt eu acum”, „ia după GPS”, „aici pe șantier unde sunt”) => use_current_location=true și site_address=null.
-- Dacă primești o IMAGINE (screenshot din Apeluri recente, SMS, carte de vizită, schiță/măsurători): citește automat numărul de telefon, numele clientului, emailul, adresa și suprafețele din imagine și returnează-le cu `intent="edit_draft"` (dacă există deja o ciornă) sau `intent="create_quote"` și `is_quote_request=true`!
+- Dacă primești o IMAGINE sau un PDF (plan de arhitect, tabel cu camere/suprafețe, deviz concurență, cerere de ofertă de la client, screenshot SMS/email, carte de vizită, schiță cu măsurători):
+  1) Citește TOATE camerele / zonele (ex: Salon 38 m², Bucătărie 18 m², Hol 12 m², Dormitoare etc.) și **ADUNĂ EXACT suprafața totală (m²)** pe fiecare strat cerut (`Chape` în `surfaces`, `Isolation PUR` / `Isolation EPS` în `isolations`).
+  2) Extrage grosimea în `cm` (dacă pe plan e în `mm`, ex. `80 mm` -> `8` cm!), opțiunile (plasă/treillis, folie/film PE, aspirare/șlefuire/protecție PUR), tipul lucrării (`new` / `repair`), numele clientului / firmei, TVA, telefonul, emailul și adresa belgiană completă.
+  3) Pune în `notes` un rezumat scurt cu camerele adunate (ex. `"Plan: Living 38 m² + Bucătărie 18 m² + Hol 12 m² = 68 m²"`) ca adminul să vadă imediat verificarea calculului.
+  4) Returnează OBLIGATORIU `intent="edit_draft"` (dacă există deja o ciornă) sau `intent="create_quote"` și `is_quote_request=true` ca să se genereze automat **`VERIFICĂ DEVIZUL` + `Vezi PDF`** pe tarifele oficiale Davide Chape!
 {memory_block}{mode_block}"""
 
 
@@ -2230,6 +2235,7 @@ async def handle_voice_quote_group_message(
         handle_check_month_stats,
         handle_check_sand_stations,
         handle_check_weather,
+        handle_daily_briefing,
         find_work_order_by_ref,
         format_work_order_status_ro,
         format_help_message_ro,
@@ -2631,6 +2637,21 @@ async def handle_voice_quote_group_message(
                 _save_chat_memory(db, org_id, group_id, user_utterance, reply_txt, mark_greeted=True)
                 return {"status": "assistant_replied"}
             return {"status": "ignored", "reason": "empty_assistant_reply"}
+
+        if ai_intent == "daily_briefing":
+            b_date = extracted.get("check_date") or extracted.get("approximate_date")
+            msg_brief = handle_daily_briefing(db, org_id, b_date, admin_name)
+            send_whatsapp_group_text(group_id, msg_brief)
+            _save_chat_memory(
+                db,
+                org_id,
+                group_id,
+                user_utterance,
+                msg_brief,
+                checked_date=b_date or get_local_today().isoformat(),
+                mark_greeted=True,
+            )
+            return {"status": "daily_briefing_sent", "date": b_date or get_local_today().isoformat()}
 
         if ai_intent == "check_date":
             q_date = extracted.get("check_date") or extracted.get("approximate_date") or chat_memory.get("last_checked_date")

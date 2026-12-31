@@ -1,11 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from sqlalchemy import text as sqlt
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
 from datetime import datetime, timedelta
 from jose import JWTError, jwt
 import hashlib
+import io
 import os
+import uuid
 
 from app.database import get_db
 from app.models import Admin, User, Organization
@@ -261,7 +264,7 @@ def admin_login(request: Request, credentials: AdminLogin, db: Session = Depends
     
     # Look up matching User record to get avatar_path and potentially issue a worker token
     user_record = db.query(User).filter(User.email == admin.email).first()
-    avatar_path = getattr(user_record, 'avatar_path', None) if user_record else None
+    avatar_path = _resolve_admin_avatar(db, admin, user_record)
 
     worker_token = None
     worker_data = None
@@ -334,11 +337,29 @@ def admin_login(request: Request, credentials: AdminLogin, db: Session = Depends
     }
 
 
+def _resolve_admin_avatar(db: Session, admin: Admin, user_record: Optional[User] = None) -> Optional[str]:
+    """Resolves admin profile photo from `saas_app.admin_ui_preferences.avatar_url`, falling back to matching `User.avatar_path`."""
+    try:
+        row = db.execute(
+            sqlt("SELECT avatar_url FROM saas_app.admin_ui_preferences WHERE admin_id = :aid"),
+            {"aid": str(admin.id)},
+        ).fetchone()
+        if row and getattr(row, "avatar_url", None) and str(row.avatar_url).strip():
+            return str(row.avatar_url).strip()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    if user_record is None:
+        user_record = db.query(User).filter(User.email == admin.email).first()
+    return getattr(user_record, "avatar_path", None) if user_record else None
+
+
 @router.get("/me", response_model=AdminResponse)
 def get_admin_profile(current_admin: Admin = Depends(get_current_admin), db: Session = Depends(get_db)):
     """Get current admin profile"""
-    user_record = db.query(User).filter(User.email == current_admin.email).first()
-    avatar_path = getattr(user_record, 'avatar_path', None) if user_record else None
+    avatar_path = _resolve_admin_avatar(db, current_admin)
     return {
         "id": current_admin.id,
         "email": current_admin.email,
@@ -349,6 +370,72 @@ def get_admin_profile(current_admin: Admin = Depends(get_current_admin), db: Ses
         "avatar_path": avatar_path,
         "created_at": current_admin.created_at,
     }
+
+
+@router.post("/me/avatar")
+async def upload_admin_avatar(
+    file: UploadFile = File(...),
+    current_admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Upload a crisp square profile photo for the currently logged-in admin (saved across Mac/iPhone/iPad)."""
+    from app.storage import upload_file
+    from app.api.admin_assistant import _ensure_assistant_chat_tables
+
+    raw = await file.read()
+    if not raw or len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image too large or empty (max 10 MB)")
+
+    out_bytes = raw
+    content_type = (file.content_type or "image/jpeg").lower()
+    ext = "jpg"
+    try:
+        from PIL import Image, ImageOps
+        img = Image.open(io.BytesIO(raw))
+        img = ImageOps.exif_transpose(img)
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        elif img.mode == "L":
+            img = img.convert("RGB")
+        w, h = img.size
+        side = min(w, h)
+        left = (w - side) // 2
+        top = (h - side) // 2
+        img = img.crop((left, top, left + side, top + side))
+        img.thumbnail((512, 512))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=88, optimize=True)
+        out_bytes = buf.getvalue()
+        content_type = "image/jpeg"
+        ext = "jpg"
+    except Exception:
+        if "png" in content_type:
+            ext = "png"
+        elif "webp" in content_type:
+            ext = "webp"
+
+    fname = f"avatars/admin_{str(current_admin.id)[:8]}_{uuid.uuid4().hex[:8]}.{ext}"
+    avatar_url = upload_file(out_bytes, fname, content_type)
+    if not avatar_url:
+        raise HTTPException(status_code=500, detail="Failed to upload avatar")
+
+    _ensure_assistant_chat_tables(db)
+    org_id = str(getattr(current_admin, "organization_id", "") or "global")
+    db.execute(
+        sqlt("""
+            INSERT INTO saas_app.admin_ui_preferences (admin_id, organization_id, avatar_url, updated_at)
+            VALUES (:aid, :oid, :url, NOW())
+            ON CONFLICT (admin_id) DO UPDATE SET
+                avatar_url = EXCLUDED.avatar_url,
+                updated_at = NOW()
+        """),
+        {"aid": str(current_admin.id), "oid": org_id, "url": avatar_url},
+    )
+    user_record = db.query(User).filter(User.email == current_admin.email).first()
+    if user_record:
+        user_record.avatar_path = avatar_url
+    db.commit()
+    return {"avatar_path": avatar_url}
 
 
 @router.post("/refresh", response_model=Token)
