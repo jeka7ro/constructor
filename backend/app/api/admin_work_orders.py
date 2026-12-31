@@ -169,7 +169,7 @@ class WorkOrderCreate(BaseModel):
     client_company_bank: Optional[str] = None
     client_company_iban: Optional[str] = None
     client_company_swift: Optional[str] = None
-    is_quote: Optional[bool] = False
+    is_quote: Optional[bool] = True
     work_type: Optional[str] = "new"
     use_vat: Optional[bool] = True
     
@@ -189,7 +189,7 @@ class WorkOrderCreate(BaseModel):
     route_distance_km: Optional[float] = None
     route_segments: Optional[list] = None
     # Devis / Quote
-    is_quote: Optional[bool] = False
+    is_quote: Optional[bool] = True
     approximate_date: Optional[str] = None
     status: Optional[str] = None
     prices: Optional[dict] = {}
@@ -1093,7 +1093,7 @@ def list_work_orders(
         else:
             q = q.filter(or_(
                 WorkOrder.is_quote == False,
-                (WorkOrder.is_quote == True) & (WorkOrder.status.in_(['planning', 'confirmed', 'in_progress', 'completed']))
+                (WorkOrder.is_quote == True) & (WorkOrder.status.in_(['planning', 'scheduled', 'confirmed', 'in_progress', 'completed']))
             ))
 
     if slim or invoice_mode or audit_mode:
@@ -1355,7 +1355,12 @@ def create_work_order(
             date_display = date_str
         order_title = f"{count + 1} / {date_display}"
 
-    initial_status = getattr(payload, 'status', None) or ('pending' if getattr(payload, 'is_quote', False) else 'draft')
+    effective_is_quote = True if getattr(payload, 'is_quote', None) is None else bool(getattr(payload, 'is_quote', True))
+    req_status = getattr(payload, 'status', None)
+    if req_status == 'draft' and payload.start_date:
+        initial_status = 'planning'
+    else:
+        initial_status = req_status or ('planning' if payload.start_date else ('pending' if effective_is_quote else 'draft'))
 
     wo = WorkOrder(
         organization_id=current_admin.organization_id,
@@ -1399,7 +1404,7 @@ def create_work_order(
         access_notes=payload.access_notes,
         estimated_price=getattr(payload, 'estimated_price', None),
         status=initial_status,
-        is_quote=getattr(payload, 'is_quote', False),
+        is_quote=effective_is_quote,
         approximate_date=getattr(payload, 'approximate_date', None),
         work_type=getattr(payload, 'work_type', 'new'),
         created_by=current_admin.id,

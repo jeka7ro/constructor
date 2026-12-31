@@ -1139,7 +1139,13 @@
     "truck_start_label": "Start time",
     "truck_end_label": "End time",
     "truck_schedule_saved": "Truck operating hours saved",
-    "truck_speed_auto_note": "Average speed auto-calculated from Flespi GPS history:"
+    "truck_speed_auto_note": "Average speed auto-calculated from Flespi GPS history:",
+    "voice_quote_title": "Quick Quotes via Voice / Text Message (WhatsApp)",
+    "voice_quote_desc": "Send a voice note or text in a dedicated group: the app checks planning load on the requested date, shows a summary, creates the quote + PDF after « OK », and sends to the client after « TRIMITE ».",
+    "voice_quote_group_placeholder": "WhatsApp Group ID (e.g. 120363...@g.us)",
+    "voice_quote_phones_placeholder": "Authorized phone numbers (optional, comma-separated)",
+    "voice_quote_hint": "Leave phone numbers empty to allow all members of this private group. Leave Group ID empty to disable.",
+    "voice_quote_saved": "WhatsApp Voice Quotes settings saved"
   },
   "activities": {
     "title": "Activities",

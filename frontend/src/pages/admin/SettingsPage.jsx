@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck, ShieldCheck, Mail } from 'lucide-react'
+import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck, ShieldCheck, Mail, Mic, RefreshCw } from 'lucide-react'
 import PeppolSettingsPanel from '../../components/PeppolSettingsPanel'
 import EmailInboxSettingsPanel from '../../components/EmailInboxSettingsPanel'
 import api from '../../lib/api'
@@ -88,6 +88,12 @@ export default function SettingsPage() {
     const [dailySummaryEnabled, setDailySummaryEnabled] = useState(true)
     const [dailySummaryTime, setDailySummaryTime] = useState('16:00')
     const [dailySummarySaving, setDailySummarySaving] = useState(false)
+    const [voiceQuoteEnabled, setVoiceQuoteEnabled] = useState(true)
+    const [voiceQuoteGroupId, setVoiceQuoteGroupId] = useState('')
+    const [voiceQuoteAllowedPhones, setVoiceQuoteAllowedPhones] = useState('')
+    const [voiceQuoteSaving, setVoiceQuoteSaving] = useState(false)
+    const [waGroups, setWaGroups] = useState([])
+    const [waGroupsLoading, setWaGroupsLoading] = useState(false)
     const [avgTruckSpeedKmh, setAvgTruckSpeedKmh] = useState(52)
     const [speedSamples, setSpeedSamples] = useState(0)
     const [teamProfiles, setTeamProfiles] = useState([])
@@ -108,6 +114,9 @@ export default function SettingsPage() {
                     if (res.data.truck_work_end_time) setTruckEndTime(res.data.truck_work_end_time)
                     if (typeof res.data.daily_tomorrow_summary_enabled === 'boolean') setDailySummaryEnabled(res.data.daily_tomorrow_summary_enabled)
                     if (res.data.daily_tomorrow_summary_time) setDailySummaryTime(res.data.daily_tomorrow_summary_time)
+                    if (typeof res.data.voice_quote_enabled === 'boolean') setVoiceQuoteEnabled(res.data.voice_quote_enabled)
+                    if (typeof res.data.voice_quote_group_id === 'string') setVoiceQuoteGroupId(res.data.voice_quote_group_id)
+                    if (typeof res.data.voice_quote_allowed_phones === 'string') setVoiceQuoteAllowedPhones(res.data.voice_quote_allowed_phones)
                     if (res.data.avg_truck_speed_kmh) setAvgTruckSpeedKmh(res.data.avg_truck_speed_kmh)
                     if (res.data.speed_samples) setSpeedSamples(res.data.speed_samples)
                     if (Array.isArray(res.data.team_profiles)) setTeamProfiles(res.data.team_profiles)
@@ -178,6 +187,43 @@ export default function SettingsPage() {
             showToast(err.response?.data?.detail || t('common.error', 'Erreur lors de la sauvegarde'), 'error')
         } finally {
             setDailySummarySaving(false)
+        }
+    }
+
+    const loadWaGroups = async () => {
+        try {
+            setWaGroupsLoading(true)
+            const res = await api.get('/admin/teams/whatsapp-groups')
+            setWaGroups(Array.isArray(res?.data?.groups) ? res.data.groups : [])
+        } catch (err) {
+            console.error('Failed to load WhatsApp groups:', err)
+        } finally {
+            setWaGroupsLoading(false)
+        }
+    }
+
+    useEffect(() => {
+        loadWaGroups()
+    }, [])
+
+    const saveVoiceQuoteSettings = async (nextEnabled = voiceQuoteEnabled) => {
+        try {
+            setVoiceQuoteSaving(true)
+            const res = await api.put('/admin/gps-presence-settings', {
+                voice_quote_enabled: Boolean(nextEnabled),
+                voice_quote_group_id: (voiceQuoteGroupId || '').trim(),
+                voice_quote_allowed_phones: (voiceQuoteAllowedPhones || '').trim(),
+            })
+            if (res?.data) {
+                if (typeof res.data.voice_quote_enabled === 'boolean') setVoiceQuoteEnabled(res.data.voice_quote_enabled)
+                setVoiceQuoteGroupId(res.data.voice_quote_group_id || '')
+                setVoiceQuoteAllowedPhones(res.data.voice_quote_allowed_phones || '')
+            }
+            showToast(t('settings.voice_quote_saved', 'Configuration Devis Vocaux WhatsApp enregistrée'), 'success')
+        } catch (err) {
+            showToast(err.response?.data?.detail || t('common.error', 'Erreur lors de la sauvegarde'), 'error')
+        } finally {
+            setVoiceQuoteSaving(false)
         }
     }
 
@@ -657,6 +703,103 @@ export default function SettingsPage() {
                                     >
                                         {dailySummarySaving ? t('common.saving', 'Enregistrement...') : t('common.save', 'Enregistrer')}
                                     </button>
+                                </div>
+                            </div>
+
+                            {/* Voice & Quick Text Quotes via Dedicated WhatsApp Group (Hands-free in car) */}
+                            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-700/70 space-y-3">
+                                <div className="flex items-start justify-between gap-4">
+                                    <div className="flex items-start gap-3 min-w-0">
+                                        <div className="w-9 h-9 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                                            <Mic className="w-4.5 h-4.5" />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <h4 className="text-[14.5px] font-bold text-slate-900 dark:text-white leading-snug">
+                                                {t('settings.voice_quote_title', 'Devis rapides par message vocal / texte (WhatsApp)')}
+                                            </h4>
+                                            <p className="text-[12.5px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                                {t('settings.voice_quote_desc', 'Envoyez un vocal ou texte sur un groupe dédié : l’application vérifie la charge du planning à la date souhaitée, affiche le récapitulatif, crée le devis + PDF après « OK », puis l’envoie au client après « TRIMITE ».')}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={voiceQuoteEnabled}
+                                        disabled={gpsNotifyLoading || voiceQuoteSaving}
+                                        onClick={() => {
+                                            const nextVal = !voiceQuoteEnabled
+                                            setVoiceQuoteEnabled(nextVal)
+                                            saveVoiceQuoteSettings(nextVal)
+                                        }}
+                                        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer touch-manipulation ${
+                                            voiceQuoteEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                                        } ${gpsNotifyLoading || voiceQuoteSaving ? 'opacity-60' : ''}`}
+                                    >
+                                        <span
+                                            className="inline-block rounded-full bg-white shadow-sm transition-transform"
+                                            style={{
+                                                width: '22px',
+                                                height: '22px',
+                                                transform: voiceQuoteEnabled ? 'translateX(23px)' : 'translateX(3px)',
+                                            }}
+                                        />
+                                    </button>
+                                </div>
+
+                                <div className="pl-0 sm:pl-12 space-y-2.5">
+                                    <div className="flex items-center gap-2">
+                                        {waGroups.length > 0 && (
+                                            <select
+                                                value={waGroups.some(g => g.id === voiceQuoteGroupId) ? voiceQuoteGroupId : ''}
+                                                onChange={(e) => {
+                                                    if (e.target.value) setVoiceQuoteGroupId(e.target.value)
+                                                }}
+                                                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[13.5px] font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                            >
+                                                <option value="">{t('teams.whatsapp_select_group', 'Choisir un groupe WhatsApp connecté...')}</option>
+                                                {waGroups.map(g => (
+                                                    <option key={g.id} value={g.id}>{g.name} ({g.id})</option>
+                                                ))}
+                                            </select>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={loadWaGroups}
+                                            disabled={waGroupsLoading}
+                                            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[12px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer shrink-0 disabled:opacity-50"
+                                        >
+                                            <RefreshCw className={`w-3.5 h-3.5 ${waGroupsLoading ? 'animate-spin' : ''}`} />
+                                            <span>{t('teams.whatsapp_refresh_groups', 'Actualiser')}</span>
+                                        </button>
+                                    </div>
+                                    <div className="flex flex-col sm:flex-row gap-2">
+                                        <input
+                                            type="text"
+                                            value={voiceQuoteGroupId}
+                                            onChange={(e) => setVoiceQuoteGroupId(e.target.value)}
+                                            placeholder={t('settings.voice_quote_group_placeholder', 'ID Groupe WhatsApp (ex: 120363...@g.us)')}
+                                            className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[13.5px] font-mono text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                        />
+                                        <input
+                                            type="text"
+                                            value={voiceQuoteAllowedPhones}
+                                            onChange={(e) => setVoiceQuoteAllowedPhones(e.target.value)}
+                                            placeholder={t('settings.voice_quote_phones_placeholder', 'Téléphones autorisés (optionnel, séparés par virgule)')}
+                                            className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[13.5px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={voiceQuoteSaving}
+                                            onClick={() => saveVoiceQuoteSettings(voiceQuoteEnabled)}
+                                            className="px-4 py-2.5 rounded-xl bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] text-[13.5px] font-bold shadow-xs hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                        >
+                                            {voiceQuoteSaving ? t('common.saving', 'Enregistrement...') : t('common.save', 'Enregistrer')}
+                                        </button>
+                                    </div>
+                                    <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+                                        {t('settings.voice_quote_hint', 'Laissez les téléphones vides pour autoriser tous les membres de ce groupe privé. Laissez l’ID groupe vide pour désactiver.')}
+                                    </p>
                                 </div>
                             </div>
                         </div>

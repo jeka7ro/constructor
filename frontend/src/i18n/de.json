@@ -1138,7 +1138,13 @@
     "truck_start_label": "Startzeit",
     "truck_end_label": "Endzeit",
     "truck_schedule_saved": "LKW-Betriebszeiten gespeichert",
-    "truck_speed_auto_note": "Durchschnittsgeschwindigkeit automatisch aus dem Flespi-GPS-Verlauf berechnet:"
+    "truck_speed_auto_note": "Durchschnittsgeschwindigkeit automatisch aus dem Flespi-GPS-Verlauf berechnet:",
+    "voice_quote_title": "Schnelle Angebote per Sprach- / Textnachricht (WhatsApp)",
+    "voice_quote_desc": "Senden Sie eine Sprach- oder Textnachricht in einer eigenen Gruppe: Die App prüft die Auslastung am Wunschdatum, zeigt die Übersicht, erstellt Angebot + PDF nach « OK » und sendet an den Kunden nach « TRIMITE ».",
+    "voice_quote_group_placeholder": "WhatsApp-Gruppen-ID (z.B. 120363...@g.us)",
+    "voice_quote_phones_placeholder": "Autorisierte Nummern (optional, kommagetrennt)",
+    "voice_quote_hint": "Leer lassen, um alle Mitglieder dieser privaten Gruppe zuzulassen. Gruppen-ID leer lassen zum Deaktivieren.",
+    "voice_quote_saved": "WhatsApp-Sprachangebote gespeichert"
   },
   "activities": {
     "title": "Activities",

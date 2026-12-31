@@ -1,5 +1,169 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 09:00 — Toggle ON/OFF pentru grupul WhatsApp Asistent Vocal în Setări (0 hardcodare)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Adăugat câmp additiv `organizations.voice_quote_enabled` (`BOOLEAN DEFAULT TRUE`) în `main.py`, `clockin.py` și `voice_quote_service.py` (când e OFF, botul ignoră grupul fără a șterge ID-ul salvat), plus comutator vizual `ON/OFF` (`role="switch"`) în `frontend/src/pages/admin/SettingsPage.jsx` în cardul *Devize rapide WhatsApp*.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/clockin.py`, `backend/main.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare legare DB + push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:56 — Super-Smart AI Dispatch Copilot pe WhatsApp (ton personal „Da, Iulian...” + 13+ scenarii operaționale Davide Chape)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Creat modulul dedicat `backend/app/services/voice_assistant_skills.py` și integrat în `backend/app/services/voice_quote_service.py`:
+    - **Ton natural, personal:** răspunde cald și direct pe nume (*„Da, Iulian, adăugăm imediat!”*, *„Sigur, Iulian!”*, *„Gata, Iulian!”*) cu context live injectat în AI (echipe + capacități camioane, praguri tarife Davide Chape).
+    - **13+ scenarii reale de dispecerat și devize (toate conectate la baza reală, 0 invenții):**
+      1. Devize & Comenzi vocale / hibride (Text client + Vocal detalii, potrivire fuzzy client, Locație WhatsApp, Planning vs Devize în așteptare).
+      2. Planning pe o zi (inclusiv filtrat pe o echipă + lista echipelor libere în acea zi).
+      3. Situație pe întreaga săptămână (`check_week` Luni–Sâmbătă + alerte Grue + libere).
+      4. Căutare echipe / zile libere (`check_free_teams` pe o zi sau pe următoarele 7 zile lucrătoare, raportat la tonaj/camion).
+      5. Fișă client completă (`check_client` cu potrivire fuzzy, date contact, tarife preferențiale exacte + ultimele 5 lucrări).
+      6. Listă *Devize în așteptare* (`check_pending_quotes`).
+      7. Calculator instant preț oficial + nisip/ciment/m³ + verificare Grue fără creare deviz (`quick_price_estimate`, inclusiv cu tarife preferențiale client).
+      8. Statistici lunare (`check_month_stats`: lucrări, m², tone nisip, valoare HT).
+      9. Cele mai apropiate 3 stații de nisip din Belgia cu preț/tonă și link Google Maps (`check_sand_stations` pe oraș sau pe Locația WhatsApp).
+      10. Verificare status deviz/lucrare (`check_work_order`) + trimitere PDF la cerere (`get_quote_pdf`).
+      11. Reprogramare / schimbare echipă pe o lucrare existentă (`modify_existing_order` cu confirmare sigură prin `OK`).
+      12. Ghid rapid (`help`) + răspunsuri conversaționale punctuale de domeniu (`assistant_chat`).
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py` (nou), `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Test complet 10+ skill-uri read-only pe baza reală PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:52 — GPS vocal curat exclusiv prin Locație / Live Location WhatsApp (fără Flespi pe mașina adminului)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Eliminată opțiunea Flespi pentru vehiculul adminului din `voice_quote_service.py`, `clockin.py`, `main.py`, `SettingsPage.jsx` și traducerile i18n; „adresa unde mă aflu acuma” folosește curat exclusiv **Locația WhatsApp / Live Location** (`📎 → Locație → Locația actuală`), trimisă fie înainte de vocal (salvată 15 min), fie după vocal, cu reverse-geocoding Google Maps direct în adresa exactă + km.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/clockin.py`, `backend/main.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:52 — GPS vocal curat exclusiv prin Locație / Live Location WhatsApp (fără Flespi pe mașina adminului)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Eliminată opțiunea Flespi pentru vehiculul adminului din `voice_quote_service.py`, `clockin.py`, `main.py`, `SettingsPage.jsx` și traducerile i18n; „adresa unde mă aflu acuma” folosește curat exclusiv **Locația WhatsApp / Live Location** (`📎 → Locație → Locația actuală`), trimisă fie înainte de vocal (salvată 15 min), fie după vocal, cu reverse-geocoding Google Maps direct în adresa exactă + km.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/clockin.py`, `backend/main.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:50 — Logo WhatsApp roșu cu DC auriu + microfon pentru grupul de devize vocale
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Generat logo dedicat în aceeași familie vizuală cu `davide_whatsapp_green.svg` / `davide_whatsapp_blue.svg` (fundal roșu-rubiniu cu gradient, inel metalic auriu calibrat pentru crop-ul circular WhatsApp, monograma oficială DC aurie + microfon auriu cu unde acustice), salvat ca SVG + PNG 1024×1024 pregătit direct de încărcat în WhatsApp.
+- **Fișiere:** `frontend/public/davide_whatsapp_red_voice.svg`, `frontend/public/davide_whatsapp_red_voice.png`, `davide_whatsapp_red_voice.png`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Verificat vizual PNG 1024×1024 (margini, contrast, crop circular) — OK.
+
+### 2026-12-31 08:50 — Logo WhatsApp roșu cu DC auriu + microfon pentru grupul de devize vocale
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Generat logo dedicat în aceeași familie vizuală cu `davide_whatsapp_green.svg` / `davide_whatsapp_blue.svg` (fundal roșu-rubiniu cu gradient, inel metalic auriu calibrat pentru crop-ul circular WhatsApp, monograma oficială DC aurie + microfon auriu cu unde acustice), salvat ca SVG + PNG 1024×1024 pregătit direct de încărcat în WhatsApp.
+- **Fișiere:** `frontend/public/davide_whatsapp_red_voice.svg`, `frontend/public/davide_whatsapp_red_voice.png`, `davide_whatsapp_red_voice.png`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Verificat vizual PNG 1024×1024 (margini, contrast, crop circular) — OK.
+
+### 2026-12-31 08:47 — Destinație vocală explicită (Devize în așteptare vs Direct în Planning) + Toate sursele cu număr secvențial DEV în Lista de Devize
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`: adminul poate alege vocal/text între **„pune în devize în așteptare”** (`status='pending'`, fără `start_date` → apare în panoul *DEVIS EN ATTENTE* din Planning + *Lista Devize*) și **„pune direct în planning”** (`status='planning'`, cu `start_date`/`start_time`/`assigned_team_id` → apare direct în calendarul Planning + *Lista Devize*); ambele primesc număr secvențial `DEV2027-XXXX` și `is_quote=True`. La `TRIMITE`, statusul nu mai devine `'sent'` (rămâne `'pending'`/`'planning'`) ca devizul să nu dispară din *DEVIS EN ATTENTE* până la programare.
+  - **Unificare 100% Lista de Devize + număr `DEV` pentru toate sursele:**
+    - `backend/app/api/admin_work_orders.py`: `WorkOrderCreate.is_quote` implicit `True`, status `'planning'` automat când există `start_date` și `'scheduled'` inclus în filtrul Planning.
+    - `frontend/src/pages/admin/AdminOverview.jsx`: adăugarea rapidă din Planning trimite acum `is_quote: true` și `status: date ? 'planning' : 'pending'`, astfel încât apare și în Lista de Devize cu număr `DEV`.
+    - `frontend/src/pages/admin/WorkOrderForm.jsx`: adăugarea manuală trimite `is_quote: true`.
+    - `frontend/src/pages/admin/QuotesManagement.jsx`: etichetă de sursă `WhatsApp` pentru devizele create vocal (`source_system='whatsapp_voice'`).
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `frontend/src/pages/admin/QuotesManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste comenzi `în așteptare` / `direct în planning` PASS + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:47 — Destinație vocală explicită (Devize în așteptare vs Direct în Planning) + Toate sursele cu număr secvențial DEV în Lista de Devize
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`: adminul poate alege vocal/text între **„pune în devize în așteptare”** (`status='pending'`, fără `start_date` → apare în panoul *DEVIS EN ATTENTE* din Planning + *Lista Devize*) și **„pune direct în planning”** (`status='planning'`, cu `start_date`/`start_time`/`assigned_team_id` → apare direct în calendarul Planning + *Lista Devize*); ambele primesc număr secvențial `DEV2027-XXXX` și `is_quote=True`. La `TRIMITE`, statusul nu mai devine `'sent'` (rămâne `'pending'`/`'planning'`) ca devizul să nu dispară din *DEVIS EN ATTENTE* până la programare.
+  - **Unificare 100% Lista de Devize + număr `DEV` pentru toate sursele:**
+    - `backend/app/api/admin_work_orders.py`: `WorkOrderCreate.is_quote` implicit `True`, status `'planning'` automat când există `start_date` și `'scheduled'` inclus în filtrul Planning.
+    - `frontend/src/pages/admin/AdminOverview.jsx`: adăugarea rapidă din Planning trimite acum `is_quote: true` și `status: date ? 'planning' : 'pending'`, astfel încât apare și în Lista de Devize cu număr `DEV`.
+    - `frontend/src/pages/admin/WorkOrderForm.jsx`: adăugarea manuală trimite `is_quote: true`.
+    - `frontend/src/pages/admin/QuotesManagement.jsx`: etichetă de sursă `WhatsApp` pentru devizele create vocal (`source_system='whatsapp_voice'`).
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/AdminOverview.jsx`, `frontend/src/pages/admin/WorkOrderForm.jsx`, `frontend/src/pages/admin/QuotesManagement.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste comenzi `în așteptare` / `direct în planning` PASS + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:44 — Flux hibrid Text (nume client) + Vocal (restul detaliilor)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`:
+    - Adminul poate scrie numele clientului ca text curat (*„client nou Jean Dupont”*, *„Andrei Chiperi”*, *„Vasile Popescu”*) atât **înainte** de mesajul vocal, cât și **după** mesajul vocal (pentru ortografie exactă).
+    - Când scrie doar numele clientului înainte de vocal, ciorna salvează clientul (cu `force_new_client=True` garantat la *„client nou ...”*) și răspunde scurt pe 2 rânduri (`👤 Client nou pregătit: ... / 🎤 Trimite acum mesajul vocal...`); vocalul următor cu suprafețe/adresă/dată/echipă se lipește automat pe acel client fără să îl șteargă.
+    - Salutările banale (*„salut”*, *„mersi”*) rămân ignorate.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste reale Gemini AI (text client -> merge vocal + ignorare salutări) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:44 — Flux hibrid Text (nume client) + Vocal (restul detaliilor)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`:
+    - Adminul poate scrie numele clientului ca text curat (*„client nou Jean Dupont”*, *„Andrei Chiperi”*, *„Vasile Popescu”*) atât **înainte** de mesajul vocal, cât și **după** mesajul vocal (pentru ortografie exactă).
+    - Când scrie doar numele clientului înainte de vocal, ciorna salvează clientul (cu `force_new_client=True` garantat la *„client nou ...”*) și răspunde scurt pe 2 rânduri (`👤 Client nou pregătit: ... / 🎤 Trimite acum mesajul vocal...`); vocalul următor cu suprafețe/adresă/dată/echipă se lipește automat pe acel client fără să îl șteargă.
+    - Salutările banale (*„salut”*, *„mersi”*) rămân ignorate.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste reale Gemini AI (text client -> merge vocal + ignorare salutări) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:42 — Potrivire aproximativă client + confirmare explicită & adresă automată din GPS („unde mă aflu acuma”)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Potrivire aproximativă (fuzzy/fonetică) a numelui de client (`voice_quote_service.py`):** `_client_name_similarity` + `match_existing_client` recunosc pronunții aproximative (ex. *„Jea Dpno”* → *„Jean Dupont”*, *„Isoflx”* → *„Isoflex”*, *„Roiaux”* → *„Royaux”*, ordine inversată a numelor). Când potrivirea e aproximativă, preview-ul de pe WhatsApp întreabă explicit dacă e clientul corect (`🔎 Confirmare client: Am înțeles Jean Dupont...`) și permite suprascrierea vocală (`force_new_client` dacă zice *„nu, e client nou...”*).
+  - **Adresă automată din GPS („adresa unde mă aflu acuma”):**
+    - Suport **Locație WhatsApp** (`📎 → Locație → Locația actuală`, `type="location"` în `webhooks.py` + `extract_location_from_webhook`): funcționează atât trimisă ÎNAINTE de vocal (salvată 15 min), cât și DUPĂ vocal când botul cere locația; face reverse-geocoding Google Maps în adresa exactă de stradă din Belgia + calculează automat distanța și transportul.
+    - Suport **GPS Live Flespi din mașina adminului**: coloană additivă `organizations.voice_quote_gps_vehicle_id` (`main.py`, `clockin.py`) + selector opțional de vehicul în `SettingsPage.jsx` (+ traduceri 5 limbi). Dacă adminul are tracker Flespi pe mașină și o selectează în Setări, comanda vocală *„adresa unde mă aflu acuma”* citește direct coordonatele live Flespi fără niciun tap în plus.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/webhooks.py`, `backend/app/api/clockin.py`, `backend/main.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Unit teste fuzzy client + GPS + reverse geocode live PASS + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:42 — Potrivire aproximativă client + confirmare explicită & adresă automată din GPS („unde mă aflu acuma”)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Potrivire aproximativă (fuzzy/fonetică) a numelui de client (`voice_quote_service.py`):** `_client_name_similarity` + `match_existing_client` recunosc pronunții aproximative (ex. *„Jea Dpno”* → *„Jean Dupont”*, *„Isoflx”* → *„Isoflex”*, *„Roiaux”* → *„Royaux”*, ordine inversată a numelor). Când potrivirea e aproximativă, preview-ul de pe WhatsApp întreabă explicit dacă e clientul corect (`🔎 Confirmare client: Am înțeles Jean Dupont...`) și permite suprascrierea vocală (`force_new_client` dacă zice *„nu, e client nou...”*).
+  - **Adresă automată din GPS („adresa unde mă aflu acuma”):**
+    - Suport **Locație WhatsApp** (`📎 → Locație → Locația actuală`, `type="location"` în `webhooks.py` + `extract_location_from_webhook`): funcționează atât trimisă ÎNAINTE de vocal (salvată 15 min), cât și DUPĂ vocal când botul cere locația; face reverse-geocoding Google Maps în adresa exactă de stradă din Belgia + calculează automat distanța și transportul.
+    - Suport **GPS Live Flespi din mașina adminului**: coloană additivă `organizations.voice_quote_gps_vehicle_id` (`main.py`, `clockin.py`) + selector opțional de vehicul în `SettingsPage.jsx` (+ traduceri 5 limbi). Dacă adminul are tracker Flespi pe mașină și o selectează în Setări, comanda vocală *„adresa unde mă aflu acuma”* citește direct coordonatele live Flespi fără niciun tap în plus.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/webhooks.py`, `backend/app/api/clockin.py`, `backend/main.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Unit teste fuzzy client + GPS + reverse geocode live PASS + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:38 — Recunoaștere vocală completă pentru numele echipei la crearea rapidă în Planning + Devize
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`:
+    - Injectată lista live de echipe active din baza de date (`get_active_team_names`) direct în prompt-ul AI (Gemini/OpenAI), astfel încât numele pronunțate natural în română (ex. *Badea, Vitiok/Vitioc, Vasea/Vasia, Petrea/Petre, echipa 5 / cinci, Grue Ionel, Grue Alexei*) să fie recunoscute exact atât la dictarea inițială, cât și la corecție sau confirmare.
+    - Extins `match_team_by_name` cu suport pentru cifre/cuvinte (`5` / `cinci` → `Echipa 5`), prepoziții (`la Badea`, `cu Vitiok`) și potrivire fonetică/fuzzy (`difflib`), plus `detect_command` pentru `ok 5` / `planifică 5`.
+    - În preview-ul de verificare: afișează echipa aleasă + avertizare live de **Grue** (tonaj cumulat pe echipă în acea zi vs capacitate camion) ÎNAINTE de confirmare; semnalează clar dacă o echipă pronunțată nu a fost recunoscută cu lista celor disponibile.
+    - Salvează `assigned_team_id` pe `WorkOrder` atât în modul **Planning + Devize**, cât și la creare **Deviz** când a fost menționată echipa.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste unitare + DB read-only (echipe reale + preview Grue) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:38 — Recunoaștere vocală completă pentru numele echipei la crearea rapidă în Planning + Devize
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`:
+    - Injectată lista live de echipe active din baza de date (`get_active_team_names`) direct în prompt-ul AI (Gemini/OpenAI), astfel încât numele pronunțate natural în română (ex. *Badea, Vitiok/Vitioc, Vasea/Vasia, Petrea/Petre, echipa 5 / cinci, Grue Ionel, Grue Alexei*) să fie recunoscute exact atât la dictarea inițială, cât și la corecție sau confirmare.
+    - Extins `match_team_by_name` cu suport pentru cifre/cuvinte (`5` / `cinci` → `Echipa 5`), prepoziții (`la Badea`, `cu Vitiok`) și potrivire fonetică/fuzzy (`difflib`), plus `detect_command` pentru `ok 5` / `planifică 5`.
+    - În preview-ul de verificare: afișează echipa aleasă + avertizare live de **Grue** (tonaj cumulat pe echipă în acea zi vs capacitate camion) ÎNAINTE de confirmare; semnalează clar dacă o echipă pronunțată nu a fost recunoscută cu lista celor disponibile.
+    - Salvează `assigned_team_id` pe `WorkOrder` atât în modul **Planning + Devize**, cât și la creare **Deviz** când a fost menționată echipa.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste unitare + DB read-only (echipe reale + preview Grue) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
+### 2026-12-31 08:36 — Devize rapide prin mesaj vocal / text pe grup WhatsApp dedicat (Preview + Verificare Planning pe Dată → OK/PDF → TRIMITE)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Serviciu dedicat `backend/app/services/voice_quote_service.py` + tabel additiv `saas_app.voice_quote_drafts`:** flux sigur în 3 pași pentru administrator (ex. Carabet Iulian din mașină, în română) atât pentru **Devize**, cât și pentru **Comenzi directe în Planning + Devize** (ex. *„Isoflex șapă 120 cu 8 marți 15 februarie, Gent...”*):
+    1. Vocal (`.ogg`/audio) sau text → transcriere & înțelegere inteligentă de intenție prin Gemini Flash (cu fallback OpenAI Whisper + GPT-4o-mini): recunoaște natural atât comenzi vocale (*„vreau un deviz...”*, *„comandă nouă Isoflex...”*, *„da e ok, pune-l la Badea”*, *„trimite-l pe whatsapp”*, *„anulează”*), cât și **interogări de Planning pe o dată** (*„verifică ce avem pe 18 februarie”* → răspunde imediat cu lista completă pe lucrări, cantități `m² × cm`, tone nisip, echipe și alertă Grue).
+    2. Pentru devize/comenzi: potrivire client existent (inclusiv tarife preferențiale gen Isoflex), geocoding adresă + km + calcul oficial `pricing_engine.py`, încărcare Planning pe data cerută → rezumat în română **fără** a crea nimic în `work_orders`; corecțiile ulterioare vocale/text se contopesc în aceeași ciornă.
+    3. Confirmare vocală sau text (`OK` / `OK Badea` / `PLANIFICĂ [Echipă]` / `DEVIZ`) → creează devizul oficial `DEV2027-XXXX` (în `Planning + Devize` cu `start_date`/`start_time`/`assigned_team_id` + avertisment automat de Grue dacă depășește tonajul camionului, sau doar ca deviz `draft`), generează PDF-ul oficial 1:1 și **trimite PDF-ul direct pe grupul WhatsApp** + link admin pentru verificare.
+    3. Răspuns `TRIMITE` / `TRIMITE WHATSAPP` / `TRIMITE EMAIL` → trimite PDF-ul + linkul public de confirmare clientului pe canalul ales și confirmă pe grup.
+  - **Webhook & Setări:** conectat în `backend/app/api/webhooks.py` (cu `from_me` ignorat și whitelist opțional pe numere autorizate → zero bucle), coloane additive `organizations.voice_quote_group_id` & `voice_quote_allowed_phones` în `clockin.py`/`main.py`, și secțiune dedicată cu selector automat de grupuri UltraMsg în `frontend/src/pages/admin/SettingsPage.jsx` + traduceri 5 limbi.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/webhooks.py`, `backend/app/api/clockin.py`, `backend/main.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `frontend/src/i18n/{fr,ro,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Unit teste `voice_quote_service` + test DB read-only Planning PASS + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-30 21:44 — Configuratorul nou v2 portat pe linkul lui Jordi (`/calculator`) cu integrarea We-R / iframe / n8n 100% intactă
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

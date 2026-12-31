@@ -753,7 +753,9 @@ export default function QuotesManagement() {
                         ? t('source.devis', 'Devis Online')
                         : src === 'robaws'
                             ? t('source.robaws', 'Robaws')
-                            : src === 'partner'
+                            : src === 'whatsapp_voice'
+                                ? t('source.whatsapp', 'WhatsApp')
+                                : src === 'partner'
                                 ? t('source.partner', 'Partener')
                                 : t('source.manual', 'Manual');
 

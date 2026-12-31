@@ -1093,7 +1093,8 @@ export default function AdminOverview() {
                 client_id: quickCreateForm.clientId || null,
                 work_type: quickCreateForm.work_type || 'new',
                 use_vat: quickCreateForm.use_vat !== false,
-                status: 'draft',
+                is_quote: true,
+                status: quickCreateData?.date ? 'planning' : 'pending',
                 volumes: quickCreateItems.filter(i => parseFloat(i.surface) > 0).map((item, idx, arr) => {
                     let chapeIndex = 1;
                     if (item.type === 'chape') {

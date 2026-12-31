@@ -1139,7 +1139,13 @@
     "truck_start_label": "Startuur",
     "truck_end_label": "Einduur",
     "truck_schedule_saved": "Vrachtwagenuren opgeslagen",
-    "truck_speed_auto_note": "Gemiddelde snelheid automatisch berekend uit Flespi GPS-historiek:"
+    "truck_speed_auto_note": "Gemiddelde snelheid automatisch berekend uit Flespi GPS-historiek:",
+    "voice_quote_title": "Snelle offertes via spraak- / tekstbericht (WhatsApp)",
+    "voice_quote_desc": "Stuur een spraak- of tekstbericht in een eigen groep: de app controleert de planning op de gevraagde datum, toont een overzicht, maakt de offerte + PDF na « OK » en verstuurt naar de klant na « TRIMITE ».",
+    "voice_quote_group_placeholder": "WhatsApp-groep ID (bv: 120363...@g.us)",
+    "voice_quote_phones_placeholder": "Toegestane nummers (optioneel, kommagescheiden)",
+    "voice_quote_hint": "Laat nummers leeg om alle leden van deze privégroep toe te staan. Laat groep-ID leeg om uit te schakelen.",
+    "voice_quote_saved": "WhatsApp spraakoffertes opgeslagen"
   },
   "activities": {
     "title": "Activities",

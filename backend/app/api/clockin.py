@@ -1604,6 +1604,9 @@ class GpsPresenceNotifySettingsUpdate(BaseModel):
     truck_work_end_time: Optional[str] = None    # "HH:MM", default "20:00"
     daily_tomorrow_summary_enabled: Optional[bool] = None
     daily_tomorrow_summary_time: Optional[str] = None  # "HH:MM", default "16:00"
+    voice_quote_enabled: Optional[bool] = None
+    voice_quote_group_id: Optional[str] = None
+    voice_quote_allowed_phones: Optional[str] = None
 
 
 def _normalize_hhmm_or_raise(val: str, field_name: str) -> str:
@@ -1633,6 +1636,9 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
     truck_end = "20:00"
     summary_enabled = True
     summary_time = "16:00"
+    voice_quote_enabled = True
+    voice_quote_group_id = ""
+    voice_quote_allowed_phones = ""
     if org_id:
         try:
             row = db.execute(
@@ -1642,7 +1648,10 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
                     "COALESCE(truck_work_start_time, '07:00') AS tstart, "
                     "COALESCE(truck_work_end_time, '20:00') AS tend, "
                     "COALESCE(daily_tomorrow_summary_enabled, TRUE) AS sum_en, "
-                    "COALESCE(daily_tomorrow_summary_time, '16:00') AS sum_tm "
+                    "COALESCE(daily_tomorrow_summary_time, '16:00') AS sum_tm, "
+                    "COALESCE(voice_quote_enabled, TRUE) AS vq_en, "
+                    "COALESCE(voice_quote_group_id, '') AS vq_gid, "
+                    "COALESCE(voice_quote_allowed_phones, '') AS vq_phones "
                     "FROM saas_app.organizations WHERE id = :oid"
                 ),
                 {"oid": str(org_id)},
@@ -1654,6 +1663,9 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
                 truck_end = str(row.tend or "20:00")
                 summary_enabled = bool(row.sum_en)
                 summary_time = str(row.sum_tm or "16:00")
+                voice_quote_enabled = bool(row.vq_en)
+                voice_quote_group_id = str(row.vq_gid or "")
+                voice_quote_allowed_phones = str(row.vq_phones or "")
         except Exception:
             try:
                 db.rollback()
@@ -1689,6 +1701,9 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
         "truck_work_end_time": truck_end,
         "daily_tomorrow_summary_enabled": summary_enabled,
         "daily_tomorrow_summary_time": summary_time,
+        "voice_quote_enabled": voice_quote_enabled,
+        "voice_quote_group_id": voice_quote_group_id,
+        "voice_quote_allowed_phones": voice_quote_allowed_phones,
         "avg_truck_speed_kmh": prod.get("avg_truck_speed_kmh", 52.0),
         "speed_samples": prod.get("speed_samples", 0),
         "speed_by_team_id": prod.get("speed_by_team_id") or {},
@@ -1751,6 +1766,21 @@ def update_gps_presence_settings(
         if payload.daily_tomorrow_summary_time is not None
         else current["daily_tomorrow_summary_time"]
     )
+    next_vq_enabled = (
+        bool(payload.voice_quote_enabled)
+        if payload.voice_quote_enabled is not None
+        else bool(current.get("voice_quote_enabled", True))
+    )
+    next_vq_group_id = (
+        ((payload.voice_quote_group_id or "").strip() or None)
+        if payload.voice_quote_group_id is not None
+        else ((current.get("voice_quote_group_id") or "").strip() or None)
+    )
+    next_vq_phones = (
+        ((payload.voice_quote_allowed_phones or "").strip() or None)
+        if payload.voice_quote_allowed_phones is not None
+        else ((current.get("voice_quote_allowed_phones") or "").strip() or None)
+    )
 
     try:
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS gps_notify_group_all BOOLEAN DEFAULT FALSE"))
@@ -1760,12 +1790,16 @@ def update_gps_presence_settings(
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS daily_tomorrow_summary_enabled BOOLEAN DEFAULT TRUE"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS daily_tomorrow_summary_time VARCHAR(5) DEFAULT '16:00'"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS daily_tomorrow_summary_last_sent VARCHAR(20)"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_enabled BOOLEAN DEFAULT TRUE"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_group_id VARCHAR(120)"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_allowed_phones TEXT"))
         db.execute(
             sqlt(
                 "UPDATE saas_app.organizations "
                 "SET gps_notify_group_all = :na, gps_notify_group_id = :gid, "
                 "    truck_work_start_time = :tstart, truck_work_end_time = :tend, "
-                "    daily_tomorrow_summary_enabled = :sum_en, daily_tomorrow_summary_time = :sum_tm "
+                "    daily_tomorrow_summary_enabled = :sum_en, daily_tomorrow_summary_time = :sum_tm, "
+                "    voice_quote_enabled = :vq_en, voice_quote_group_id = :vq_gid, voice_quote_allowed_phones = :vq_phones "
                 "WHERE id = :oid"
             ),
             {
@@ -1775,6 +1809,9 @@ def update_gps_presence_settings(
                 "tend": next_end,
                 "sum_en": next_sum_enabled,
                 "sum_tm": next_sum_time,
+                "vq_en": next_vq_enabled,
+                "vq_gid": next_vq_group_id,
+                "vq_phones": next_vq_phones,
                 "oid": str(org_id),
             },
         )

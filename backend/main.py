@@ -88,6 +88,9 @@ def _run_migrations(engine):
         "ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS documents JSONB;",
         "ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS sand_capacity_tons FLOAT;",
         "ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS daily_fixed_cost_eur FLOAT;",
+        "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS voice_quote_enabled BOOLEAN DEFAULT TRUE;",
+        "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS voice_quote_group_id VARCHAR(120);",
+        "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS voice_quote_allowed_phones TEXT;",
         "ALTER TABLE teams ADD COLUMN IF NOT EXISTS whatsapp_group_id VARCHAR(120);",
         "ALTER TABLE teams ADD COLUMN IF NOT EXISTS default_vehicle_id VARCHAR(36);",
         """CREATE TABLE IF NOT EXISTS equipment_daily_logs (

@@ -453,6 +453,7 @@ export default function WorkOrderForm() {
         return {
             title: form.title?.trim() || null,
             status: form.status || 'scheduled',
+            is_quote: true,
         access_notes: form.access_notes,
         start_date: form.start_date || null,
         start_time: form.start_time || null,

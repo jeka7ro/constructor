@@ -1214,7 +1214,13 @@
     "truck_start_label": "Heure de début",
     "truck_end_label": "Heure de fin",
     "truck_schedule_saved": "Horaire des camions enregistré",
-    "truck_speed_auto_note": "Vitesse moyenne calculée automatiquement depuis l’historique GPS Flespi :"
+    "truck_speed_auto_note": "Vitesse moyenne calculée automatiquement depuis l’historique GPS Flespi :",
+    "voice_quote_title": "Devis rapides par message vocal / texte (WhatsApp)",
+    "voice_quote_desc": "Envoyez un vocal ou texte sur un groupe dédié : l’application vérifie la charge du planning à la date souhaitée, affiche le récapitulatif, crée le devis + PDF après « OK », puis l’envoie au client après « TRIMITE ».",
+    "voice_quote_group_placeholder": "ID Groupe WhatsApp (ex: 120363...@g.us)",
+    "voice_quote_phones_placeholder": "Téléphones autorisés (optionnel, séparés par virgule)",
+    "voice_quote_hint": "Laissez les téléphones vides pour autoriser tous les membres de ce groupe privé. Laissez l’ID groupe vide pour désactiver.",
+    "voice_quote_saved": "Configuration Devis Vocaux WhatsApp enregistrée"
   },
   "activities": {
     "title": "Activities",

@@ -329,11 +329,31 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
     if data.get("from_me") is True or data.get("fromMe") is True:
         return {"status": "ignored", "message": "Self message ignored"}
 
-    # Handle registered Team WhatsApp groups (@g.us) for morning measurements & Bremat photos
+    # Handle registered WhatsApp groups (@g.us):
+    # 1) Dedicated Voice/Text Quick-Quote admin group (preview -> OK/ACCEPT -> PDF -> TRIMITE)
+    # 2) Registered Team WhatsApp groups (morning measurements & Bremat photos)
     if "@g.us" in str(sender):
+        sender_name = str(data.get("pushname") or data.get("author") or "Echipă")
+        sender_phone = str(data.get("author") or "")
+        try:
+            from app.services.voice_quote_service import handle_voice_quote_group_message
+            vq_res = await handle_voice_quote_group_message(
+                db=db,
+                group_id=str(sender),
+                sender_phone=sender_phone,
+                sender_name=sender_name,
+                body=str(data.get("body") or ""),
+                media_url=str(data.get("media") or ""),
+                message_type=str(data.get("type") or "chat"),
+                raw_data=data,
+            )
+            if vq_res is not None:
+                return vq_res
+        except Exception as vq_err:
+            logger.error(f"Voice quote WhatsApp group handler error: {vq_err}")
+
         try:
             from app.services.site_logistics_service import handle_team_whatsapp_group_message
-            sender_name = str(data.get("pushname") or data.get("author") or "Echipă")
             res = await handle_team_whatsapp_group_message(
                 db=db,
                 group_id=str(sender),

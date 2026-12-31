@@ -1,0 +1,72 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bgRed" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#E11D48" />
+      <stop offset="48%" stop-color="#9F1239" />
+      <stop offset="100%" stop-color="#4C0519" />
+    </radialGradient>
+    <radialGradient id="subtleGlow" cx="50%" cy="44%" r="45%">
+      <stop offset="0%" stop-color="#FFE88A" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#F7CA31" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="dcGold" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2B2" />
+      <stop offset="45%" stop-color="#F7CA31" />
+      <stop offset="100%" stop-color="#D49B0E" />
+    </linearGradient>
+    <linearGradient id="micGold" x1="216" y1="316" x2="296" y2="424" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2B2" />
+      <stop offset="45%" stop-color="#F7CA31" />
+      <stop offset="100%" stop-color="#D49B0E" />
+    </linearGradient>
+    <linearGradient id="ringGold" x1="40" y1="40" x2="472" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2B2" />
+      <stop offset="35%" stop-color="#F7CA31" />
+      <stop offset="70%" stop-color="#C9920D" />
+      <stop offset="100%" stop-color="#FFE57F" />
+    </linearGradient>
+    <filter id="goldShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#2D030E" flood-opacity="0.52" />
+    </filter>
+    <filter id="micShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#2D030E" flood-opacity="0.55" />
+    </filter>
+  </defs>
+
+  <!-- Full-bleed luxury crimson red canvas -->
+  <rect width="512" height="512" fill="url(#bgRed)" />
+  <rect width="512" height="512" fill="url(#subtleGlow)" />
+
+  <!-- Outer metallic gold circular border (calibrated for WhatsApp circular avatar crop) -->
+  <circle cx="256" cy="256" r="236" stroke="url(#ringGold)" stroke-width="14" fill="none" />
+  <circle cx="256" cy="256" r="222" stroke="#FFE88A" stroke-opacity="0.32" stroke-width="2" fill="none" />
+
+  <!-- Exact official Davide Chape DC monogram (elevated slightly to balance microphone below) -->
+  <g transform="translate(148.7, 94) scale(6.0)" filter="url(#goldShadow)">
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M0 35.4037C0.544438 35.4528 1.096 35.4779 1.65356 35.4779C9.96432 35.4779 16.9414 29.9075 18.8752 22.3854C20.7346 29.8857 27.4604 35.3908 35.7692 35.3908V31.6486C35.1493 31.6486 34.5392 31.6068 33.9416 31.5258V31.5485C27.2715 30.7332 22.1055 25.0495 22.1055 18.1592C22.1055 11.2689 27.2715 5.5852 33.9416 4.76993V4.79216C34.5392 4.71121 35.1493 4.66939 35.7692 4.66939V0.8403C27.4594 0.8403 20.7331 6.40932 18.8745 13.9301C16.9398 6.40922 9.96341 0.840088 1.65356 0.840088C1.096 0.840088 0.544438 0.86516 0 0.914212V35.4037ZM3.8293 31.5482C10.4994 30.733 15.6653 25.0493 15.6653 18.159C15.6653 11.2687 10.4994 5.58498 3.8293 4.76972V31.5482Z" fill="url(#dcGold)"/>
+  </g>
+
+  <!-- Subtle metallic gold acoustic waves flanking the microphone -->
+  <g stroke="url(#micGold)" stroke-linecap="round" fill="none" filter="url(#micShadow)">
+    <!-- Left waves -->
+    <path d="M192 346 C181 358, 181 384, 192 396" stroke-width="6.5" stroke-opacity="0.88" />
+    <path d="M170 335 C154 353, 154 389, 170 407" stroke-width="5.5" stroke-opacity="0.48" />
+    <!-- Right waves -->
+    <path d="M320 346 C331 358, 331 384, 320 396" stroke-width="6.5" stroke-opacity="0.88" />
+    <path d="M342 335 C358 353, 358 389, 342 407" stroke-width="5.5" stroke-opacity="0.48" />
+  </g>
+
+  <!-- Clean iconic metallic gold studio microphone -->
+  <g filter="url(#micShadow)">
+    <!-- Mic capsule -->
+    <rect x="236" y="324" width="40" height="62" rx="20" fill="url(#micGold)" />
+    <!-- Subtle capsule highlight lines -->
+    <line x1="246" y1="344" x2="266" y2="344" stroke="#7F1D1D" stroke-opacity="0.32" stroke-width="3" stroke-linecap="round" />
+    <line x1="246" y1="355" x2="266" y2="355" stroke="#7F1D1D" stroke-opacity="0.32" stroke-width="3" stroke-linecap="round" />
+    <!-- Mic U-cradle -->
+    <path d="M220 366 C220 388, 236 402, 256 402 C276 402, 292 388, 292 366" stroke="url(#micGold)" stroke-width="8" stroke-linecap="round" fill="none" />
+    <!-- Stand stem & base -->
+    <line x1="256" y1="402" x2="256" y2="424" stroke="url(#micGold)" stroke-width="8" stroke-linecap="round" />
+    <line x1="234" y1="424" x2="278" y2="424" stroke="url(#micGold)" stroke-width="8" stroke-linecap="round" />
+  </g>
+</svg>
