@@ -1,5 +1,20 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 10:28 — WhatsApp AI: Copy-Paste număr din Apeluri + Contact vCard (in/out) + Poză/Screenshot Gemini + Meteo Live Belgia + Clienți complet + Planning `07:00/08:00/09:00`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`:
+    - `_parse_phone_paste_shortcut`: lipirea unui număr direct din Apeluri Recente (`+32 475 12 34 56`, `0475/12.34.56`, `Jean Dupont +32...`) îl salvează instant în ciorna activă și îl combină automat cu vocalul următor (recunoscând și dacă e deja client existent!).
+    - `parse_incoming_vcard` + `send_whatsapp_group_vcard`: citire Contacte WhatsApp (`📎 → Contact`, vCard 3.0) la intrare și trimitere automată a unui card de Contact (`POST /messages/vcard`) înapoi pe grup când se creează un client nou, pentru salvare cu 1 tap în agenda telefonului.
+    - Suport imagini / screenshot-uri (`message_type == "image"`): descărcare și trimitere multimodală directă în Gemini 3.1/3.8 (`inline_data`) pentru extragere automată din screenshot-uri Apeluri / SMS / cărți de vizită / schițe.
+  - `backend/app/services/voice_assistant_skills.py`:
+    - `handle_check_weather`: prognoză meteo live detaliată pe Open-Meteo prioritizată pe Belgia (`BE`, min/max °C, 07h/10h/13h/16h, ploaie mm & %, vânt km/h + alerte îngheț/ploaie Chape & PUR).
+    - `handle_check_client`: listă clienți noi / total + fallback direct pe `work_orders` (`client_name`/`title`).
+    - `compute_optimal_day_route`: sloturi consecutive la oră fixă (`07:00`, `08:00`, `09:00`...) una sub alta fără goluri în Planning.
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (aprobat push de utilizator)
+- **Build / Teste:** Teste unitare `parse_incoming_vcard`, `_parse_phone_paste_shortcut`, `handle_check_weather("Ternat")`, `compute_optimal_day_route("2027-01-11")` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 10:01 — Upgrade Gemini 3.1 Pro / 3.8 Flash + recunoaștere scurtă `0010` → `DEV2027-0010` + confirmare `pending_send` înainte de trimitere client + număr deviz în Planning
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

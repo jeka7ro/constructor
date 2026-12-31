@@ -142,6 +142,136 @@ def send_whatsapp_group_document(group_id: str, pdf_path: str, filename: str, ca
         return False
 
 
+def send_whatsapp_group_vcard(
+    group_id: str,
+    full_name: str,
+    phone: str,
+    email: Optional[str] = None,
+    address: Optional[str] = None,
+) -> bool:
+    """Sends a 1-tap Contact Card (vCard 3.0) to the WhatsApp group so Iulian can save a new client straight to phone Contacts."""
+    inst = (os.getenv("ULTRAMSG_INSTANCE_ID") or "").strip()
+    tok = (os.getenv("ULTRAMSG_API_TOKEN") or "").strip()
+    clean_name = (full_name or "").strip()
+    raw_phone = (phone or "").strip()
+    if not inst or not tok or not group_id or not clean_name or not raw_phone:
+        return False
+    digits = re.sub(r"\D", "", raw_phone)
+    if digits.startswith("00"):
+        digits = digits[2:]
+    elif digits.startswith("0") and len(digits) in (9, 10):
+        digits = "32" + digits[1:]
+    if len(digits) < 8:
+        return False
+    parts_n = clean_name.split(None, 1)
+    first_n = parts_n[0] if parts_n else clean_name
+    last_n = parts_n[1] if len(parts_n) > 1 else ""
+    vcard_lines = [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        f"N:{last_n};{first_n};;;",
+        f"FN:{clean_name}",
+        f"TEL;TYPE=CELL;waid={digits}:+{digits}",
+    ]
+    if email and "@" in str(email):
+        vcard_lines.append(f"EMAIL;TYPE=INTERNET:{str(email).strip()}")
+    if address and str(address).strip():
+        safe_adr = str(address).replace("\n", " ").replace(";", ",").strip()
+        vcard_lines.append(f"ADR;TYPE=WORK:;;{safe_adr};;;;")
+    vcard_lines.append("NOTE:Client Davide Chape")
+    vcard_lines.append("END:VCARD")
+    try:
+        r = httpx.post(
+            f"https://api.ultramsg.com/{inst}/messages/vcard",
+            data={"token": tok, "to": group_id, "vcard": "\n".join(vcard_lines)},
+            timeout=12.0,
+        )
+        return r.status_code == 200
+    except Exception as e:
+        logger.warning(f"[VoiceQuote] Failed sending WhatsApp group vCard: {e}")
+        return False
+
+
+def parse_incoming_vcard(body: str, raw_data: Optional[dict] = None) -> Optional[dict]:
+    """Parses a WhatsApp shared Contact (vCard / multi_vcard) into {client_name, client_phone, client_email, site_address}."""
+    candidates: List[str] = []
+    if body and "BEGIN:VCARD" in str(body).upper():
+        candidates.append(str(body))
+    if isinstance(raw_data, dict):
+        vc = raw_data.get("vcards") or raw_data.get("vcard")
+        if isinstance(vc, list):
+            candidates.extend([str(x) for x in vc if x])
+        elif isinstance(vc, str) and vc.strip():
+            candidates.append(vc)
+    if not candidates:
+        return None
+    raw_vc = candidates[0]
+    fn_m = re.search(r"^FN(?:;[^:]*)?:(.+)$", raw_vc, flags=re.IGNORECASE | re.MULTILINE)
+    tel_m = re.search(r"^TEL(?:;[^:]*)?:(.+)$", raw_vc, flags=re.IGNORECASE | re.MULTILINE)
+    em_m = re.search(r"^EMAIL(?:;[^:]*)?:(.+)$", raw_vc, flags=re.IGNORECASE | re.MULTILINE)
+    adr_m = re.search(r"^ADR(?:;[^:]*)?:(.+)$", raw_vc, flags=re.IGNORECASE | re.MULTILINE)
+
+    name = fn_m.group(1).strip() if fn_m else None
+    phone = re.sub(r"[^\d+]", "", tel_m.group(1).strip()) if tel_m else None
+    if phone and phone.startswith("00"):
+        phone = "+" + phone[2:]
+    email = em_m.group(1).strip() if em_m else None
+    addr = None
+    if adr_m:
+        addr_parts = [p.strip() for p in adr_m.group(1).split(";") if p.strip()]
+        if addr_parts:
+            addr = ", ".join(addr_parts)
+    if not name and not phone:
+        return None
+    return {
+        "client_name": name,
+        "client_phone": phone,
+        "client_email": email,
+        "site_address": addr,
+    }
+
+
+def _parse_phone_paste_shortcut(body: str, has_pending_draft: bool = False) -> Optional[dict]:
+    """
+    Fast zero-latency shortcut when admin copy-pastes a phone number straight from iPhone/Android Recent Calls
+    (e.g. '+32 475 12 34 56', '0475/12.34.56', '0032 475 12 34 56', or 'Jean Dupont +32 475 12 34 56').
+    """
+    s = (body or "").strip()
+    if not s or len(s) > 90 or "\n" in s:
+        return None
+    # Match a phone-like token with at least 8 digits
+    m_ph = re.search(r"((?:\+|00)?\d[\d\s./()-]{7,18}\d)", s)
+    if not m_ph:
+        return None
+    raw_ph = m_ph.group(1).strip()
+    digits = re.sub(r"\D", "", raw_ph)
+    if len(digits) < 8 or len(digits) > 15:
+        return None
+    # Reject dates/quote numbers like 11.01.2027 or DEV2027-0010
+    if re.search(r"\bDEV\d", s, flags=re.IGNORECASE) or re.match(r"^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$", raw_ph):
+        return None
+    rem = (s[:m_ph.start()] + " " + s[m_ph.end():]).strip(" -:,;|")
+    # Only trigger shortcut if the rest of the message is empty OR a short client name (<= 4 words, no digits/commands)
+    if rem:
+        if any(ch.isdigit() for ch in rem) or len(rem.split()) > 4:
+            return None
+        rem_low = _norm_cmd(rem)
+        if any(w in rem_low.split() for w in ("chape", "sapa", "pur", "eps", "muta", "trimite", "planning", "deviz", "vremea", "maine", "badea", "petrea", "vasea", "vitiok")):
+            return None
+        rem = re.sub(r"^(?:client\s+nou|clent\s+nou|nouveau\s+client)\s+", "", rem, flags=re.IGNORECASE).strip()
+
+    clean_ph = ("+" + digits[2:]) if digits.startswith("00") else (("+" + digits) if raw_ph.startswith("+") else digits)
+    return {
+        "intent": "edit_draft" if has_pending_draft else "create_quote",
+        "is_quote_request": True,
+        "is_new_quote": not has_pending_draft,
+        "client_phone": clean_ph,
+        "client_name": rem or None,
+        "force_new_client": bool(re.search(r"\b(client\s+nou|clent\s+nou|nouveau\s+client)\b", _norm_cmd(body))),
+        "transcript": s,
+    }
+
+
 # ─── Command Classifier ──────────────────────────────────────────────────────
 def _norm_cmd(text: str) -> str:
     s = (text or "").strip().lower()
@@ -918,12 +1048,13 @@ IMPORTANT TON: {greeting_rule}
 
 Înțelege PERFECT SENSUL real al mesajului (sute de formulări naturale posibile!) și returnează STRICT JSON valid (fără markdown):
 {{
-  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "help" | "assistant_chat" | "ignore",
+  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_weather" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "help" | "assistant_chat" | "ignore",
   "reply_intro": "o replică scurtă, naturală, directă în română (FĂRĂ salut repetat dacă conversația e deja în desfășurare!), sau null",
   "reply_text": "dacă intent='assistant_chat', răspunsul tău complet, concis și inteligent în română folosind regulile Davide Chape (FĂRĂ salut repetat dacă conversația e deja în desfășurare!); altfel null",
   "is_quote_request": true/false,
   "is_new_quote": true/false,
-  "check_date": "YYYY-MM-DD (pentru check_date / check_week / check_free_teams, rezolvată relativ la {today_iso}) sau null",
+  "check_date": "YYYY-MM-DD (pentru check_date / check_week / check_free_teams / check_weather, rezolvată relativ la {today_iso}) sau null",
+  "weather_days": 1..7 (pentru check_weather: 2 pentru mâine+poimâine, 1 pentru o singură zi, 3 pentru 3 zile; altfel null),
   "target_month": "YYYY-MM (pentru check_month_stats, ex: '2026-11' pentru noiembrie, sau null pentru luna curentă)",
   "quote_number": "număr deviz menționat (ex: DEV2027-0006, sau chiar dacă zice doar '006' / 'devizul 6' -> '0006') pentru check_work_order / get_quote_pdf / modify_existing_order / send_both / send_whatsapp / send_email; dacă se referă la devizul tocmai discutat din MEMORIE, preia-l de acolo; altfel null",
   "notify_client": false (pune true DOAR dacă adminul cere EXPLICIT în același mesaj să trimită confirmare / devizul clientului pe WhatsApp și/sau email! Altfel OBLIGATORIU false),
@@ -977,11 +1108,12 @@ Ghid complet de intenții (alege EXACT intenția potrivită):
 1. `check_date`: „ce avem pe 18 februarie?”, „ce e mâine?”, „ce lucrări are Badea joi?” (pune check_date + team_name dacă a întrebat de o echipă).
 2. `check_week`: „cum stăm săptămâna asta?”, „ce avem săptămâna viitoare?” (pune check_date = o zi din săptămâna cerută).
 3. `check_free_teams`: „cine e liber joi?”, „când avem prima zi liberă pentru 200 m²?”, „care camion e liber mâine?” (pune check_date dacă a zis o zi, și surfaces dacă a zis m²).
-4. `check_client`: „ce știm de Isoflex?”, „dă-mi numărul lui Jean Dupont”, „ce tarif are Isoflex?”, „ce devize are Lemmer?” (pune client_name).
+4. `check_client`: „ce știm de Isoflex?”, „dă-mi numărul lui Jean Dupont”, „ce tarif are Isoflex?”, „ce devize are Lemmer?”, „ce clienți noi avem?”, „câți clienți avem?” (pune client_name dacă întreabă de unul specific, sau null / "clienti noi" dacă întreabă la general).
 5. `check_pending_quotes`: „câte devize avem în așteptare?”, „ce devize neprogramate avem?”.
 6. `quick_price_estimate`: „cât costă 150 m² șapă de 8 cm cu plasă la 140 km?”, „cât nisip și ciment intră la 200 m² cu 7 cm?”, „cât face 100 m² PUR de 10 cm?” (fără să ceară crearea unui deviz oficial! Pune surfaces/isolations + distance_km + client_name dacă întreabă pe tarif de client).
 7. `check_month_stats`: „câți m² am făcut luna asta?”, „cum stăm pe noiembrie?”, „câte lucrări avem luna asta?”.
 8. `check_sand_stations`: „unde e cea mai apropiată stație de nisip lângă Gent?”, „stație de nisip lângă mine / lângă Bruxelles” (pune site_address sau use_current_location=true).
+9. `check_weather`: AI ACCES LIVE LA METEO BELGIA! Orice întrebare despre vreme / temperatură / ploaie / îngheț / prognoză (ex: „care este vremea mâine în Ternat și poimâine?”, „plouă joi la Gent?”, „îngheață mâine dimineață?”) => OBLIGATORIU `intent="check_weather"` + `site_address` (orașul cerut, ex. "Ternat") + `check_date` (prima zi cerută, ex. mâine) + `weather_days` (ex. 2 pentru mâine+poimâine). NU RĂSPUNDE NICIODATĂ că nu ai acces la date meteo!
 9. `check_work_order`: „în ce stadiu e DEV2027-0005?”, „ce e cu lucrarea lui Scaringi?” (pune quote_number și/sau client_name).
 10. `get_quote_pdf`: „trimite-mi PDF-ul lui Jean Dupont”, „dă-mi PDF-ul de la DEV2027-0005” (pune quote_number și/sau client_name).
 11. `modify_existing_order`: „mută-l pe Scaringi pe 20 februarie la Petrea”, „mută pe data de 2.01 devizul ăsta”, „mută șantierul Eugeniu Cazmal pe 7 ianuarie și trimite confirmare clientului pe WhatsApp și email” (pune quote_number / client_name + approximate_date + team_name + start_time; pune `notify_client: true` + `notify_channels` DOAR dacă a cerut explicit trimiterea către client!).
@@ -1001,6 +1133,7 @@ Reguli tehnice:
 - „EPS” / „izolație lichidă” / „polistiren lichid” => isolations cu type="eps".
 - Dacă clientul zice „firmă” / „SRL” / „BV” / „Isoflex” / „Lemmer” / „Royaux” / „cu TVA 0 / autolichidare” => client_type="juridica".
 - Dacă cere adresa de unde se află acum („adresa unde mă aflu acuma”, „unde sunt eu acum”, „ia după GPS”, „aici pe șantier unde sunt”) => use_current_location=true și site_address=null.
+- Dacă primești o IMAGINE (screenshot din Apeluri recente, SMS, carte de vizită, schiță/măsurători): citește automat numărul de telefon, numele clientului, emailul, adresa și suprafețele din imagine și returnează-le cu `intent="edit_draft"` (dacă există deja o ciornă) sau `intent="create_quote"` și `is_quote_request=true`!
 {memory_block}{mode_block}"""
 
 
@@ -1044,6 +1177,8 @@ def extract_quote_from_message(
     text_body: str = "",
     audio_bytes: Optional[bytes] = None,
     audio_mime: str = "audio/ogg",
+    image_bytes: Optional[bytes] = None,
+    image_mime: str = "image/jpeg",
     existing_draft: Optional[dict] = None,
     active_status: Optional[str] = None,
     available_teams: Optional[List[str]] = None,
@@ -1052,7 +1187,7 @@ def extract_quote_from_message(
     chat_memory: Optional[dict] = None,
     suppress_greeting: bool = False,
 ) -> Optional[dict]:
-    """Extracts structured intent & quote JSON from audio bytes and/or text using Gemini Flash (with OpenAI fallback)."""
+    """Extracts structured intent & quote JSON from audio, image (screenshot/business card), and/or text using Gemini (with OpenAI fallback)."""
     from app.services.voice_assistant_skills import get_time_greeting_ro
     today_iso = get_local_today().isoformat()
     prompt = _build_extraction_prompt(
@@ -1069,7 +1204,7 @@ def extract_quote_from_message(
     gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
     openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
 
-    # 1. Google Gemini Audio / Text (single native multimodal call!)
+    # 1. Google Gemini Audio / Image / Text (single native multimodal call!)
     if gemini_key:
         parts: List[dict] = [{"text": prompt}]
         if text_body and text_body.strip():
@@ -1079,6 +1214,13 @@ def extract_quote_from_message(
                 "inline_data": {
                     "mime_type": audio_mime or "audio/ogg",
                     "data": base64.b64encode(audio_bytes).decode("utf-8"),
+                }
+            })
+        if image_bytes:
+            parts.append({
+                "inline_data": {
+                    "mime_type": image_mime or "image/jpeg",
+                    "data": base64.b64encode(image_bytes).decode("utf-8"),
                 }
             })
         for model_name in ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-flash-latest"):
@@ -1641,9 +1783,9 @@ def _get_latest_active_draft(db: Session, group_id: str) -> Optional[dict]:
                 if (now_utc - upd_naive).total_seconds() > 1800:
                     continue
         ed = dict(row.extracted_data or {}) if isinstance(row.extracted_data, dict) else {}
-        # Ignore zombie empty pending_confirm drafts (no client_name AND no surfaces/isolations)
+        # Ignore zombie empty pending_confirm drafts (no client_name AND no client_phone AND no surfaces/isolations)
         if st == "pending_confirm":
-            has_c = bool((ed.get("client_name") or "").strip())
+            has_c = bool((ed.get("client_name") or "").strip() or (ed.get("client_phone") or "").strip())
             has_w = bool(
                 any(float(s.get("surface") or 0) > 0 for s in (ed.get("surfaces") or []))
                 or any(float(i.get("surface") or 0) > 0 for i in (ed.get("isolations") or []))
@@ -1721,6 +1863,7 @@ async def handle_voice_quote_group_message(
         handle_quick_price_estimate,
         handle_check_month_stats,
         handle_check_sand_stations,
+        handle_check_weather,
         find_work_order_by_ref,
         format_work_order_status_ro,
         format_help_message_ro,
@@ -1891,13 +2034,34 @@ async def handle_voice_quote_group_message(
 
     cmd, cmd_arg = detect_command(body) if message_type in ("chat", "text") else (None, None)
 
-    # For voice notes or natural sentences that weren't a 1-2 word text shortcut, run AI intent & extraction FIRST
-    # so voice commands ("da e ok, pune-l la Badea", "trimite pe whatsapp", "verifică ce avem pe 18 februarie") work 100%!
+    # For voice notes, images (screenshots/business cards), contacts (vCard), or natural sentences, run extraction FIRST!
     extracted = None
     if cmd is None:
         audio_bytes = None
         audio_mime = "audio/ogg"
-        if media_url and message_type in ("ptt", "audio", "voice"):
+        image_bytes = None
+        image_mime = "image/jpeg"
+
+        # ── Incoming WhatsApp Contact Card (📎 -> Contact / vCard) ──
+        if message_type in ("vcard", "multi_vcard") or (body and "BEGIN:VCARD" in str(body).upper()):
+            vc_parsed = parse_incoming_vcard(body, raw_data)
+            if vc_parsed:
+                has_pend = bool(active and active["status"] == "pending_confirm")
+                extracted = {
+                    "intent": "edit_draft" if has_pend else "create_quote",
+                    "is_quote_request": True,
+                    "is_new_quote": not has_pend,
+                    "client_name": vc_parsed.get("client_name"),
+                    "client_phone": vc_parsed.get("client_phone"),
+                    "client_email": vc_parsed.get("client_email"),
+                    "site_address": vc_parsed.get("site_address"),
+                    "transcript": f"Contact WhatsApp: {vc_parsed.get('client_name') or ''} {vc_parsed.get('client_phone') or ''}".strip(),
+                }
+            else:
+                send_whatsapp_group_text(group_id, f"⚠️ Nu am putut citi contactul trimis — încearcă să copiezi numărul direct ca text.")
+                return {"status": "vcard_parse_failed"}
+
+        if not extracted and media_url and message_type in ("ptt", "audio", "voice"):
             try:
                 async with httpx.AsyncClient(timeout=25.0) as client_http:
                     r = await client_http.get(media_url)
@@ -1915,25 +2079,47 @@ async def handle_voice_quote_group_message(
                 send_whatsapp_group_text(group_id, "⚠️ Nu am putut descărca mesajul vocal. Încearcă din nou sau scrie pe scurt.")
                 return {"status": "error", "reason": "audio_download_failed"}
 
-        if not audio_bytes and not (body or "").strip():
+        if not extracted and media_url and message_type == "image":
+            try:
+                async with httpx.AsyncClient(timeout=25.0) as client_http:
+                    r = await client_http.get(media_url)
+                    r.raise_for_status()
+                    image_bytes = r.content
+                    ct = r.headers.get("content-type", "").lower()
+                    if "png" in ct:
+                        image_mime = "image/png"
+                    elif "webp" in ct:
+                        image_mime = "image/webp"
+                    else:
+                        image_mime = "image/jpeg"
+            except Exception as dl_err:
+                logger.error(f"[VoiceQuote] Failed downloading image: {dl_err}")
+                send_whatsapp_group_text(group_id, "⚠️ Nu am putut descărca imaginea. Încearcă din nou.")
+                return {"status": "error", "reason": "image_download_failed"}
+
+        if not extracted and not audio_bytes and not image_bytes and not (body or "").strip():
             return {"status": "ignored", "reason": "empty_message"}
 
         existing_for_merge = active["extracted_data"] if (active and active["status"] in ("pending_confirm", "pending_modify")) else None
-        # Fast zero-latency path when admin types pure client header text ("client nou Andrei CHiperi")
-        if not audio_bytes and body and body.strip():
+        # Fast zero-latency paths: (a) pasted phone number from Recent Calls, (b) pure client header text ("client nou Andrei Chiperi")
+        if not extracted and not audio_bytes and not image_bytes and body and body.strip():
+            extracted = _parse_phone_paste_shortcut(body, has_pending_draft=bool(active and active["status"] == "pending_confirm"))
+        if not extracted and not audio_bytes and not image_bytes and body and body.strip():
             extracted = _parse_client_header_shortcut(body, has_pending_draft=bool(active and active["status"] == "pending_confirm"))
 
         if not extracted:
-            if audio_bytes and not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or os.getenv("OPENAI_API_KEY")):
+            if (audio_bytes or image_bytes) and not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or os.getenv("OPENAI_API_KEY")):
                 send_whatsapp_group_text(
                     group_id,
-                    f"⚠️ {admin_name}, mesajele vocale necesită cheia *GEMINI_API_KEY* (sau *OPENAI_API_KEY*) configurată pe server.",
+                    f"⚠️ {admin_name}, mesajele vocale și pozele necesită cheia *GEMINI_API_KEY* configurată pe server.",
                 )
                 return {"status": "error", "reason": "missing_ai_api_key"}
             extracted = extract_quote_from_message(
                 text_body=body,
                 audio_bytes=audio_bytes,
                 audio_mime=audio_mime,
+                image_bytes=image_bytes,
+                image_mime=image_mime,
                 existing_draft=existing_for_merge,
                 active_status=active["status"] if active else None,
                 available_teams=available_teams,
@@ -2012,7 +2198,12 @@ async def handle_voice_quote_group_message(
                 send_whatsapp_group_text(group_id, f"Pentru ce dată vrei să optimizez ordinea șantierelor (ex: *„10 noiembrie”* sau *„mâine”*)?")
                 return {"status": "optimize_route_missing_date"}
             filter_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
-            route_plan = compute_optimal_day_route(db, org_id, q_date, filter_team=filter_tm)
+            req_start_h = 7
+            if extracted.get("start_time"):
+                m_sh = re.match(r"^(\d{1,2})", str(extracted["start_time"]).strip())
+                if m_sh:
+                    req_start_h = max(6, min(18, int(m_sh.group(1))))
+            route_plan = compute_optimal_day_route(db, org_id, q_date, filter_team=filter_tm, start_hour=req_start_h)
             msg_route = format_optimal_route_ro(route_plan, admin_name)
             send_whatsapp_group_text(group_id, msg_route)
             _save_chat_memory(
@@ -2026,18 +2217,21 @@ async def handle_voice_quote_group_message(
         if ai_intent == "apply_route_order":
             q_date = extracted.get("check_date") or extracted.get("approximate_date")
             assign_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
-            # Recompute fresh if user gave an explicit date or explicit team to assign all jobs to!
+            req_start_h = 7
+            if extracted.get("start_time"):
+                m_sh = re.match(r"^(\d{1,2})", str(extracted["start_time"]).strip())
+                if m_sh:
+                    req_start_h = max(6, min(18, int(m_sh.group(1))))
+            # Always recompute fresh with consecutive full-hour Planning slots (07:00, 08:00, 09:00...) when date/team/start_time is given!
             rp = None
-            if q_date or assign_tm:
-                eff_date = q_date or chat_memory.get("last_checked_date")
-                if eff_date:
-                    rp = compute_optimal_day_route(db, org_id, eff_date, assign_all_to_team=assign_tm)
+            eff_date = q_date or chat_memory.get("last_checked_date")
+            if eff_date and (q_date or assign_tm or extracted.get("start_time")):
+                rp = compute_optimal_day_route(db, org_id, eff_date, assign_all_to_team=assign_tm, start_hour=req_start_h)
             if not rp or not rp.get("updates"):
                 rp = chat_memory.get("pending_route_plan")
             if not rp or not rp.get("updates"):
-                eff_date = q_date or chat_memory.get("last_checked_date")
                 if eff_date:
-                    rp = compute_optimal_day_route(db, org_id, eff_date, assign_all_to_team=assign_tm)
+                    rp = compute_optimal_day_route(db, org_id, eff_date, assign_all_to_team=assign_tm, start_hour=req_start_h)
             if not rp or not rp.get("updates"):
                 send_whatsapp_group_text(group_id, f"Nu am găsit lucrări pe data cerută ca să le aranjez în Planning — spune-mi data exactă (ex: *„11 ianuarie”*).")
                 return {"status": "apply_route_missing"}
@@ -2124,6 +2318,21 @@ async def handle_voice_quote_group_message(
             send_whatsapp_group_text(group_id, msg_s)
             _save_chat_memory(db, org_id, group_id, user_utterance, msg_s, mark_greeted=True)
             return {"status": "checked_sand_stations"}
+
+        if ai_intent == "check_weather":
+            lat_w, lng_w = None, None
+            loc_w = extracted.get("site_address")
+            if extracted.get("use_current_location") or not loc_w:
+                gps_loc = resolve_current_gps_location(db, org_id, group_id)
+                if gps_loc:
+                    lat_w, lng_w = gps_loc["lat"], gps_loc["lng"]
+                    loc_w = gps_loc.get("address") or loc_w
+            w_date = extracted.get("check_date") or extracted.get("approximate_date")
+            w_days = extracted.get("weather_days") or 2
+            msg_wx = handle_check_weather(db, org_id, loc_w, w_date, days_count=w_days, admin_name=admin_name, lat=lat_w, lng=lng_w)
+            send_whatsapp_group_text(group_id, msg_wx)
+            _save_chat_memory(db, org_id, group_id, user_utterance, msg_wx, checked_date=w_date, mark_greeted=True)
+            return {"status": "checked_weather"}
 
         if ai_intent == "check_work_order":
             wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number") or _extract_dev_ref_from_text(user_utterance), extracted.get("client_name"))
@@ -2405,6 +2614,7 @@ async def handle_voice_quote_group_message(
             # Explicitly specifying a team with a date implies direct Planning scheduling (unless waiting was requested)
             is_scheduled_order = True
 
+        was_new_client = not bool(matched_client)
         if not matched_client:
             matched_client = Client(
                 organization_id=org_id,
@@ -2526,6 +2736,15 @@ async def handle_voice_quote_group_message(
             sent_pdf_ok = send_whatsapp_group_document(group_id, pdf_path, f"Devis_{wo.quote_number}.pdf", caption)
         if not sent_pdf_ok:
             send_whatsapp_group_text(group_id, caption)
+        # Send 1-tap Contact Card (vCard) back to the group for BRAND-NEW clients so Iulian can save them into iPhone/Android Contacts in 1 tap!
+        if was_new_client and matched_client and matched_client.phone:
+            send_whatsapp_group_vcard(
+                group_id,
+                matched_client.name,
+                matched_client.phone,
+                email=matched_client.email,
+                address=matched_client.address,
+            )
         _save_chat_memory(db, org_id, group_id, body or "OK", header_ok, wo=wo)
 
         return {
@@ -2749,9 +2968,17 @@ async def handle_voice_quote_group_message(
     if body and re.search(r"\b(client\s+nou|clent\s+nou|nouveau\s+client|new\s+client)\b", _norm_cmd(body)):
         extracted["force_new_client"] = True
 
-    # If an active draft only holds a pre-typed client name (no surfaces yet) and a voice/text message
-    # arrives with the surfaces/address/date without naming a different client -> ALWAYS merge into it!
-    if existing_for_merge and not existing_has_items and incoming_has_items and not incoming_client_name:
+    # If an active draft only holds a pre-typed client name or pasted phone number (no surfaces yet) and a voice/text message
+    # arrives with the rest of the details -> ALWAYS merge into it!
+    existing_has_phone_only = bool(
+        existing_for_merge and not existing_has_items
+        and (existing_for_merge.get("client_phone") or "").strip()
+        and not (existing_for_merge.get("client_name") or "").strip()
+    )
+    if existing_for_merge and not existing_has_items and (
+        (incoming_has_items and not incoming_client_name)
+        or (existing_has_phone_only and not (extracted.get("client_phone") or "").strip())
+    ):
         is_updating_pending = True
     else:
         is_updating_pending = bool(
@@ -2867,9 +3094,9 @@ async def handle_voice_quote_group_message(
         or any(float(i.get("surface") or 0) > 0 for i in (merged.get("isolations") or []))
     )
 
-    if not merged_has_items and (merged.get("client_name") or matched_client):
-        # Clean 2-line reply when admin types ONLY the client name first and will send the rest by voice!
-        c_disp = (matched_client.name if matched_client else None) or merged.get("client_name") or "Client"
+    if not merged_has_items and (merged.get("client_name") or merged.get("client_phone") or matched_client):
+        # Clean 2-line reply when admin pastes ONLY a phone number, shares a Contact vCard, or types ONLY the client name first!
+        c_disp = (matched_client.name if matched_client else None) or merged.get("client_name")
         if matched_client:
             badge_s = "Client existent"
             if client_match_meta.get("match_type") == "fuzzy" and client_match_meta.get("spoken_name"):
@@ -2886,8 +3113,13 @@ async def handle_voice_quote_group_message(
                 else ""
             )
             ready_msg = (
-                f"Da, {admin_name}, am pregătit clientul! 👤 *{c_disp}* ({badge_s}){extra_line}{fuzzy_q}\n"
+                f"Am pregătit clientul! 👤 *{c_disp}* ({badge_s}){extra_line}{fuzzy_q}\n"
                 f"🎤 Trimite acum mesajul *vocal* (sau text) cu suprafețele, adresa, data și echipa."
+            )
+        elif not c_disp and merged.get("client_phone"):
+            ready_msg = (
+                f"📞 *Număr preluat:* *{merged['client_phone']}* _(Client nou)_\n"
+                f"🎤 Trimite acum *vocalul* cu numele clientului, suprafețele, adresa și data (sau *📎 Locație*)."
             )
         else:
             extra_c = []
@@ -2899,14 +3131,14 @@ async def handle_voice_quote_group_message(
                 extra_c.append(f"📍 {merged.get('resolved_address') or merged.get('site_address')}")
             extra_line = ("\n" + " · ".join(extra_c)) if extra_c else ""
             ready_msg = (
-                f"Da, {admin_name}, adăugăm imediat clientul nou! 👤 *{c_disp}*{extra_line}\n"
+                f"Adăugăm clientul nou! 👤 *{c_disp}*{extra_line}\n"
                 f"🎤 Trimite acum mesajul *vocal* (sau text) cu suprafețele, adresa, data și echipa."
             )
         send_whatsapp_group_text(group_id, ready_msg)
         return {
             "status": "pending_client_header",
             "draft_id": draft_id,
-            "client_name": c_disp,
+            "client_name": c_disp or merged.get("client_phone"),
         }
 
     raw_intro = extracted.get("reply_intro")

@@ -305,16 +305,247 @@ def handle_check_free_teams(
     return "\n".join(lines)
 
 
+def _wmo_weather_ro(code: int) -> Tuple[str, str]:
+    c = int(code or 0)
+    if c == 0:
+        return "☀️", "Senin"
+    if c in (1, 2):
+        return "⛅", "Parțial noros"
+    if c == 3:
+        return "☁️", "Înnorat"
+    if c in (45, 48):
+        return "🌫️", "Ceață"
+    if c in (51, 53, 55, 56, 57):
+        return "🌦️", "Burniță"
+    if c in (61, 63, 65, 80, 81, 82):
+        return "🌧️", "Ploaie"
+    if c in (66, 67):
+        return "🌨️", "Ploaie înghețată"
+    if c in (71, 73, 75, 77, 85, 86):
+        return "❄️", "Ninsoare"
+    if c in (95, 96, 99):
+        return "⛈️", "Furtună"
+    return "⛅", "Variabil"
+
+
+def handle_check_weather(
+    db: Session,
+    org_id: str,
+    location_query: Optional[str],
+    start_date_str: Optional[str],
+    days_count: int = 2,
+    admin_name: str = "Iulian",
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+) -> str:
+    """Fetches detailed real-time & multi-day Belgian weather from Open-Meteo (hourly 07/10/13/16 + daily min/max/rain/wind + Chape/PUR frost alerts)."""
+    import httpx
+    from app.services.voice_quote_service import geocode_and_distance
+
+    loc_label = (location_query or "").strip()
+    if (lat is None or lng is None) and loc_label:
+        fmt_addr, g_lat, g_lng, _ = geocode_and_distance(db, org_id, loc_label)
+        if g_lat is not None and g_lng is not None:
+            lat, lng = float(g_lat), float(g_lng)
+            loc_label = re.sub(r",\s*(Belgi[eë]|Belgique|Belgium)\s*$", "", fmt_addr or loc_label, flags=re.IGNORECASE).strip()
+        else:
+            # Free fallback geocoder from Open-Meteo — ALWAYS prioritize Belgium (BE), then Benelux/FR!
+            try:
+                gr = httpx.get(
+                    "https://geocoding-api.open-meteo.com/v1/search",
+                    params={"name": loc_label, "count": 10, "language": "fr", "format": "json"},
+                    timeout=6.0,
+                )
+                if gr.status_code == 200:
+                    res = (gr.json().get("results") or [])
+                    if res:
+                        be_match = next((r for r in res if str(r.get("country_code") or "").upper() == "BE"), None)
+                        eu_match = be_match or next((r for r in res if str(r.get("country_code") or "").upper() in ("LU", "NL", "FR", "DE")), None)
+                        chosen = eu_match or res[0]
+                        lat = float(chosen["latitude"])
+                        lng = float(chosen["longitude"])
+                        cc = str(chosen.get("country_code") or "").upper()
+                        loc_label = f"{chosen.get('name') or loc_label} ({cc})" if cc else (chosen.get("name") or loc_label)
+            except Exception:
+                pass
+
+    if lat is None or lng is None:
+        # Default to Davide Chape HQ (Gooik, Belgium)
+        lat, lng = 50.793, 4.115
+        loc_label = loc_label or "Gooik (Baza Davide Chape)"
+
+    today_be = get_local_today()
+    target_start = today_be
+    if start_date_str and re.match(r"^\d{4}-\d{2}-\d{2}$", str(start_date_str)):
+        try:
+            target_start = date.fromisoformat(str(start_date_str))
+        except ValueError:
+            target_start = today_be
+
+    n_days = max(1, min(7, int(days_count or 2)))
+
+    try:
+        resp = httpx.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": lat,
+                "longitude": lng,
+                "daily": "weathercode,temperature_2m_min,temperature_2m_max,precipitation_sum,precipitation_probability_max,windspeed_10m_max",
+                "hourly": "temperature_2m,precipitation_probability,precipitation,windspeed_10m",
+                "timezone": "Europe/Brussels",
+                "forecast_days": 14,
+            },
+            timeout=8.0,
+        )
+        if resp.status_code != 200:
+            return f"⚠️ Nu am putut prelua prognoza meteo pentru *{loc_label}* chiar acum (HTTP {resp.status_code})."
+        data = resp.json()
+    except Exception as e:
+        return f"⚠️ Eroare la preluarea prognozei meteo pentru *{loc_label}*: {str(e)[:80]}"
+
+    daily = data.get("daily") or {}
+    hourly = data.get("hourly") or {}
+    d_times = daily.get("time") or []
+    h_times = hourly.get("time") or []
+
+    # Map hourly slots by date -> {hour: (temp, rain_prob, rain_mm, wind)}
+    hourly_by_date: Dict[str, Dict[int, Tuple[float, int, float, float]]] = {}
+    h_temps = hourly.get("temperature_2m") or []
+    h_probs = hourly.get("precipitation_probability") or []
+    h_mms = hourly.get("precipitation") or []
+    h_winds = hourly.get("windspeed_10m") or []
+    for idx, ts in enumerate(h_times):
+        if "T" not in str(ts):
+            continue
+        d_part, t_part = str(ts).split("T", 1)
+        try:
+            hr = int(t_part.split(":")[0])
+        except ValueError:
+            continue
+        hourly_by_date.setdefault(d_part, {})[hr] = (
+            float(h_temps[idx]) if idx < len(h_temps) and h_temps[idx] is not None else 0.0,
+            int(h_probs[idx]) if idx < len(h_probs) and h_probs[idx] is not None else 0,
+            float(h_mms[idx]) if idx < len(h_mms) and h_mms[idx] is not None else 0.0,
+            float(h_winds[idx]) if idx < len(h_winds) and h_winds[idx] is not None else 0.0,
+        )
+
+    lines = [f"🌦️ *Prognoză meteo detaliată — {loc_label}:*", ""]
+    matched_any = False
+
+    # Open-Meteo uses real current calendar dates; if system/requested year differs slightly, match by delta from today_be if exact date missing
+    for offset in range(n_days):
+        want_d = target_start + timedelta(days=offset)
+        want_iso = want_d.isoformat()
+        idx_d = None
+        if want_iso in d_times:
+            idx_d = d_times.index(want_iso)
+        else:
+            # Fallback: map relative offset from today_be onto Open-Meteo's returned forecast window
+            rel = (want_d - today_be).days
+            if 0 <= rel < len(d_times):
+                idx_d = rel
+        if idx_d is None:
+            continue
+
+        matched_any = True
+        api_iso = d_times[idx_d]
+        wcode = (daily.get("weathercode") or [0])[idx_d]
+        icon, desc = _wmo_weather_ro(wcode)
+        tmin = (daily.get("temperature_2m_min") or [0])[idx_d]
+        tmax = (daily.get("temperature_2m_max") or [0])[idx_d]
+        rain_mm = (daily.get("precipitation_sum") or [0])[idx_d] or 0.0
+        rain_prob = (daily.get("precipitation_probability_max") or [0])[idx_d] or 0
+        wind_max = (daily.get("windspeed_10m_max") or [0])[idx_d] or 0.0
+
+        wd_ro = WEEKDAYS_RO[want_d.weekday()]
+        lines.append(f"{icon} *{wd_ro} {want_d.strftime('%d.%m.%Y')}* — {desc}")
+        lines.append(f"• 🌡️ Min *{tmin:.1f}°C* / Max *{tmax:.1f}°C* · 🌧️ {rain_mm:.1f} mm ({rain_prob}%) · 💨 {wind_max:.0f} km/h")
+
+        # Workday hourly breakdown (07:00, 10:00, 13:00, 16:00)
+        h_map = hourly_by_date.get(api_iso) or {}
+        slot_parts = []
+        morning_min = tmin
+        for hr in (7, 10, 13, 16):
+            if hr in h_map:
+                tp, pr, mm, _ = h_map[hr]
+                if hr in (7, 10):
+                    morning_min = min(morning_min, tp)
+                slot_parts.append(f"{hr:02d}h: {tp:.0f}°C ({pr}%)")
+        if slot_parts:
+            lines.append("• ⏰ " + " · ".join(slot_parts))
+
+        # Davide Chape operational alert (Chape & PUR)
+        alerts = []
+        if tmin <= 0 or morning_min < 2.0:
+            alerts.append("❄️ *Atenție îngheț (sub 2°C)* — risc pentru șapă/PUR dacă nu e spațiu închis/încălzit!")
+        if rain_mm >= 4.0 or rain_prob >= 70:
+            alerts.append("🌧️ *Ploaie probabilă* — verifică accesul camionului și protecția materialelor.")
+        if wind_max >= 50:
+            alerts.append("💨 *Vânt puternic* — atenție la folie/protecții.")
+        if not alerts:
+            alerts.append("✅ *Condiții bune pentru turnare șapă & izolație.*")
+        lines.append("• " + " ".join(alerts))
+        lines.append("")
+
+    if not matched_any:
+        return f"⚠️ Prognoza meteo detaliată este disponibilă pe următoarele 14 zile (data cerută este prea departe)."
+    return "\n".join(lines).strip()
+
+
 def handle_check_client(db: Session, org_id: str, client_query: str, admin_name: str) -> str:
-    """Fuzzy client lookup: contact details, preferential pricing, and last 5 quotes/orders."""
+    """Fuzzy client lookup across Client + WorkOrder tables, plus recent-clients overview when asked generally."""
+    from sqlalchemy import or_
     from app.services.voice_quote_service import match_existing_client
 
-    if not (client_query or "").strip():
-        return f"{admin_name}, spune-mi numele clientului pe care să-l caut (ex: _„ce știm de Isoflex?”_)."
+    q_raw = (client_query or "").strip()
+    q_low = q_raw.lower()
+    is_generic_list = (
+        not q_raw
+        or q_low in ("toti", "toți", "noi", "clienti", "clienți", "clienti noi", "clienți noi", "ultimii", "lista", "listă", "all")
+    )
+    if is_generic_list:
+        total_c = db.query(Client).filter(Client.organization_id == org_id).count()
+        recent_c = db.query(Client).filter(
+            Client.organization_id == org_id,
+        ).order_by(Client.created_at.desc()).limit(10).all()
+        if not recent_c:
+            return f"Nu sunt clienți înregistrați încă în baza de date."
+        lines = [f"👥 *Avem {total_c} clienți în bază.* Ultimii {len(recent_c)} adăugați:", ""]
+        for c in recent_c:
+            wo_cnt = db.query(WorkOrder).filter(
+                WorkOrder.organization_id == org_id,
+                or_(WorkOrder.client_id == c.id, WorkOrder.client_name.ilike(f"%{c.name}%")),
+                WorkOrder.status.notin_(["deleted", "cancelled"]),
+            ).count()
+            ct_tag = "B2B" if c.client_type in ("juridica", "pj") else "PF"
+            ph = f" · {c.phone}" if c.phone else ""
+            lines.append(f"• *{c.name}* ({ct_tag}{ph}) — {wo_cnt} devize/lucrări")
+        return "\n".join(lines)
 
-    client, meta = match_existing_client(db, org_id, {"client_name": client_query})
+    client, meta = match_existing_client(db, org_id, {"client_name": q_raw})
     if not client:
-        return f"{admin_name}, nu am găsit niciun client care să semene cu *„{client_query}”* în baza de date."
+        # Fallback: search directly in WorkOrder.client_name / WorkOrder.title (for clients that exist on quotes/planning without a Client profile yet!)
+        wo_matches = db.query(WorkOrder).filter(
+            WorkOrder.organization_id == org_id,
+            or_(WorkOrder.client_name.ilike(f"%{q_raw}%"), WorkOrder.title.ilike(f"%{q_raw}%")),
+            WorkOrder.status.notin_(["deleted", "cancelled"]),
+        ).order_by(WorkOrder.created_at.desc()).limit(5).all()
+        if wo_matches:
+            first_w = wo_matches[0]
+            disp_name = first_w.client_name if first_w.client_name and first_w.client_name != "None" else (first_w.title or q_raw)
+            lines = [f"Am găsit *{len(wo_matches)} devize/lucrări* pentru *{disp_name}*:", ""]
+            if first_w.client_phone:
+                lines.append(f"📞 {first_w.client_phone}")
+            if first_w.client_email:
+                lines.append(f"📧 {first_w.client_email}")
+            lines.append("")
+            for w in wo_matches:
+                d_s = w.start_date.strftime("%d.%m.%Y") if w.start_date else (w.approximate_date or "fără dată")
+                qno = w.quote_number or "—"
+                addr_s = re.sub(r",\s*(Belgi[eë]|Belgique|Belgium)\s*$", "", str(w.site_address or ""), flags=re.IGNORECASE).strip() or "—"
+                lines.append(f"• *{qno}* ({d_s}) — {addr_s} [{w.status}]")
+            return "\n".join(lines)
+        return f"Nu am găsit niciun client sau deviz care să semene cu *„{q_raw}”* în baza de date."
 
     pref = db.query(PricingSetting).filter(
         PricingSetting.organization_id == org_id,
@@ -323,13 +554,13 @@ def handle_check_client(db: Session, org_id: str, client_query: str, admin_name:
 
     recent_wos = db.query(WorkOrder).filter(
         WorkOrder.organization_id == org_id,
-        WorkOrder.client_id == client.id,
+        or_(WorkOrder.client_id == client.id, WorkOrder.client_name.ilike(f"%{client.name}%")),
         WorkOrder.status.notin_(["deleted", "cancelled"]),
     ).order_by(WorkOrder.created_at.desc()).limit(5).all()
 
-    fuzzy_note = f" _(potrivit din „{client_query}”)_" if meta.get("match_type") == "fuzzy" else ""
+    fuzzy_note = f" _(potrivit din „{q_raw}”)_" if meta.get("match_type") == "fuzzy" else ""
     lines = [
-        f"Da, {admin_name}! Uite fișa clientului *{client.name}*{fuzzy_note}:",
+        f"Fișa clientului *{client.name}*{fuzzy_note}:",
         "",
     ]
     c_type = "Firmă (B2B)" if client.client_type in ("juridica", "pj") else "Persoană fizică"
@@ -670,6 +901,7 @@ def compute_optimal_day_route(
     target_date_str: str,
     filter_team: Optional[Team] = None,
     assign_all_to_team: Optional[Team] = None,
+    start_hour: int = 7,
 ) -> Optional[dict]:
     """
     Computes an optimal geographic execution order per team for `target_date_str`
@@ -737,6 +969,8 @@ def compute_optimal_day_route(
 
     groups_out = []
     updates_out = []
+    # Planning grid maps each full hour (07:00, 08:00, 09:00, ...) to 1 consecutive vertical cell (una sub alta, fără goluri!)
+    next_slot_hour = max(6, min(18, int(start_hour or 7)))
 
     for team_lbl, team_wos in sorted(by_team.items()):
         # Exact shortest-route TSP (base -> stop1 -> ... -> stopN -> base) for <= 7 stops; nearest-neighbor fallback above
@@ -779,13 +1013,12 @@ def compute_optimal_day_route(
         for w in no_coords:
             ordered.append((w, None))
 
-        # Assign realistic staggered start times starting at 07:30 (based on travel + m² execution)
-        cur_minutes = 7 * 60 + 30  # 07:30
+        # Stack consecutive full-hour Planning slots (07:00, 08:00, 09:00...) so cards sit directly one under another with ZERO empty gaps!
         group_items = []
         for pos, (w, leg_km) in enumerate(ordered, 1):
-            hh = min(18, cur_minutes // 60)
-            mm = (cur_minutes % 60) // 15 * 15
-            suggested_time = f"{hh:02d}:{mm:02d}"
+            hh = min(20, next_slot_hour)
+            suggested_time = f"{hh:02d}:00"
+            next_slot_hour += 1
             vols = w.volumes if isinstance(w.volumes, list) else []
             m2 = sum(float(v.get("quantity") or 0) for v in vols if isinstance(v, dict))
             if m2 <= 0 and w.actual_surface_m2:
@@ -807,10 +1040,6 @@ def compute_optimal_day_route(
                 upd_entry["assigned_team_id"] = assign_all_to_team.id
                 upd_entry["assigned_team_name"] = assign_all_to_team.name
             updates_out.append(upd_entry)
-            # Advance clock: ~35 min setup/cleanup + ~1.1 min/m² + travel
-            exec_min = max(60, int(35 + m2 * 1.1))
-            travel_min = int((leg_km or 25) * 1.1) if pos < len(ordered) else 0
-            cur_minutes += exec_min + travel_min
 
         groups_out.append({"team_name": team_lbl, "items": group_items})
 
