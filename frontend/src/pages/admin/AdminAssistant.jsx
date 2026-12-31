@@ -2038,13 +2038,6 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 <PanelLeft className="w-4 h-4" />
                             </button>
                         )}
-                        <div className="w-9 h-9 rounded-full overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.14] shadow-2xs shrink-0">
-                            <img
-                                src="/davide_ai_assistant.svg"
-                                alt="Davide Chape AI"
-                                className="w-full h-full object-cover block"
-                            />
-                        </div>
                         <div className="min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
                                 <h1 className="text-[14px] sm:text-[14.5px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight truncate">

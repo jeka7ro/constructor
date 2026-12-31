@@ -186,7 +186,8 @@ function App() {
                 try {
                     const res = await api.get('/public/tenant-config', { params: { slug: subdomain } })
                     setTenant(res.data)
-                    if (res.data.name) {
+                    const isAssistantRoute = window.location.pathname.startsWith('/admin/assistant')
+                    if (res.data.name && !isAssistantRoute) {
                         document.title = res.data.name;
                     }
                     const isAdminRoute = window.location.pathname.startsWith('/admin')
@@ -200,7 +201,7 @@ function App() {
                         iconUrl = `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%232563eb"/><text x="50" y="70" font-size="60" fill="white" font-weight="bold" font-family="Arial" text-anchor="middle">${initial}</text></svg>`;
                     }
                     
-                    if (iconUrl) {
+                    if (iconUrl && !isAssistantRoute) {
                         // Update standard icon
                         let link = document.querySelector("link[rel='icon']");
                         if (!link) {

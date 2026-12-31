@@ -27,6 +27,17 @@
   <link rel="apple-touch-icon" href="https://ltxbghtnygnguoegtgfo.supabase.co/storage/v1/object/public/uploads/logos/2ae150ba-bac0-47ad-803e-7ff0a9c69dd1.png" />
   <title>Davide Chape</title>
   <script>
+    if (window.location.pathname.indexOf('/admin/assistant') === 0) {
+      var ic = document.querySelector("link[rel='icon']");
+      if (ic) { ic.type = 'image/svg+xml'; ic.href = '/davide_ai_assistant.svg'; }
+      var ap = document.querySelector("link[rel='apple-touch-icon']");
+      if (ap) { ap.href = '/davide_ai_assistant.png'; }
+      var mt = document.querySelector("meta[name='apple-mobile-web-app-title']");
+      if (mt) { mt.content = 'Davide AI'; }
+      document.title = 'Davide Chape AI';
+    }
+  </script>
+  <script>
     function __googleMapsInit() { window.__googleMapsReady = true; }
   </script>
   <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyC0K3Je-Wg4PQ68BltbA5xtz_zbbp3qPG4&libraries=places,geometry,routes&loading=async&callback=__googleMapsInit"></script>

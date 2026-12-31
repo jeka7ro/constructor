@@ -670,19 +670,23 @@ export default function AdminDashboard() {
         return () => clearInterval(t)
     }, [])
 
-    // Dynamic Favicon based on Tenant Logo or Favicon
+    // Dynamic Favicon & Title: dedicated DC AI icon on /admin/assistant, normal tenant icon everywhere else
     useEffect(() => {
-        const iconUrl = tenant?.favicon_url ? getImageUrl(tenant.favicon_url) : (tenant?.logo_url ? getImageUrl(tenant.logo_url) : null);
+        const isAssistant = location.pathname.startsWith('/admin/assistant')
+        const iconUrl = isAssistant
+            ? '/davide_ai_assistant.svg'
+            : (tenant?.favicon_url ? getImageUrl(tenant.favicon_url) : (tenant?.logo_url ? getImageUrl(tenant.logo_url) : null))
+        const appleUrl = isAssistant ? '/davide_ai_assistant.png' : iconUrl
+
         if (iconUrl) {
-            const url = iconUrl;
-            
             let iconLink = document.querySelector("link[rel~='icon']")
             if (!iconLink) {
                 iconLink = document.createElement('link')
                 iconLink.rel = 'icon'
                 document.head.appendChild(iconLink)
             }
-            iconLink.href = url
+            iconLink.type = iconUrl.endsWith('.svg') ? 'image/svg+xml' : 'image/png'
+            iconLink.href = iconUrl
 
             let appleLink = document.querySelector("link[rel='apple-touch-icon']")
             if (!appleLink) {
@@ -690,9 +694,18 @@ export default function AdminDashboard() {
                 appleLink.rel = 'apple-touch-icon'
                 document.head.appendChild(appleLink)
             }
-            appleLink.href = url
+            appleLink.href = appleUrl || iconUrl
         }
-    }, [tenant?.logo_url, tenant?.favicon_url])
+        const metaTitle = document.querySelector("meta[name='apple-mobile-web-app-title']")
+        if (metaTitle) {
+            metaTitle.content = isAssistant ? 'Davide AI' : (tenant?.name || 'Davide Chape')
+        }
+        if (isAssistant) {
+            document.title = `${tenant?.name || 'Davide Chape'} AI`
+        } else if (tenant?.name) {
+            document.title = tenant.name
+        }
+    }, [tenant?.logo_url, tenant?.favicon_url, tenant?.name, location.pathname])
     // Close panel on outside click
     useEffect(() => {
         const handler = (e) => {

@@ -1,5 +1,14 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 15:11 — Scos logo-ul redundant `DC AI` din bara de sus a Asistentului AI + Favicon & Home Screen `DC AI` dedicat
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminat cercul `DC AI` din bara de sus a chat-ului (`AdminAssistant.jsx`) — mai mult spațiu curat pentru titlul conversației pe desktop & iPhone.
+  - Generat iconița **`512×512` PNG** (`frontend/public/davide_ai_assistant.png`) și configurat favicon dinamic (`/davide_ai_assistant.svg`), `apple-touch-icon` (`/davide_ai_assistant.png`) și titlu (`Davide Chape AI`) dedicate exclusiv rutei `/admin/assistant` (cu revenire automată la favicon-ul normal pe celelalte pagini).
+- **Fișiere:** `frontend/public/davide_ai_assistant.png`, `frontend/index.html`, `frontend/src/App.jsx`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/pages/admin/AdminAssistant.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 14:40 — Eliminat blur-ul de margine (sidebar `shadow-2xl` ascuns + header mobil) & ignorare completă limbă telefon iOS
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
