@@ -91,6 +91,9 @@ def _run_migrations(engine):
         "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS voice_quote_enabled BOOLEAN DEFAULT TRUE;",
         "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS voice_quote_group_id VARCHAR(120);",
         "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS voice_quote_allowed_phones TEXT;",
+        "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS telegram_assistant_enabled BOOLEAN DEFAULT FALSE;",
+        "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS telegram_assistant_bot_token TEXT;",
+        "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS telegram_assistant_chat_ids TEXT;",
         "ALTER TABLE teams ADD COLUMN IF NOT EXISTS whatsapp_group_id VARCHAR(120);",
         "ALTER TABLE teams ADD COLUMN IF NOT EXISTS default_vehicle_id VARCHAR(36);",
         """CREATE TABLE IF NOT EXISTS equipment_daily_logs (

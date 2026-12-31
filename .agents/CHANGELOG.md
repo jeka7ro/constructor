@@ -1,5 +1,20 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 10:44 — Integrare completă Assistant Vocal & Dispatch Telegram (vocale, poze, contacte, GPS, PDF direct, butoane 1-tap Inline, zero hardcodare)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`: adăugat transport channel-aware via `contextvars` (`_ACTIVE_CHANNEL_TRANSPORT`) + parametri `override_org_id`, `override_media_bytes`, `override_media_mime`, astfel încât Telegram reutilizează 100% același creier AI (Gemini 3.1/3.8, Planning `07:00/08:00/09:00`, TSP, Meteo Belgia, Clienți, PDF) fără nicio duplicare și fără impact asupra WhatsApp.
+  - `backend/app/services/telegram_assistant_service.py` *(nou)*:
+    - Suport nativ Telegram pentru **vocale (`.ogg`), text, copy-paste număr, contacte (`sendContact` + intake), poze/screenshot-uri, locație GPS, swipe-to-reply** și upload direct PDF multipart (`sendDocument`) cu indicatori live `typing` / `upload_document`.
+    - **Butoane interactive Inline 1-tap** automate sub preview (`⏳ În Așteptare`, `📅 Direct în Planning`, `👷 Badea/Petrea/Vasea/Vitiok`, `❌ Anulează`), sub PDF (`🚀 Trimite WA + Email`, `📱 Doar WhatsApp`, `✉️ Doar Email`), sub confirmare trimitere (`✅ DA, trimite acum`), sub ruta optimă (`✅ Aranjează în Planning (07/08/09)`) + meniu `/menu`, `/azi`, `/maine`, `/asteptare`, `/vremea`, `/id`.
+    - Funcție `register_telegram_assistant_webhook` (1 click `setWebhook` + `setMyCommands`).
+  - `backend/app/api/webhooks.py`: adăugat endpoint `POST /api/webhooks/telegram-assistant` (cu verificare `X-Telegram-Bot-Api-Secret-Token` dacă este configurat și răspuns HTTP 200 garantat).
+  - `backend/app/api/clockin.py` & `backend/main.py`: coloane multi-tenant `telegram_assistant_enabled`, `telegram_assistant_bot_token` (write-only, niciodată expus în GET), `telegram_assistant_chat_ids` + endpoint `POST /api/admin/telegram-assistant/register-webhook`.
+  - `frontend/src/pages/admin/SettingsPage.jsx`: card complet **Assistant Vocal & Dispatch (Telegram)** cu toggle ON/OFF, câmp Token (mascat), Chat/Group IDs și buton **Enregistrer & Connecter Webhook**.
+- **Fișiere:** `backend/app/services/telegram_assistant_service.py`, `backend/app/services/voice_quote_service.py`, `backend/app/api/webhooks.py`, `backend/app/api/clockin.py`, `backend/main.py`, `frontend/src/pages/admin/SettingsPage.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste unitare Telegram formatter + inline keyboards PASS + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 10:28 — WhatsApp AI: Copy-Paste număr din Apeluri + Contact vCard (in/out) + Poză/Screenshot Gemini + Meteo Live Belgia + Clienți complet + Planning `07:00/08:00/09:00`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

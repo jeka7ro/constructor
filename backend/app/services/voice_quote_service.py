@@ -34,7 +34,12 @@ import re
 import secrets
 import uuid
 from datetime import datetime, date, timedelta
+import contextvars
 from typing import Optional, Dict, Any, List, Tuple
+
+_ACTIVE_CHANNEL_TRANSPORT: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
+    "active_voice_channel_transport", default=None
+)
 
 import httpx
 from sqlalchemy import text as sqlt
@@ -54,6 +59,9 @@ def ensure_voice_quote_schema(db: Session) -> None:
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_group_id VARCHAR(120)"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_allowed_phones TEXT"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_enabled BOOLEAN DEFAULT TRUE"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_enabled BOOLEAN DEFAULT FALSE"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_bot_token TEXT"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_chat_ids TEXT"))
         db.execute(sqlt("""
             CREATE TABLE IF NOT EXISTS saas_app.voice_quote_drafts (
                 id VARCHAR(36) PRIMARY KEY,
@@ -78,8 +86,11 @@ def ensure_voice_quote_schema(db: Session) -> None:
         logger.debug(f"[VoiceQuote] ensure_voice_quote_schema note: {e}")
 
 
-# ─── UltraMsg Group Reply Helpers (Text + PDF Document) ──────────────────────
+# ─── Channel-Aware Group Reply Helpers (WhatsApp UltraMsg default + Telegram transport hook) ──
 def send_whatsapp_group_text(group_id: str, body: str) -> bool:
+    tr = _ACTIVE_CHANNEL_TRANSPORT.get()
+    if tr and callable(tr.get("send_text")):
+        return bool(tr["send_text"](group_id, body))
     inst = (os.getenv("ULTRAMSG_INSTANCE_ID") or "").strip()
     tok = (os.getenv("ULTRAMSG_API_TOKEN") or "").strip()
     if not inst or not tok or not group_id:
@@ -97,6 +108,9 @@ def send_whatsapp_group_text(group_id: str, body: str) -> bool:
 
 
 def send_whatsapp_group_document(group_id: str, pdf_path: str, filename: str, caption: str) -> bool:
+    tr = _ACTIVE_CHANNEL_TRANSPORT.get()
+    if tr and callable(tr.get("send_document")):
+        return bool(tr["send_document"](group_id, pdf_path, filename, caption))
     inst = (os.getenv("ULTRAMSG_INSTANCE_ID") or "").strip()
     tok = (os.getenv("ULTRAMSG_API_TOKEN") or "").strip()
     if not inst or not tok or not group_id or not pdf_path or not os.path.exists(pdf_path):
@@ -149,7 +163,10 @@ def send_whatsapp_group_vcard(
     email: Optional[str] = None,
     address: Optional[str] = None,
 ) -> bool:
-    """Sends a 1-tap Contact Card (vCard 3.0) to the WhatsApp group so Iulian can save a new client straight to phone Contacts."""
+    """Sends a 1-tap Contact Card (vCard 3.0) to the WhatsApp group (or native Telegram sendContact) so Iulian can save a new client straight to phone Contacts."""
+    tr = _ACTIVE_CHANNEL_TRANSPORT.get()
+    if tr and callable(tr.get("send_vcard")):
+        return bool(tr["send_vcard"](group_id, full_name, phone, email, address))
     inst = (os.getenv("ULTRAMSG_INSTANCE_ID") or "").strip()
     tok = (os.getenv("ULTRAMSG_API_TOKEN") or "").strip()
     clean_name = (full_name or "").strip()
@@ -1828,7 +1845,7 @@ def _find_org_for_voice_group(db: Session, group_id: str) -> Optional[Tuple[str,
     return None
 
 
-# ─── Main Async Entrypoint Called From UltraMsg Webhook ──────────────────────
+# ─── Main Async Entrypoint Called From UltraMsg or Telegram Webhook ──────────
 async def handle_voice_quote_group_message(
     db: Session,
     group_id: str,
@@ -1838,19 +1855,25 @@ async def handle_voice_quote_group_message(
     media_url: str = "",
     message_type: str = "chat",
     raw_data: Optional[dict] = None,
+    override_org_id: Optional[str] = None,
+    override_media_bytes: Optional[bytes] = None,
+    override_media_mime: Optional[str] = None,
 ) -> Optional[dict]:
     """
-    Processes a message from the organization's configured Voice Quotes WhatsApp group.
+    Processes a message from the organization's configured Voice Quotes WhatsApp group OR Telegram Assistant chat.
     Returns None if `group_id` is NOT configured as a voice-quote group (so caller falls through to team handler).
     """
     ensure_voice_quote_schema(db)
-    org_match = _find_org_for_voice_group(db, group_id)
-    if not org_match:
-        return None
+    if override_org_id:
+        org_id = str(override_org_id)
+    else:
+        org_match = _find_org_for_voice_group(db, group_id)
+        if not org_match:
+            return None
 
-    org_id, allowed_raw = org_match
-    if not is_sender_allowed(sender_phone, allowed_raw):
-        return {"status": "ignored", "reason": "sender_not_whitelisted"}
+        org_id, allowed_raw = org_match
+        if not is_sender_allowed(sender_phone, allowed_raw):
+            return {"status": "ignored", "reason": "sender_not_whitelisted"}
 
     from app.services.voice_assistant_skills import (
         resolve_admin_first_name,
@@ -2061,41 +2084,49 @@ async def handle_voice_quote_group_message(
                 send_whatsapp_group_text(group_id, f"⚠️ Nu am putut citi contactul trimis — încearcă să copiezi numărul direct ca text.")
                 return {"status": "vcard_parse_failed"}
 
-        if not extracted and media_url and message_type in ("ptt", "audio", "voice"):
-            try:
-                async with httpx.AsyncClient(timeout=25.0) as client_http:
-                    r = await client_http.get(media_url)
-                    r.raise_for_status()
-                    audio_bytes = r.content
-                    ct = r.headers.get("content-type", "")
-                    if "mpeg" in ct or "mp3" in ct:
-                        audio_mime = "audio/mpeg"
-                    elif "mp4" in ct or "m4a" in ct:
-                        audio_mime = "audio/mp4"
-                    elif "wav" in ct:
-                        audio_mime = "audio/wav"
-            except Exception as dl_err:
-                logger.error(f"[VoiceQuote] Failed downloading audio: {dl_err}")
-                send_whatsapp_group_text(group_id, "⚠️ Nu am putut descărca mesajul vocal. Încearcă din nou sau scrie pe scurt.")
-                return {"status": "error", "reason": "audio_download_failed"}
+        if not extracted and message_type in ("ptt", "audio", "voice"):
+            if override_media_bytes:
+                audio_bytes = override_media_bytes
+                audio_mime = override_media_mime or "audio/ogg"
+            elif media_url:
+                try:
+                    async with httpx.AsyncClient(timeout=25.0) as client_http:
+                        r = await client_http.get(media_url)
+                        r.raise_for_status()
+                        audio_bytes = r.content
+                        ct = r.headers.get("content-type", "")
+                        if "mpeg" in ct or "mp3" in ct:
+                            audio_mime = "audio/mpeg"
+                        elif "mp4" in ct or "m4a" in ct:
+                            audio_mime = "audio/mp4"
+                        elif "wav" in ct:
+                            audio_mime = "audio/wav"
+                except Exception as dl_err:
+                    logger.error(f"[VoiceQuote] Failed downloading audio: {dl_err}")
+                    send_whatsapp_group_text(group_id, "⚠️ Nu am putut descărca mesajul vocal. Încearcă din nou sau scrie pe scurt.")
+                    return {"status": "error", "reason": "audio_download_failed"}
 
-        if not extracted and media_url and message_type == "image":
-            try:
-                async with httpx.AsyncClient(timeout=25.0) as client_http:
-                    r = await client_http.get(media_url)
-                    r.raise_for_status()
-                    image_bytes = r.content
-                    ct = r.headers.get("content-type", "").lower()
-                    if "png" in ct:
-                        image_mime = "image/png"
-                    elif "webp" in ct:
-                        image_mime = "image/webp"
-                    else:
-                        image_mime = "image/jpeg"
-            except Exception as dl_err:
-                logger.error(f"[VoiceQuote] Failed downloading image: {dl_err}")
-                send_whatsapp_group_text(group_id, "⚠️ Nu am putut descărca imaginea. Încearcă din nou.")
-                return {"status": "error", "reason": "image_download_failed"}
+        if not extracted and message_type == "image":
+            if override_media_bytes:
+                image_bytes = override_media_bytes
+                image_mime = override_media_mime or "image/jpeg"
+            elif media_url:
+                try:
+                    async with httpx.AsyncClient(timeout=25.0) as client_http:
+                        r = await client_http.get(media_url)
+                        r.raise_for_status()
+                        image_bytes = r.content
+                        ct = r.headers.get("content-type", "").lower()
+                        if "png" in ct:
+                            image_mime = "image/png"
+                        elif "webp" in ct:
+                            image_mime = "image/webp"
+                        else:
+                            image_mime = "image/jpeg"
+                except Exception as dl_err:
+                    logger.error(f"[VoiceQuote] Failed downloading image: {dl_err}")
+                    send_whatsapp_group_text(group_id, "⚠️ Nu am putut descărca imaginea. Încearcă din nou.")
+                    return {"status": "error", "reason": "image_download_failed"}
 
         if not extracted and not audio_bytes and not image_bytes and not (body or "").strip():
             return {"status": "ignored", "reason": "empty_message"}

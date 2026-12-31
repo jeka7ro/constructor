@@ -1,7 +1,7 @@
 """
 Clock-In/Out API endpoints with GPS tracking and geofencing
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
@@ -1607,6 +1607,9 @@ class GpsPresenceNotifySettingsUpdate(BaseModel):
     voice_quote_enabled: Optional[bool] = None
     voice_quote_group_id: Optional[str] = None
     voice_quote_allowed_phones: Optional[str] = None
+    telegram_assistant_enabled: Optional[bool] = None
+    telegram_assistant_bot_token: Optional[str] = None
+    telegram_assistant_chat_ids: Optional[str] = None
 
 
 def _normalize_hhmm_or_raise(val: str, field_name: str) -> str:
@@ -1639,6 +1642,9 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
     voice_quote_enabled = True
     voice_quote_group_id = ""
     voice_quote_allowed_phones = ""
+    telegram_assistant_enabled = False
+    telegram_bot_token_configured = bool((os.getenv("TELEGRAM_VOICE_BOT_TOKEN") or "").strip())
+    telegram_assistant_chat_ids = ""
     if org_id:
         try:
             row = db.execute(
@@ -1651,7 +1657,10 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
                     "COALESCE(daily_tomorrow_summary_time, '16:00') AS sum_tm, "
                     "COALESCE(voice_quote_enabled, TRUE) AS vq_en, "
                     "COALESCE(voice_quote_group_id, '') AS vq_gid, "
-                    "COALESCE(voice_quote_allowed_phones, '') AS vq_phones "
+                    "COALESCE(voice_quote_allowed_phones, '') AS vq_phones, "
+                    "COALESCE(telegram_assistant_enabled, FALSE) AS tg_en, "
+                    "COALESCE(telegram_assistant_bot_token, '') AS tg_tok, "
+                    "COALESCE(telegram_assistant_chat_ids, '') AS tg_cids "
                     "FROM saas_app.organizations WHERE id = :oid"
                 ),
                 {"oid": str(org_id)},
@@ -1666,6 +1675,10 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
                 voice_quote_enabled = bool(row.vq_en)
                 voice_quote_group_id = str(row.vq_gid or "")
                 voice_quote_allowed_phones = str(row.vq_phones or "")
+                telegram_assistant_enabled = bool(row.tg_en)
+                if str(row.tg_tok or "").strip():
+                    telegram_bot_token_configured = True
+                telegram_assistant_chat_ids = str(row.tg_cids or "")
         except Exception:
             try:
                 db.rollback()
@@ -1704,6 +1717,9 @@ def _read_org_gps_and_schedule_settings(db: Session, org_id: Optional[str]) -> d
         "voice_quote_enabled": voice_quote_enabled,
         "voice_quote_group_id": voice_quote_group_id,
         "voice_quote_allowed_phones": voice_quote_allowed_phones,
+        "telegram_assistant_enabled": telegram_assistant_enabled,
+        "telegram_bot_token_configured": telegram_bot_token_configured,
+        "telegram_assistant_chat_ids": telegram_assistant_chat_ids,
         "avg_truck_speed_kmh": prod.get("avg_truck_speed_kmh", 52.0),
         "speed_samples": prod.get("speed_samples", 0),
         "speed_by_team_id": prod.get("speed_by_team_id") or {},
@@ -1781,6 +1797,18 @@ def update_gps_presence_settings(
         if payload.voice_quote_allowed_phones is not None
         else ((current.get("voice_quote_allowed_phones") or "").strip() or None)
     )
+    next_tg_enabled = (
+        bool(payload.telegram_assistant_enabled)
+        if payload.telegram_assistant_enabled is not None
+        else bool(current.get("telegram_assistant_enabled", False))
+    )
+    next_tg_chat_ids = (
+        ((payload.telegram_assistant_chat_ids or "").strip() or None)
+        if payload.telegram_assistant_chat_ids is not None
+        else ((current.get("telegram_assistant_chat_ids") or "").strip() or None)
+    )
+    # Write-only bot token: only overwrite if admin explicitly provided a non-empty token
+    incoming_tg_token = (payload.telegram_assistant_bot_token or "").strip() if payload.telegram_assistant_bot_token is not None else ""
 
     try:
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS gps_notify_group_all BOOLEAN DEFAULT FALSE"))
@@ -1793,13 +1821,22 @@ def update_gps_presence_settings(
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_enabled BOOLEAN DEFAULT TRUE"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_group_id VARCHAR(120)"))
         db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS voice_quote_allowed_phones TEXT"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_enabled BOOLEAN DEFAULT FALSE"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_bot_token TEXT"))
+        db.execute(sqlt("ALTER TABLE saas_app.organizations ADD COLUMN IF NOT EXISTS telegram_assistant_chat_ids TEXT"))
+        if incoming_tg_token:
+            db.execute(
+                sqlt("UPDATE saas_app.organizations SET telegram_assistant_bot_token = :tok WHERE id = :oid"),
+                {"tok": incoming_tg_token, "oid": str(org_id)},
+            )
         db.execute(
             sqlt(
                 "UPDATE saas_app.organizations "
                 "SET gps_notify_group_all = :na, gps_notify_group_id = :gid, "
                 "    truck_work_start_time = :tstart, truck_work_end_time = :tend, "
                 "    daily_tomorrow_summary_enabled = :sum_en, daily_tomorrow_summary_time = :sum_tm, "
-                "    voice_quote_enabled = :vq_en, voice_quote_group_id = :vq_gid, voice_quote_allowed_phones = :vq_phones "
+                "    voice_quote_enabled = :vq_en, voice_quote_group_id = :vq_gid, voice_quote_allowed_phones = :vq_phones, "
+                "    telegram_assistant_enabled = :tg_en, telegram_assistant_chat_ids = :tg_cids "
                 "WHERE id = :oid"
             ),
             {
@@ -1812,6 +1849,8 @@ def update_gps_presence_settings(
                 "vq_en": next_vq_enabled,
                 "vq_gid": next_vq_group_id,
                 "vq_phones": next_vq_phones,
+                "tg_en": next_tg_enabled,
+                "tg_cids": next_tg_chat_ids,
                 "oid": str(org_id),
             },
         )
@@ -1821,3 +1860,49 @@ def update_gps_presence_settings(
         raise HTTPException(status_code=500, detail=f"Failed saving GPS & schedule settings: {exc}")
 
     return _read_org_gps_and_schedule_settings(db, str(org_id))
+
+
+@router.post("/admin/telegram-assistant/register-webhook")
+def register_org_telegram_assistant_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
+):
+    """Registers the organization's Telegram Assistant bot webhook with Telegram Bot API in 1 click."""
+    import os
+    from sqlalchemy import text as sqlt
+    from app.services.telegram_assistant_service import register_telegram_assistant_webhook
+
+    org_id = getattr(current_admin, "organization_id", None)
+    if not org_id:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    bot_token = ""
+    try:
+        row = db.execute(
+            sqlt("SELECT COALESCE(telegram_assistant_bot_token, '') AS tok FROM saas_app.organizations WHERE id = :oid"),
+            {"oid": str(org_id)},
+        ).fetchone()
+        if row:
+            bot_token = str(row.tok or "").strip()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    if not bot_token:
+        bot_token = (os.getenv("TELEGRAM_VOICE_BOT_TOKEN") or "").strip()
+    if not bot_token:
+        raise HTTPException(status_code=400, detail="Telegram Bot Token not configured yet")
+
+    public_api_base = (
+        os.getenv("PUBLIC_API_BASE_URL")
+        or (f"https://{os.getenv('RAILWAY_PUBLIC_DOMAIN')}" if os.getenv("RAILWAY_PUBLIC_DOMAIN") else "")
+        or str(request.base_url).rstrip("/")
+    ).rstrip("/")
+    webhook_url = f"{public_api_base}/api/webhooks/telegram-assistant"
+    secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or "").strip() or None
+    res = register_telegram_assistant_webhook(bot_token, webhook_url, secret_token=secret)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or res.get("description") or "Telegram webhook registration failed")
+    return res

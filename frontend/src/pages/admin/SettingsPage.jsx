@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck, ShieldCheck, Mail, Mic, RefreshCw } from 'lucide-react'
+import { Save, Building2, Clock, Bell, Globe, Upload, Image, X, LayoutDashboard, ClipboardCheck, MessageCircle, Truck, ShieldCheck, Mail, Mic, RefreshCw, Send } from 'lucide-react'
 import PeppolSettingsPanel from '../../components/PeppolSettingsPanel'
 import EmailInboxSettingsPanel from '../../components/EmailInboxSettingsPanel'
 import api from '../../lib/api'
@@ -92,6 +92,13 @@ export default function SettingsPage() {
     const [voiceQuoteGroupId, setVoiceQuoteGroupId] = useState('')
     const [voiceQuoteAllowedPhones, setVoiceQuoteAllowedPhones] = useState('')
     const [voiceQuoteSaving, setVoiceQuoteSaving] = useState(false)
+    const [tgAssistantEnabled, setTgAssistantEnabled] = useState(false)
+    const [tgBotTokenInput, setTgBotTokenInput] = useState('')
+    const [tgBotTokenConfigured, setTgBotTokenConfigured] = useState(false)
+    const [tgChatIds, setTgChatIds] = useState('')
+    const [tgSaving, setTgSaving] = useState(false)
+    const [tgConnecting, setTgConnecting] = useState(false)
+    const [tgConnectedBot, setTgConnectedBot] = useState('')
     const [waGroups, setWaGroups] = useState([])
     const [waGroupsLoading, setWaGroupsLoading] = useState(false)
     const [avgTruckSpeedKmh, setAvgTruckSpeedKmh] = useState(52)
@@ -117,6 +124,9 @@ export default function SettingsPage() {
                     if (typeof res.data.voice_quote_enabled === 'boolean') setVoiceQuoteEnabled(res.data.voice_quote_enabled)
                     if (typeof res.data.voice_quote_group_id === 'string') setVoiceQuoteGroupId(res.data.voice_quote_group_id)
                     if (typeof res.data.voice_quote_allowed_phones === 'string') setVoiceQuoteAllowedPhones(res.data.voice_quote_allowed_phones)
+                    if (typeof res.data.telegram_assistant_enabled === 'boolean') setTgAssistantEnabled(res.data.telegram_assistant_enabled)
+                    if (typeof res.data.telegram_bot_token_configured === 'boolean') setTgBotTokenConfigured(res.data.telegram_bot_token_configured)
+                    if (typeof res.data.telegram_assistant_chat_ids === 'string') setTgChatIds(res.data.telegram_assistant_chat_ids)
                     if (res.data.avg_truck_speed_kmh) setAvgTruckSpeedKmh(res.data.avg_truck_speed_kmh)
                     if (res.data.speed_samples) setSpeedSamples(res.data.speed_samples)
                     if (Array.isArray(res.data.team_profiles)) setTeamProfiles(res.data.team_profiles)
@@ -224,6 +234,45 @@ export default function SettingsPage() {
             showToast(err.response?.data?.detail || t('common.error', 'Erreur lors de la sauvegarde'), 'error')
         } finally {
             setVoiceQuoteSaving(false)
+        }
+    }
+
+    const saveTelegramAssistantSettings = async (nextEnabled = tgAssistantEnabled, autoRegister = false) => {
+        try {
+            setTgSaving(true)
+            const bodyPayload = {
+                telegram_assistant_enabled: Boolean(nextEnabled),
+                telegram_assistant_chat_ids: (tgChatIds || '').trim(),
+            }
+            if ((tgBotTokenInput || '').trim()) {
+                bodyPayload.telegram_assistant_bot_token = tgBotTokenInput.trim()
+            }
+            const res = await api.put('/admin/gps-presence-settings', bodyPayload)
+            if (res?.data) {
+                if (typeof res.data.telegram_assistant_enabled === 'boolean') setTgAssistantEnabled(res.data.telegram_assistant_enabled)
+                if (typeof res.data.telegram_bot_token_configured === 'boolean') setTgBotTokenConfigured(res.data.telegram_bot_token_configured)
+                setTgChatIds(res.data.telegram_assistant_chat_ids || '')
+                setTgBotTokenInput('')
+            }
+            if (autoRegister) {
+                setTgConnecting(true)
+                const rWh = await api.post('/admin/telegram-assistant/register-webhook')
+                const bUser = rWh?.data?.bot_username || ''
+                setTgConnectedBot(bUser)
+                showToast(
+                    bUser
+                        ? `${t('settings.telegram_connected', 'Assistant Telegram connecté')} (@${bUser})`
+                        : t('settings.telegram_connected', 'Assistant Telegram connecté'),
+                    'success'
+                )
+            } else {
+                showToast(t('settings.telegram_saved', 'Configuration Assistant Telegram enregistrée'), 'success')
+            }
+        } catch (err) {
+            showToast(err.response?.data?.detail || t('common.error', 'Erreur lors de la sauvegarde'), 'error')
+        } finally {
+            setTgSaving(false)
+            setTgConnecting(false)
         }
     }
 
@@ -799,6 +848,101 @@ export default function SettingsPage() {
                                     </div>
                                     <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
                                         {t('settings.voice_quote_hint', 'Laissez les téléphones vides pour autoriser tous les membres de ce groupe privé. Laissez l’ID groupe vide pour désactiver.')}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {/* Assistant Vocal & Dispatch Telegram (ON/OFF + Token + Chat IDs + 1-click Webhook) */}
+                            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-700/70 space-y-3">
+                                <div className="flex items-start justify-between gap-4">
+                                    <div className="flex items-start gap-3 min-w-0">
+                                        <div className="w-9 h-9 rounded-2xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                                            <Send className="w-4.5 h-4.5" />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <h4 className="text-[14.5px] font-bold text-slate-900 dark:text-white leading-snug">
+                                                    {t('settings.telegram_assistant_title', 'Assistant Vocal & Dispatch (Telegram)')}
+                                                </h4>
+                                                {tgBotTokenConfigured && (
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                                        {tgConnectedBot ? `@${tgConnectedBot}` : t('settings.telegram_token_set', 'Token configuré')}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className="text-[12.5px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                                {t('settings.telegram_assistant_desc', 'Même cerveau IA que WhatsApp (vocaux, devis PDF, planning, météo, contacts, GPS) avec boutons rapides 1-tap directement sous chaque message Telegram.')}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={tgAssistantEnabled}
+                                        disabled={gpsNotifyLoading || tgSaving}
+                                        onClick={() => {
+                                            const nextVal = !tgAssistantEnabled
+                                            setTgAssistantEnabled(nextVal)
+                                            saveTelegramAssistantSettings(nextVal, false)
+                                        }}
+                                        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer touch-manipulation ${
+                                            tgAssistantEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                                        } ${gpsNotifyLoading || tgSaving ? 'opacity-60' : ''}`}
+                                    >
+                                        <span
+                                            className="inline-block rounded-full bg-white shadow-sm transition-transform"
+                                            style={{
+                                                width: '22px',
+                                                height: '22px',
+                                                transform: tgAssistantEnabled ? 'translateX(23px)' : 'translateX(3px)',
+                                            }}
+                                        />
+                                    </button>
+                                </div>
+
+                                <div className="pl-0 sm:pl-12 space-y-2.5">
+                                    <div className="flex flex-col sm:flex-row gap-2">
+                                        <input
+                                            type="password"
+                                            value={tgBotTokenInput}
+                                            onChange={(e) => setTgBotTokenInput(e.target.value)}
+                                            placeholder={
+                                                tgBotTokenConfigured
+                                                    ? t('settings.telegram_token_replace_placeholder', '•••••••• (laisser vide pour conserver le token actuel)')
+                                                    : t('settings.telegram_token_placeholder', 'Token Bot Telegram (@BotFather)')
+                                            }
+                                            className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[13.5px] font-mono text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                        />
+                                        <input
+                                            type="text"
+                                            value={tgChatIds}
+                                            onChange={(e) => setTgChatIds(e.target.value)}
+                                            placeholder={t('settings.telegram_chat_ids_placeholder', 'Chat / Group IDs autorisés (ex: -100..., 123456)')}
+                                            className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[13.5px] font-mono text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-bg)]"
+                                        />
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={tgSaving || tgConnecting}
+                                            onClick={() => saveTelegramAssistantSettings(tgAssistantEnabled, false)}
+                                            className="px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[13px] font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                        >
+                                            {tgSaving && !tgConnecting ? t('common.saving', 'Enregistrement...') : t('common.save', 'Enregistrer')}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={tgSaving || tgConnecting || (!tgBotTokenConfigured && !(tgBotTokenInput || '').trim())}
+                                            onClick={() => saveTelegramAssistantSettings(true, true)}
+                                            className="px-4 py-2.5 rounded-xl bg-[color:var(--tenant-bg)] text-[color:var(--tenant-accent-fg,#ffffff)] text-[13px] font-bold shadow-xs hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                        >
+                                            {tgConnecting
+                                                ? t('settings.telegram_connecting', 'Connexion webhook...')
+                                                : t('settings.telegram_connect_webhook', 'Enregistrer & Connecter Webhook')}
+                                        </button>
+                                    </div>
+                                    <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+                                        {t('settings.telegram_assistant_hint', 'Créez un bot via @BotFather, collez le token ci-dessus et cliquez sur « Enregistrer & Connecter Webhook ». Envoyez ensuite /id au bot (ou dans votre groupe Telegram) pour obtenir instantanément le Chat ID à coller ici.')}
                                     </p>
                                 </div>
                             </div>

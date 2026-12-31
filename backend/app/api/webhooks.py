@@ -524,3 +524,31 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
                 logger.warning(f"Failed to forward UltraMsg WhatsApp message to Chat group: {e}")
 
     return {"status": "success"}
+
+
+@router.post("/telegram-assistant")
+async def receive_telegram_assistant_webhook(request: Request, db: Session = Depends(get_db)):
+    """
+    Receives incoming Telegram Bot API updates (voice notes, text, photos/screenshots,
+    shared contacts, GPS location, inline button callbacks) for the AI Voice & Dispatch Assistant.
+    Always returns HTTP 200 OK to Telegram so non-fatal errors never cause infinite retry storms.
+    """
+    expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or "").strip()
+    if expected_secret:
+        provided_secret = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
+        if provided_secret != expected_secret:
+            raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret")
+
+    try:
+        update = await request.json()
+    except Exception as e:
+        logger.warning(f"[TelegramAssistant] Invalid JSON payload: {e}")
+        return {"status": "ignored", "reason": "invalid_json"}
+
+    try:
+        from app.services.telegram_assistant_service import handle_telegram_assistant_update
+        res = await handle_telegram_assistant_update(db, update)
+        return res or {"status": "ok"}
+    except Exception as e:
+        logger.error(f"[TelegramAssistant] Unhandled webhook error: {e}", exc_info=True)
+        return {"status": "error_handled", "detail": str(e)[:120]}
