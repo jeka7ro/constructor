@@ -1,5 +1,19 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 10:01 — Upgrade Gemini 3.1 Pro / 3.8 Flash + recunoaștere scurtă `0010` → `DEV2027-0010` + confirmare `pending_send` înainte de trimitere client + număr deviz în Planning
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_quote_service.py`:
+    - Upgrade modele AI Google Gemini: `gemini-3.1-pro-preview` → `gemini-3.8-flash` → `gemini-3-flash-preview` → `gemini-flash-latest` (fallback automat, zero downgrade la 2.5 vechi).
+    - `_extract_dev_ref_from_text`: recunoaștere deterministă pentru numere scurte (`0010`, `006`, `devizul 10`, `DEV0010`) → `DEV2027-0010` în toate comenzile (`send_*`, `check_work_order`, `get_quote_pdf`, `modify_existing_order`).
+    - `_get_latest_active_draft`: nu mai reînvie niciodată un `created_draft` vechi (`DEV2027-0009`) după acțiuni mai noi (`sent_to_client`, `applied_modify`, `cancelled`), expirare 30 min.
+    - Flux confirmare `pending_send`: înainte de a trimite un deviz existent către client pe WhatsApp/Email, confirmă scurt *„🔎 La DEV2027-0010 — Eugeniu Cazmal (...) te-ai referit? Confirmi să-l trimit?”* → la `DA`/`OK` trimite instant.
+    - `modify_existing_order`: suportă `notify_client: true` + `notify_channels` DOAR când e cerut explicit în mesaj (implicit `false`, modificare 100% internă).
+  - `frontend/src/components/ShortWorksCalendar.jsx` & `frontend/src/pages/admin/AdminOverview.jsx`: adăugat badge compact cu `quote_number` (`DEV2027-XXXX`) lângă numele clientului în Planning și `Devis en attente`.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `frontend/src/components/ShortWorksCalendar.jsx`, `frontend/src/pages/admin/AdminOverview.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (aprobat push de utilizator)
+- **Build / Teste:** Teste DB read-only (`0010` → `DEV2027-0010`, `_extract_dev_ref_from_text`, `_get_latest_active_draft=None`) PASS + `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 09:42 — Mutare instantă în Planning, optimizare traseu pe zi (`optimize_day_route` + `apply_route_order`), memorie completă pe date & salut o singură dată per conversație
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

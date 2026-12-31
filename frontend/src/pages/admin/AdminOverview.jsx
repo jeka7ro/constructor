@@ -1962,11 +1962,11 @@ export default function AdminOverview() {
                                                             ? 'border-amber-300 dark:border-amber-600/70 ring-1 ring-amber-200/60 dark:ring-amber-800/40'
                                                             : 'border-slate-200/90 dark:border-slate-700/80 hover:border-blue-300 dark:hover:border-sky-600'
                                                     }`}
-                                                    title={`Client: ${quote.client_name || t('common.unknown_client', 'Client Inconnu')}\n${t('quotes.address', 'Adresse')}: ${quote.site_address || '-'}\n${t('quotes.surface_thickness', 'Surface / Épaisseur')}: ${quote.volumes?.[0]?.quantity || '?'} m² · ${quote.volumes?.[0]?.thickness || '?'} cm\n${t('quotes.requested_date', 'Date demandée')}: ${quote.approximate_date ? new Date(quote.approximate_date).toLocaleDateString('fr-FR') : '-'}\n${t('quotes.distance', 'Distance')}: ${hasDist && dist > 0 ? Math.round(dist) + ' km' : '-'}`}
+                                                    title={`${quote.quote_number ? `${t('quotes.number', 'Devis')}: ${quote.quote_number}\n` : ''}Client: ${quote.client_name || t('common.unknown_client', 'Client Inconnu')}\n${t('quotes.address', 'Adresse')}: ${quote.site_address || '-'}\n${t('quotes.surface_thickness', 'Surface / Épaisseur')}: ${quote.volumes?.[0]?.quantity || '?'} m² · ${quote.volumes?.[0]?.thickness || '?'} cm\n${t('quotes.requested_date', 'Date demandée')}: ${quote.approximate_date ? new Date(quote.approximate_date).toLocaleDateString('fr-FR') : '-'}\n${t('quotes.distance', 'Distance')}: ${hasDist && dist > 0 ? Math.round(dist) + ' km' : '-'}`}
                                                 >
-                                                    {/* ROW 1: Source dot / Star toggle + Client Name + Requested Date */}
-                                                    <div className="flex justify-between items-center gap-1.5">
-                                                        <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                                    {/* ROW 1: Source dot / Star toggle + Client Name + Quote Number + Requested Date */}
+                                                    <div className="flex justify-between items-start gap-1.5">
+                                                        <div className="min-w-0 flex-1 flex items-start gap-1.5">
                                                             <button
                                                                 type="button"
                                                                 title={t('quotes.star', 'Favori')}
@@ -1974,7 +1974,7 @@ export default function AdminOverview() {
                                                                     e.stopPropagation();
                                                                     toggleStar(quote.id);
                                                                 }}
-                                                                className="shrink-0 flex items-center justify-center"
+                                                                className="shrink-0 flex items-center justify-center mt-0.5"
                                                             >
                                                                 {isStarred ? (
                                                                     <Star className="w-3 h-3 text-amber-500 fill-current shrink-0" />
@@ -1987,9 +1987,16 @@ export default function AdminOverview() {
                                                                     />
                                                                 )}
                                                             </button>
-                                                            <span className="font-extrabold text-[12.5px] text-slate-950 dark:text-slate-100 truncate leading-tight">
-                                                                {quote.client_name || t('common.unknown_client', 'Client Inconnu')}
-                                                            </span>
+                                                            <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-1 gap-y-0.5">
+                                                                <span className="font-extrabold text-[12.5px] text-slate-950 dark:text-slate-100 truncate leading-tight max-w-full">
+                                                                    {quote.client_name || t('common.unknown_client', 'Client Inconnu')}
+                                                                </span>
+                                                                {quote.quote_number && (
+                                                                    <span className="text-[9.5px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 px-1 py-[1px] rounded tabular-nums leading-none whitespace-nowrap">
+                                                                        {quote.quote_number}
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                         </div>
                                                         {quote.approximate_date && (
                                                             <button

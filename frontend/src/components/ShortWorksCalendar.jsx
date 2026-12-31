@@ -2266,7 +2266,7 @@ export default function ShortWorksCalendar({
                                                 setPendingReschedule(null);
                                             }
                                         }}
-                                        title={`${(wo.client_name && wo.client_name !== 'None' ? wo.client_name : wo.title)} — trageți pentru a muta`}
+                                        title={`${wo.quote_number ? `${wo.quote_number} · ` : ''}${(wo.client_name && wo.client_name !== 'None' ? wo.client_name : wo.title)} — ${t('planning.drag_to_move', 'Glisser pour déplacer')}`}
                                     >
                                         {staticMapLoc && (
                                             <div 
@@ -2283,18 +2283,28 @@ export default function ShortWorksCalendar({
                                             </div>
                                         )}
                                         <div className="flex flex-col flex-1 w-full relative z-10 justify-between">
-                                            {/* TOP HEADER: Uniform height & top-aligned name + m² across ALL cards (past, today, future) */}
+                                            {/* TOP HEADER: Uniform height & top-aligned name + quote number + m² across ALL cards (past, today, future) */}
                                             <div className="flex flex-col justify-start gap-1 -mx-1.5 -mt-1.5 px-1.5 py-1.5 min-h-[46px] border-b rounded-t-xl" style={{ backgroundColor: borderLeftColorVal + '38', borderColor: borderLeftColorVal + '80' }}>
                                                 <div className="flex items-start justify-between gap-1.5 min-w-0">
                                                     <div className="flex items-start gap-1 min-w-0 flex-1">
                                                         {isCompleted ? (
                                                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                                                         ) : isExternalSource ? (
-                                                            <div className="w-2 h-2 rounded-full shrink-0 shadow-sm mt-1" style={{ backgroundColor: clientColorHex }} title="Sursă externă / Partener" />
+                                                            <div className="w-2 h-2 rounded-full shrink-0 shadow-sm mt-1" style={{ backgroundColor: clientColorHex }} title={t('planning.external_source', 'Source externe / Partenaire')} />
                                                         ) : null}
-                                                        <span className="text-[12px] font-extrabold text-slate-950 dark:text-white tracking-tight leading-[1.15] break-words">
-                                                            {(wo.client_name && wo.client_name !== 'None' ? wo.client_name : wo.title)}
-                                                        </span>
+                                                        <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                                                            <span className="text-[12px] font-extrabold text-slate-950 dark:text-white tracking-tight leading-[1.15] break-words">
+                                                                {(wo.client_name && wo.client_name !== 'None' ? wo.client_name : wo.title)}
+                                                            </span>
+                                                            {wo.quote_number && (
+                                                                <span
+                                                                    className="text-[9.5px] font-bold text-slate-700 dark:text-slate-200 bg-white/80 dark:bg-slate-900/80 border border-black/10 dark:border-white/15 px-1 py-[1px] rounded tabular-nums leading-none whitespace-nowrap"
+                                                                    title={`${t('quotes.number', 'Devis')} ${wo.quote_number}`}
+                                                                >
+                                                                    {wo.quote_number}
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                     </div>
                                                     {(() => {
                                                         const finalVols = Array.isArray(wo.volumes) ? wo.volumes : [];

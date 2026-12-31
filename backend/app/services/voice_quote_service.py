@@ -867,6 +867,13 @@ STARE CURENTĂ: EXISTĂ O PROPUNERE DE MODIFICARE/REPROGRAMARE CARE AȘTEAPTĂ C
 - Dacă aprobă („da”, „ok”, „mută-l”, „perfect”, „fă așa”) => intent="accept".
 - Dacă renunță („nu”, „anulează”, „lasă-l așa”) => intent="cancel".
 """
+    elif existing_draft and active_status == "pending_send":
+        mode_block = f"""
+STARE CURENTĂ: EXISTĂ O CONFIRMARE DE TRIMITERE DEVIZ CĂTRE CLIENT ÎN AȘTEPTARE (status="pending_send"):
+{json.dumps(existing_draft, ensure_ascii=False)}
+- Dacă aprobă („da”, „da la ăsta”, „ok”, „confirm”, „trimite”, „exact”) => intent="accept".
+- Dacă renunță („nu”, „anulează”, „altul”) => intent="cancel".
+"""
     elif existing_draft and active_status == "pending_confirm":
         has_work_items = bool(
             any(float(s.get("surface") or 0) > 0 for s in (existing_draft.get("surfaces") or []))
@@ -918,7 +925,9 @@ IMPORTANT TON: {greeting_rule}
   "is_new_quote": true/false,
   "check_date": "YYYY-MM-DD (pentru check_date / check_week / check_free_teams, rezolvată relativ la {today_iso}) sau null",
   "target_month": "YYYY-MM (pentru check_month_stats, ex: '2026-11' pentru noiembrie, sau null pentru luna curentă)",
-  "quote_number": "număr deviz menționat (ex: DEV2027-0006, sau chiar dacă zice doar '006' / 'devizul 6' -> '0006') pentru check_work_order / get_quote_pdf / modify_existing_order; dacă se referă la devizul tocmai discutat din MEMORIE, preia-l de acolo; altfel null",
+  "quote_number": "număr deviz menționat (ex: DEV2027-0006, sau chiar dacă zice doar '006' / 'devizul 6' -> '0006') pentru check_work_order / get_quote_pdf / modify_existing_order / send_both / send_whatsapp / send_email; dacă se referă la devizul tocmai discutat din MEMORIE, preia-l de acolo; altfel null",
+  "notify_client": false (pune true DOAR dacă adminul cere EXPLICIT în același mesaj să trimită confirmare / devizul clientului pe WhatsApp și/sau email! Altfel OBLIGATORIU false),
+  "notify_channels": "both" | "whatsapp" | "email" | null (doar când notify_client=true),
   "distance_km": null sau număr km dacă adminul a spus explicit o distanță (ex: 'la 140 km' -> 140),
   "entry_mode": "order" (dacă cere să îl pună DIRECT ÎN PLANNING / comandă programată, ex: „pune direct în planning”, „pune în planning”, „comandă nouă”, „programează”, „planifică”, sau menționează o echipă + o dată, sau client B2B recurent gen Isoflex/Lemmer/Royaux cu dată fixă clară + adresă + suprafață) sau "quote" (dacă cere „pune în devize în așteptare”, „în așteptare”, „lasă-l în așteptare”, sau un deviz estimativ fără programare directă în calendar),
   "team_name": "numele EXACT al echipei din ECHIPE DISPONIBILE dacă a fost menționată vocal/text (ex. 'Badea' -> 'Echipa Badea', 'Vitioc' -> 'Echipa Vitiok', 'Vasia' -> 'Echipa Vasea', 'Petre' -> 'Echipa Petrea', 'echipa cinci'/'echipa 5' -> 'Echipa 5', 'Ionel' -> 'Grue Ionel') sau null",
@@ -975,13 +984,14 @@ Ghid complet de intenții (alege EXACT intenția potrivită):
 8. `check_sand_stations`: „unde e cea mai apropiată stație de nisip lângă Gent?”, „stație de nisip lângă mine / lângă Bruxelles” (pune site_address sau use_current_location=true).
 9. `check_work_order`: „în ce stadiu e DEV2027-0005?”, „ce e cu lucrarea lui Scaringi?” (pune quote_number și/sau client_name).
 10. `get_quote_pdf`: „trimite-mi PDF-ul lui Jean Dupont”, „dă-mi PDF-ul de la DEV2027-0005” (pune quote_number și/sau client_name).
-11. `modify_existing_order`: „mută-l pe Scaringi pe 20 februarie la Petrea”, „mută pe data de 2.01 devizul ăsta”, „schimbă echipa la DEV2027-0005 pe Vitiok”, „programează DEV2027-0005 marți la Badea” (pune quote_number / client_name + approximate_date + team_name + start_time).
-12. `optimize_day_route`: DOAR când ÎNTREABĂ consultativ fără să ceară salvarea („care ar fi ordinea optimă de executare a lucrărilor?”, „care ar fi primul, al doilea, al treilea după adresă/distanță?”) — pune check_date (din mesaj sau din MEMORIE) + team_name dacă a zis o echipă.
-13. `apply_route_order`: când CERE ACȚIUNE de aranjare/atribuire în Planning pe o zi! Exemple: „pe data de 11.01 toate cele 3 lucrări atribuie-le echipei Badea și stabilește ordinea în planning conform celei mai optime rute”, „atribuie toate lucrările de pe 11 ianuarie la Badea și aranjează-le optim”, „aranjează-le pentru mine așa”, „pune-le în ordinea asta în planning”. Pune OBLIGATORIU check_date (YYYY-MM-DD) și team_name (dacă cere să le atribuie unei echipe, ex. 'Echipa Badea')! NU confunda asta cu `check_date`!
-14. `help`: „ce știi să faci?”, „ajutor”, „cum te folosesc?”.
-15. `assistant_chat`: orice altă întrebare legată de activitatea Davide Chape (ex: „Badea poate duce 240 m² de 8 cm singur fără grue?”, „care e TVA-ul la renovare?”, „de la câți km se plătește transport?”) sau dacă se adresează direct asistentului => răspunde natural și precis în `reply_text`!
-16. `create_quote` / `create_order` / `edit_draft`: creare/modificare deviz sau comandă (inclusiv când scrie un mesaj scurt DOAR cu numele clientului: „client nou Jean Dupont”, „Andrei Chiperi”, „Vasile Popescu” => intent="create_quote" sau "edit_draft", is_quote_request=true, force_new_client=true dacă a scris „client nou”).
-17. `ignore`: doar conversație banală între colegi fără legătură cu afacerea sau fără să se adreseze asistentului.
+11. `modify_existing_order`: „mută-l pe Scaringi pe 20 februarie la Petrea”, „mută pe data de 2.01 devizul ăsta”, „mută șantierul Eugeniu Cazmal pe 7 ianuarie și trimite confirmare clientului pe WhatsApp și email” (pune quote_number / client_name + approximate_date + team_name + start_time; pune `notify_client: true` + `notify_channels` DOAR dacă a cerut explicit trimiterea către client!).
+12. `send_both` / `send_whatsapp` / `send_email`: când cere să trimită ORICE deviz către client („trimite-l clientului pe WhatsApp și email”, „trimite DEV2027-0010 clientului”, „trimite confirmarea pe WhatsApp”) — pune `quote_number` și/sau `client_name` din mesaj sau din MEMORIE!
+13. `optimize_day_route`: DOAR când ÎNTREABĂ consultativ fără să ceară salvarea („care ar fi ordinea optimă de executare a lucrărilor?”, „care ar fi primul, al doilea, al treilea după adresă/distanță?”) — pune check_date (din mesaj sau din MEMORIE) + team_name dacă a zis o echipă.
+14. `apply_route_order`: când CERE ACȚIUNE de aranjare/atribuire în Planning pe o zi! Exemple: „pe data de 11.01 toate cele 3 lucrări atribuie-le echipei Badea și stabilește ordinea în planning conform celei mai optime rute”, „atribuie toate lucrările de pe 11 ianuarie la Badea și aranjează-le optim”, „aranjează-le pentru mine așa”, „pune-le în ordinea asta în planning”. Pune OBLIGATORIU check_date (YYYY-MM-DD) și team_name (dacă cere să le atribuie unei echipe, ex. 'Echipa Badea')! NU confunda asta cu `check_date`!
+15. `help`: „ce știi să faci?”, „ajutor”, „cum te folosesc?”.
+16. `assistant_chat`: orice altă întrebare legată de activitatea Davide Chape (ex: „Badea poate duce 240 m² de 8 cm singur fără grue?”, „care e TVA-ul la renovare?”, „de la câți km se plătește transport?”) sau dacă se adresează direct asistentului => răspunde natural și precis în `reply_text`!
+17. `create_quote` / `create_order` / `edit_draft`: creare/modificare deviz sau comandă (inclusiv când scrie un mesaj scurt DOAR cu numele clientului: „client nou Jean Dupont”, „Andrei Chiperi”, „Vasile Popescu” => intent="create_quote" sau "edit_draft", is_quote_request=true, force_new_client=true dacă a scris „client nou”).
+18. `ignore`: doar conversație banală între colegi fără legătură cu afacerea sau fără să se adreseze asistentului.
 
 Reguli tehnice:
 - Pentru șapă: grosimea implicită este 6 cm dacă nu se menționează; "has_duramint" (fibre) este mereu true.
@@ -992,6 +1002,24 @@ Reguli tehnice:
 - Dacă clientul zice „firmă” / „SRL” / „BV” / „Isoflex” / „Lemmer” / „Royaux” / „cu TVA 0 / autolichidare” => client_type="juridica".
 - Dacă cere adresa de unde se află acum („adresa unde mă aflu acuma”, „unde sunt eu acum”, „ia după GPS”, „aici pe șantier unde sunt”) => use_current_location=true și site_address=null.
 {memory_block}{mode_block}"""
+
+
+def _extract_dev_ref_from_text(text: Optional[str]) -> Optional[str]:
+    """Extracts a DEV reference from natural RO speech/text (e.g. 'DEV2027-0010', 'DEV0010', 'devizul 0010', 'devizul 10', or '0010')."""
+    if not text:
+        return None
+    s = str(text)
+    m = re.search(r"\b(DEV\d{4}-\d{3,5}|DEV-?\d{1,5})\b", s, flags=re.IGNORECASE)
+    if m:
+        return m.group(1).upper()
+    m2 = re.search(r"\b(?:deviz(?:ul|ului)?|devis|num[aă]r(?:ul)?|nr\.?)\s*(?:nr\.?\s*)?#?(\d{1,5})\b", s, flags=re.IGNORECASE)
+    if m2:
+        return m2.group(1)
+    # Zero-padded 3-4 digit quote number like '0010' or '006' (distinct from dates/surfaces)
+    m3 = re.search(r"(?<![\d.,:-])\b(0\d{2,3})\b(?![\d.,:-])", s)
+    if m3:
+        return m3.group(1)
+    return None
 
 
 def _parse_json_loose(raw_text: str) -> Optional[dict]:
@@ -1053,7 +1081,7 @@ def extract_quote_from_message(
                     "data": base64.b64encode(audio_bytes).decode("utf-8"),
                 }
             })
-        for model_name in ("gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest"):
+        for model_name in ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-flash-latest"):
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
                 resp = httpx.post(
@@ -1073,7 +1101,10 @@ def extract_quote_from_message(
                         txt_parts = [p.get("text", "") for p in (cands[0].get("content", {}).get("parts") or []) if isinstance(p, dict)]
                         parsed = _parse_json_loose("\n".join(txt_parts))
                         if isinstance(parsed, dict):
+                            logger.info(f"[VoiceQuote] Gemini extracted via {model_name}")
                             return parsed
+                else:
+                    logger.warning(f"[VoiceQuote] Gemini {model_name} HTTP {resp.status_code}: {resp.text[:180]}")
             except Exception as e:
                 logger.warning(f"[VoiceQuote] Gemini {model_name} failed: {e}")
 
@@ -1580,20 +1611,38 @@ def _is_greeting_suppressed(chat_memory: dict) -> bool:
 
 
 def _get_latest_active_draft(db: Session, group_id: str) -> Optional[dict]:
+    # Inspect recent workflow rows (excluding chat_memory & recent_location) so an old `created_draft`
+    # from earlier in the day is NEVER revived after newer actions (`sent_to_client`, `applied_modify`, `cancelled`).
     rows = db.execute(
         sqlt(
             "SELECT id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, updated_at "
             "FROM saas_app.voice_quote_drafts "
-            "WHERE group_id = :gid AND status IN ('pending_confirm', 'pending_modify', 'created_draft') "
-            "  AND updated_at >= NOW() - INTERVAL '12 hours' "
-            "ORDER BY updated_at DESC LIMIT 5"
+            "WHERE group_id = :gid AND status NOT IN ('chat_memory', 'recent_location') "
+            "  AND updated_at >= NOW() - INTERVAL '4 hours' "
+            "ORDER BY updated_at DESC LIMIT 6"
         ),
         {"gid": group_id},
     ).fetchall()
+    now_utc = datetime.utcnow()
+    seen_newer_completed = False
     for row in rows:
+        st = str(row.status or "")
+        if st in ("sent_to_client", "applied_modify", "cancelled"):
+            seen_newer_completed = True
+            continue
+        if st not in ("pending_confirm", "pending_modify", "pending_send", "created_draft"):
+            continue
+        # Never revive an older `created_draft` or `pending_send` once a newer quote/modify/cancel already happened, or after 30 min
+        if st in ("created_draft", "pending_send"):
+            if seen_newer_completed:
+                continue
+            if row.updated_at:
+                upd_naive = row.updated_at.replace(tzinfo=None) if getattr(row.updated_at, "tzinfo", None) else row.updated_at
+                if (now_utc - upd_naive).total_seconds() > 1800:
+                    continue
         ed = dict(row.extracted_data or {}) if isinstance(row.extracted_data, dict) else {}
         # Ignore zombie empty pending_confirm drafts (no client_name AND no surfaces/isolations)
-        if row.status == "pending_confirm":
+        if st == "pending_confirm":
             has_c = bool((ed.get("client_name") or "").strip())
             has_w = bool(
                 any(float(s.get("surface") or 0) > 0 for s in (ed.get("surfaces") or []))
@@ -1607,7 +1656,7 @@ def _get_latest_active_draft(db: Session, group_id: str) -> Optional[dict]:
             "group_id": row.group_id,
             "sender_phone": row.sender_phone,
             "sender_name": row.sender_name,
-            "status": row.status,
+            "status": st,
             "extracted_data": ed,
             "work_order_id": row.work_order_id,
         }
@@ -2077,7 +2126,7 @@ async def handle_voice_quote_group_message(
             return {"status": "checked_sand_stations"}
 
         if ai_intent == "check_work_order":
-            wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number"), extracted.get("client_name"))
+            wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number") or _extract_dev_ref_from_text(user_utterance), extracted.get("client_name"))
             if not wo_found and chat_memory.get("last_wo_id"):
                 wo_found = db.query(WorkOrder).filter(WorkOrder.id == chat_memory["last_wo_id"]).first()
             if not wo_found and active and active.get("work_order_id"):
@@ -2091,7 +2140,7 @@ async def handle_voice_quote_group_message(
             return {"status": "checked_work_order", "work_order_id": wo_found.id}
 
         if ai_intent == "get_quote_pdf":
-            wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number"), extracted.get("client_name"))
+            wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number") or _extract_dev_ref_from_text(user_utterance), extracted.get("client_name"))
             if not wo_found and chat_memory.get("last_wo_id"):
                 wo_found = db.query(WorkOrder).filter(WorkOrder.id == chat_memory["last_wo_id"]).first()
             if not wo_found and active and active.get("work_order_id"):
@@ -2128,7 +2177,7 @@ async def handle_voice_quote_group_message(
             return {"status": "pdf_error"}
 
         if ai_intent == "modify_existing_order":
-            wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number"), extracted.get("client_name"))
+            wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number") or _extract_dev_ref_from_text(user_utterance), extracted.get("client_name"))
             if not wo_found and chat_memory.get("last_wo_id"):
                 wo_found = db.query(WorkOrder).filter(WorkOrder.id == chat_memory["last_wo_id"]).first()
             if not wo_found and active and active.get("work_order_id"):
@@ -2169,10 +2218,55 @@ async def handle_voice_quote_group_message(
             if new_tm:
                 changes.append(f"👷 Echipă: *{new_tm.name}*")
 
+            notify_footer = "\n🔕 _Modificare internă — NU s-a trimis niciun email sau WhatsApp clientului._"
+            if extracted.get("notify_client"):
+                cl_not = db.query(Client).filter(Client.id == wo_found.client_id).first() if wo_found.client_id else None
+                n_ch = str(extracted.get("notify_channels") or "both").lower()
+                want_wa_m = n_ch in ("both", "whatsapp")
+                want_em_m = n_ch in ("both", "email")
+                to_ph = (wo_found.client_phone or (cl_not.phone if cl_not else "") or "").strip()
+                to_em = (wo_found.client_email or (cl_not.email if cl_not else "") or "").strip()
+                eff_lang_m = (wo_found.client_language or "fr").lower()[:2]
+                proforma_url_m = f"https://davidechape.pontaj.app/confirm/{wo_found.token}?lang={eff_lang_m}"
+                pdf_m = None
+                try:
+                    from app.services.pdf_generator import generate_quote_pdf
+                    pdf_m = await generate_quote_pdf(wo_found, cl_not)
+                except Exception as pe:
+                    logger.error(f"[VoiceQuote] PDF on notify_client failed: {pe}")
+                s_wa_m = False
+                s_em_m = False
+                if want_wa_m and to_ph:
+                    from app.services.whatsapp_service import send_quote_whatsapp
+                    s_wa_m = bool(send_quote_whatsapp(
+                        to_ph, wo_found.client_name or "Client", eff_lang_m, proforma_url_m, pdf_m,
+                        quote_number=wo_found.quote_number or "Devis", is_updated=True, send_followup=False,
+                    ))
+                if want_em_m and to_em:
+                    from app.services.email_service import send_quote_email
+                    s_em_m = bool(send_quote_email(
+                        to_em, wo_found.client_name or "Client", eff_lang_m, proforma_url_m, pdf_m, is_updated=True,
+                    ))
+                if s_wa_m or s_em_m:
+                    pm = dict(wo_found.prices or {})
+                    pm["quote_last_sent_at"] = datetime.utcnow().isoformat() + "Z"
+                    pm["quote_last_sent_by"] = sender_name or "WhatsApp Admin"
+                    pm["quote_last_sent_channels"] = {"email": s_em_m, "whatsapp": s_wa_m}
+                    pm["quote_unsent_changes"] = False
+                    wo_found.prices = pm
+                    flag_modified(wo_found, "prices")
+                    db.commit()
+                ch_m = []
+                if want_wa_m:
+                    ch_m.append(f"WhatsApp {'✅' if s_wa_m else ('❌ (lipsă tel)' if not to_ph else '❌')}")
+                if want_em_m:
+                    ch_m.append(f"Email {'✅' if s_em_m else ('❌ (lipsă email)' if not to_em else '❌')}")
+                notify_footer = "\n🚀 *Trimis către client:* " + " · ".join(ch_m)
+
             done_mod_msg = (
                 f"Gata, {admin_name}! ✅ Am actualizat *{wo_found.quote_number or ''} ({wo_found.client_name})* direct în Planning:\n"
                 + "\n".join(changes)
-                + "\n🔕 _Modificare internă — NU s-a trimis niciun email sau WhatsApp clientului._"
+                + notify_footer
             )
             send_whatsapp_group_text(group_id, done_mod_msg)
             _save_chat_memory(
@@ -2190,7 +2284,7 @@ async def handle_voice_quote_group_message(
 
     # ── Command: CANCEL ──
     if cmd == "cancel":
-        if active and active["status"] in ("pending_confirm", "pending_modify"):
+        if active and active["status"] in ("pending_confirm", "pending_modify", "pending_send"):
             db.execute(
                 sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'cancelled', updated_at = NOW() WHERE id = :id"),
                 {"id": active["id"]},
@@ -2199,6 +2293,15 @@ async def handle_voice_quote_group_message(
             send_whatsapp_group_text(group_id, f"Nicio problemă, {admin_name}, am anulat!")
             return {"status": "cancelled", "draft_id": active["id"]}
         return {"status": "ignored", "reason": "no_pending_draft_to_cancel"}
+
+    # ── Command: ACCEPT pending external send confirmation (pending_send) ──
+    if cmd in ("accept", "accept_order", "accept_quote") and active and active["status"] == "pending_send":
+        ps_data = active["extracted_data"] or {}
+        cmd = str(ps_data.get("channels") or "send_both")
+        # Fall through to the SEND TO CLIENT block below with confirmed_pending_send=True!
+        confirmed_pending_send_wo_id = ps_data.get("work_order_id") or active.get("work_order_id")
+    else:
+        confirmed_pending_send_wo_id = None
 
     # ── Command: ACCEPT proposed optimal route order if no pending quote draft ──
     if cmd == "accept" and (not active or active["status"] != "pending_confirm") and chat_memory.get("pending_route_plan"):
@@ -2433,12 +2536,32 @@ async def handle_voice_quote_group_message(
 
     # ── Command: SEND TO CLIENT (WhatsApp / Email / Both) ──
     if cmd in ("send_both", "send_whatsapp", "send_email"):
-        if not active or active["status"] != "created_draft" or not active.get("work_order_id"):
-            return {"status": "ignored", "reason": "no_created_draft_to_send"}
+        wo = None
+        is_already_confirmed_send = bool(confirmed_pending_send_wo_id)
+        if confirmed_pending_send_wo_id:
+            wo = db.query(WorkOrder).filter(
+                WorkOrder.id == confirmed_pending_send_wo_id,
+                WorkOrder.organization_id == org_id,
+            ).first()
+        # Priority 1: explicit quote_number (from AI, WhatsApp swipe-to-reply, or short number like '0010') or client_name
+        raw_utterance_send = (extracted.get("transcript") if extracted else None) or body or ""
+        q_ref_send = (extracted.get("quote_number") if extracted else None) or quoted_dev_num or _extract_dev_ref_from_text(raw_utterance_send)
+        c_ref_send = (extracted.get("client_name") if extracted else None)
+        if not wo and (q_ref_send or c_ref_send):
+            wo = find_work_order_by_ref(db, org_id, q_ref_send, c_ref_send)
+        # Priority 2: most recently discussed WorkOrder in conversation memory (e.g. DEV2027-0010 just moved in Planning!)
+        if not wo and chat_memory.get("last_wo_id"):
+            wo = db.query(WorkOrder).filter(
+                WorkOrder.id == chat_memory["last_wo_id"],
+                WorkOrder.organization_id == org_id,
+            ).first()
+        # Priority 3: freshly created draft (ONLY if active is a fresh created_draft)
+        if not wo and active and active["status"] == "created_draft" and active.get("work_order_id"):
+            wo = db.query(WorkOrder).filter(WorkOrder.id == active["work_order_id"]).first()
 
-        wo = db.query(WorkOrder).filter(WorkOrder.id == active["work_order_id"]).first()
         if not wo:
-            return {"status": "ignored", "reason": "work_order_missing"}
+            send_whatsapp_group_text(group_id, f"{admin_name}, nu am găsit devizul pe care vrei să-l trimit — spune-mi numărul *DEV* sau numele clientului.")
+            return {"status": "ignored", "reason": "no_work_order_to_send"}
         client = db.query(Client).filter(Client.id == wo.client_id).first() if wo.client_id else None
 
         want_wa = cmd in ("send_both", "send_whatsapp")
@@ -2447,16 +2570,57 @@ async def handle_voice_quote_group_message(
         to_email = (wo.client_email or (client.email if client else "") or "").strip()
 
         if want_wa and not to_phone and (not want_em or not to_email):
-            send_whatsapp_group_text(group_id, f"⚠️ Nu pot trimite {wo.quote_number}: lipsește numărul de telefon al clientului.")
+            send_whatsapp_group_text(group_id, f"⚠️ Nu pot trimite *{wo.quote_number or ''} ({wo.client_name})*: lipsește numărul de telefon al clientului.")
             return {"status": "missing_contact"}
         if want_em and not to_email and (not want_wa or not to_phone):
-            send_whatsapp_group_text(group_id, f"⚠️ Nu pot trimite {wo.quote_number}: lipsește adresa de email a clientului.")
+            send_whatsapp_group_text(group_id, f"⚠️ Nu pot trimite *{wo.quote_number or ''} ({wo.client_name})*: lipsește adresa de email a clientului.")
             return {"status": "missing_contact"}
+
+        # If NOT freshly created right now (created_draft for THIS wo) and NOT yet confirmed via pending_send,
+        # ask a quick 1-line confirmation so we NEVER send the wrong deviz to an external client!
+        is_fresh_same_created = bool(active and active["status"] == "created_draft" and active.get("work_order_id") == wo.id)
+        if not is_already_confirmed_send and not is_fresh_same_created:
+            ch_lbl = "WhatsApp și Email" if cmd == "send_both" else ("WhatsApp" if cmd == "send_whatsapp" else "Email")
+            d_str = wo.start_date.strftime("%d.%m.%Y") if wo.start_date else (wo.approximate_date or "neprogramat")
+            c_parts = [p for p in [f"📞 {to_phone}" if to_phone else "", f"📧 {to_email}" if to_email else ""] if p]
+            ps_id = str(uuid.uuid4())
+            ps_payload = {
+                "work_order_id": wo.id,
+                "quote_number": wo.quote_number,
+                "client_name": wo.client_name,
+                "channels": cmd,
+            }
+            db.execute(
+                sqlt(
+                    "INSERT INTO saas_app.voice_quote_drafts "
+                    "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, created_at, updated_at) "
+                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_send', CAST(:ed AS jsonb), :woid, NOW(), NOW())"
+                ),
+                {
+                    "id": ps_id,
+                    "oid": org_id,
+                    "gid": group_id,
+                    "sp": sender_phone,
+                    "sn": sender_name,
+                    "ed": json.dumps(ps_payload, ensure_ascii=False),
+                    "woid": wo.id,
+                },
+            )
+            db.commit()
+            confirm_send_msg = (
+                f"🔎 La *{wo.quote_number or ''} — {wo.client_name}* ({d_str}"
+                + (f" · {' · '.join(c_parts)}" if c_parts else "")
+                + f") te-ai referit?\nConfirmi să-l trimit clientului pe *{ch_lbl}*? Răspunde *DA* sau *ANULEAZĂ*."
+            )
+            send_whatsapp_group_text(group_id, confirm_send_msg)
+            _save_chat_memory(db, org_id, group_id, raw_utterance_send, confirm_send_msg, wo=wo, mark_greeted=True)
+            return {"status": "pending_send_confirmation", "work_order_id": wo.id}
 
         from app.services.pdf_generator import generate_quote_pdf
         pdf_path = await generate_quote_pdf(wo, client)
         eff_lang = (wo.client_language or "fr").lower()[:2]
         proforma_url = f"https://davidechape.pontaj.app/confirm/{wo.token}?lang={eff_lang}"
+        is_upd_send = bool((wo.prices or {}).get("quote_last_sent_at"))
 
         sent_wa = False
         sent_em = False
@@ -2464,12 +2628,12 @@ async def handle_voice_quote_group_message(
             from app.services.whatsapp_service import send_quote_whatsapp
             sent_wa = bool(send_quote_whatsapp(
                 to_phone, wo.client_name or "Client", eff_lang, proforma_url, pdf_path,
-                quote_number=wo.quote_number or "Devis", is_updated=False, send_followup=False,
+                quote_number=wo.quote_number or "Devis", is_updated=is_upd_send, send_followup=False,
             ))
         if want_em and to_email:
             from app.services.email_service import send_quote_email
             sent_em = bool(send_quote_email(
-                to_email, wo.client_name or "Client", eff_lang, proforma_url, pdf_path, is_updated=False,
+                to_email, wo.client_name or "Client", eff_lang, proforma_url, pdf_path, is_updated=is_upd_send,
             ))
 
         if sent_wa or sent_em:
@@ -2482,21 +2646,21 @@ async def handle_voice_quote_group_message(
             p["quote_unsent_changes"] = False
             wo.prices = p
             flag_modified(wo, "prices")
-            db.execute(
-                sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'sent_to_client', updated_at = NOW() WHERE id = :id"),
-                {"id": active["id"]},
-            )
+            if active and active.get("work_order_id") == wo.id:
+                db.execute(
+                    sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'sent_to_client', updated_at = NOW() WHERE id = :id"),
+                    {"id": active["id"]},
+                )
             db.commit()
 
         ch_list = []
         if want_wa:
-            ch_list.append(f"WhatsApp {'✅' if sent_wa else '❌ (lipsă tel)'}")
+            ch_list.append(f"WhatsApp {'✅' if sent_wa else ('❌ (lipsă tel)' if not to_phone else '❌')}")
         if want_em:
-            ch_list.append(f"Email {'✅' if sent_em else '❌ (lipsă email)'}")
-        send_whatsapp_group_text(
-            group_id,
-            f"Trimis, {admin_name}! 🚀 *Deviz {wo.quote_number} trimis către {wo.client_name}!*\n" + " · ".join(ch_list),
-        )
+            ch_list.append(f"Email {'✅' if sent_em else ('❌ (lipsă email)' if not to_email else '❌')}")
+        sent_reply = f"Trimis, {admin_name}! 🚀 *Deviz {wo.quote_number} trimis către {wo.client_name}!*\n" + " · ".join(ch_list)
+        send_whatsapp_group_text(group_id, sent_reply)
+        _save_chat_memory(db, org_id, group_id, (extracted.get("transcript") if extracted else None) or body, sent_reply, wo=wo, mark_greeted=True)
         return {"status": "sent_to_client", "work_order_id": wo.id, "sent_wa": sent_wa, "sent_em": sent_em}
 
     # ── Step 1 / Step 1b: Voice Note or Text Extraction -> Preview ONLY ──
