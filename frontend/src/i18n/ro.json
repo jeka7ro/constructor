@@ -338,7 +338,8 @@
         "missing": "Lipsă",
         "sending": "Se trimite...",
         "share": "Distribuie",
-        "error_file_upload": "Eroare la încărcarea fișierului."
+        "error_file_upload": "Eroare la încărcarea fișierului.",
+        "apply": "Aplică"
     },
     "users": {
         "delete_confirm_msg": "Ești sigur că vrei să ștergi utilizatorul ",
@@ -4479,7 +4480,7 @@
         "act_pending": "În așteptare",
         "act_planning": "Direct în Planning",
         "act_cancel": "Anulează",
-        "act_send_both": "Trimite WhatsApp + Email",
+        "act_send_both": "WhatsApp + Email",
         "act_confirm_send": "Confirmă trimiterea",
         "act_apply_route": "Aplică în Planning (07/08/09)",
         "new_quote_prefill": "Vreau un deviz nou pentru ",
@@ -4532,6 +4533,19 @@
         "qp_briefing": "Briefing azi",
         "qp_briefing_sub": "Șantiere, Grue, îngheț, devize & mesaje",
         "act_open_chats": "Chat Clienți",
-        "act_open_quotes": "Deschide Devize"
+        "act_open_quotes": "Deschide Devize",
+        "change_date": "Schimbă data",
+        "pick_date": "Alege data",
+        "act_open_clients": "Clienți",
+        "act_open_reports": "Rapoarte",
+        "act_send_to_client": "Trimite unui client",
+        "act_send_message": "Trimite mesaj",
+        "delete_wo_title": "Șterge devizul",
+        "delete_wo_confirm": "Sigur vrei să ștergi {{quote}} ({{client}}) și toate datele asociate?",
+        "wo_deleted": "Deviz șters",
+        "send_live_track_title": "Trimite link Live Tracking (Uber)",
+        "wo_chat_btn": "Chat client pe acest deviz",
+        "wo_chat_placeholder": "Scrie mesaj pentru {{client}} (tradus automat în {{lang}})...",
+        "wo_chat_sent": "Mesaj trimis în chatul devizului!"
     }
 }

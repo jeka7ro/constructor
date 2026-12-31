@@ -1213,7 +1213,7 @@ export default function HeaderDynamicIsland({
                             type="button"
                             onClick={() => {
                                 closePopover()
-                                navigate('/admin/assistant?new=1&speak=1')
+                                navigate('/admin/assistant?speak=1')
                             }}
                             title={t('assistant.car_mode_btn', 'Mode Voiture (Mains libres)')}
                             aria-label={t('assistant.car_mode_btn', 'Mode Voiture (Mains libres)')}

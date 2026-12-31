@@ -689,9 +689,12 @@ def _extract_web_actions(
     team_names: List[str],
     work_order_id: Optional[str] = None,
     draft_id: Optional[str] = None,
+    has_wo_controls: bool = False,
+    item_kind: str = "text",
 ) -> List[dict]:
-    """Builds structured UI action buttons (rendered with Lucide icons on frontend — zero emoji)."""
+    """Builds smart, context-aware UI action buttons tailored to each topic (Lucide icons, zero emoji, zero duplicates)."""
     s = str(text or "")
+    s_low = s.lower()
     actions: List[dict] = []
 
     wo_id = work_order_id
@@ -700,13 +703,24 @@ def _extract_web_actions(
         if m_wo:
             wo_id = m_wo.group(1)
 
-    if wo_id:
+    m_dev_first = re.search(r"\b(DEV\d{4}-\d{3,5})\b", s, flags=re.IGNORECASE)
+    first_qno = m_dev_first.group(1).upper() if m_dev_first else None
+
+    # Never duplicate "Ouvrir la fiche" at the bottom when the inline WorkOrder card already displays it!
+    if wo_id and not has_wo_controls:
         actions.append({
             "label": "Ouvrir la fiche",
             "href": f"/admin/work-orders/{wo_id}",
             "icon": "external-link",
             "variant": "secondary",
         })
+
+    if "VERIFICĂ MESAJUL CĂTRE CLIENT" in s:
+        actions.append({"label": "Envoyer WhatsApp + Email", "cmd": "TRIMITE", "icon": "send", "variant": "primary"})
+        actions.append({"label": "WhatsApp", "cmd": "TRIMITE WHATSAPP", "icon": "message", "variant": "secondary"})
+        actions.append({"label": "Email", "cmd": "TRIMITE EMAIL", "icon": "mail", "variant": "secondary"})
+        actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "danger"})
+        return actions
 
     if "VERIFICĂ DEVIZUL" in s or "VERIFICĂ COMANDA" in s:
         if draft_id:
@@ -738,6 +752,44 @@ def _extract_web_actions(
     if "Aranjează-le așa" in s:
         actions.append({"label": "Appliquer dans le Planning (07/08/09)", "cmd": "OK", "icon": "calendar", "variant": "primary"})
         actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "secondary"})
+        return actions
+
+    # Internal modification (date/team/time/discount changed, not yet sent to client) -> 1-tap notify client!
+    if first_qno and ("Modificare internă" in s or "NU s-a trimis niciun email" in s):
+        actions.append({
+            "label": "Envoyer WhatsApp + Email",
+            "cmd": f"Trimite {first_qno} clientului pe WhatsApp și Email",
+            "icon": "send",
+            "variant": "primary",
+        })
+        actions.append({
+            "label": "WhatsApp",
+            "cmd": f"Trimite {first_qno} clientului pe WhatsApp",
+            "icon": "message",
+            "variant": "secondary",
+        })
+        actions.append({
+            "label": "Email",
+            "cmd": f"Trimite {first_qno} clientului pe Email",
+            "icon": "mail",
+            "variant": "secondary",
+        })
+        actions.append({
+            "label": "Voir PDF",
+            "cmd": f"Trimite-mi PDF-ul de la {first_qno}",
+            "icon": "file",
+            "variant": "secondary",
+        })
+        return actions
+
+    # Generated image / holiday card -> 1-tap prefill to send to any client
+    if item_kind == "image" or "imaginea generată" in s_low:
+        actions.append({
+            "label": "Envoyer à un client",
+            "prefill": "Trimite poza asta pe WhatsApp și Email lui ",
+            "icon": "send",
+            "variant": "primary",
+        })
         return actions
 
     # Contextual smart follow-up chips (zero extra LLM cost — deterministic next best actions)
@@ -798,23 +850,310 @@ def _extract_web_actions(
         })
         return actions
 
-    if "săptămâna" in s.lower() and "Total săptămână" in s:
+    if "săptămâna" in s_low and "total săptămână" in s_low:
         actions.append({"label": "Briefing azi", "cmd": "Briefing complet pentru azi", "icon": "calendar", "variant": "secondary"})
         actions.append({"label": "Cine e liber mâine?", "cmd": "Cine e liber mâine?", "icon": "truck", "variant": "secondary"})
         actions.append({"label": "Meteo Belgia", "cmd": "Care este vremea azi și mâine în Belgia?", "icon": "clock", "variant": "secondary"})
         return actions
 
-    if "devize în așteptare" in s.lower() or "devize neprogramate" in s.lower():
+    if "devize în așteptare" in s_low or "devize neprogramate" in s_low:
         actions.append({"label": "Deschide Devize", "href": "/admin/quotes", "icon": "file", "variant": "secondary"})
         actions.append({"label": "Briefing azi", "cmd": "Briefing complet pentru azi", "icon": "calendar", "variant": "secondary"})
         return actions
 
-    if "°C" in s and ("Prognoz" in s or "Meteo" in s or "vremea" in s.lower()):
+    if "°C" in s and ("Prognoz" in s or "Meteo" in s or "vremea" in s_low):
         actions.append({"label": "Planning mâine", "cmd": "Ce avem mâine în planning?", "icon": "calendar", "variant": "secondary"})
         actions.append({"label": "Săptămâna viitoare", "cmd": "Ce avem săptămâna viitoare?", "icon": "calendar", "variant": "secondary"})
         return actions
 
+    # Single work order status / details -> PDF + Notify Client
+    if first_qno and ("status" in s_low or "fișa" in s_low or "stadiu" in s_low or "devizul" in s_low):
+        actions.append({
+            "label": "Voir PDF",
+            "cmd": f"Trimite-mi PDF-ul de la {first_qno}",
+            "icon": "file",
+            "variant": "primary",
+        })
+        actions.append({
+            "label": "Envoyer WhatsApp + Email",
+            "cmd": f"Trimite {first_qno} clientului pe WhatsApp și Email",
+            "icon": "send",
+            "variant": "secondary",
+        })
+        actions.append({
+            "label": "WhatsApp",
+            "cmd": f"Trimite {first_qno} clientului pe WhatsApp",
+            "icon": "message",
+            "variant": "secondary",
+        })
+        actions.append({
+            "label": "Email",
+            "cmd": f"Trimite {first_qno} clientului pe Email",
+            "icon": "mail",
+            "variant": "secondary",
+        })
+        return actions
+
+    # Specific client card -> 1-tap prefill message + Clients page
+    m_cl = re.search(r"Fișa clientului \*([^*]+)\*", s)
+    if m_cl:
+        cl_name = m_cl.group(1).strip()
+        actions.append({
+            "label": "Envoyer un message",
+            "prefill": f"Trimite un mesaj lui {cl_name} pe WhatsApp și Email: ",
+            "icon": "message",
+            "variant": "primary",
+        })
+        actions.append({"label": "Clients", "href": "/admin/clients", "icon": "external-link", "variant": "secondary"})
+        return actions
+
+    # General clients overview
+    if "clienți în bază" in s_low:
+        actions.append({"label": "Clients", "href": "/admin/clients", "icon": "external-link", "variant": "secondary"})
+        actions.append({"label": "Devize în așteptare", "cmd": "Câte devize avem în așteptare?", "icon": "file", "variant": "secondary"})
+        actions.append({"label": "Briefing azi", "cmd": "Briefing complet pentru azi", "icon": "calendar", "variant": "secondary"})
+        return actions
+
+    # Free teams / availability
+    if "disponibilitate pe" in s_low or "locurile libere" in s_low:
+        if date_full:
+            actions.append({"label": f"Planning {date_short}", "cmd": f"Ce avem pe {date_full}?", "icon": "calendar", "variant": "secondary"})
+            actions.append({"label": f"Meteo {date_short}", "cmd": f"Care este vremea pe șantiere pe {date_full}?", "icon": "clock", "variant": "secondary"})
+        actions.append({"label": "Devize în așteptare", "cmd": "Câte devize avem în așteptare?", "icon": "file", "variant": "secondary"})
+        return actions
+
+    # Quick price estimate -> schedule check follow-ups
+    if ("estimare" in s_low or "necesar estimat" in s_low) and "€" in s:
+        actions.append({"label": "Cine e liber mâine?", "cmd": "Cine e liber mâine?", "icon": "truck", "variant": "secondary"})
+        actions.append({"label": "Planning mâine", "cmd": "Ce avem mâine în planning?", "icon": "calendar", "variant": "secondary"})
+        actions.append({"label": "Săptămâna viitoare", "cmd": "Ce avem săptămâna viitoare?", "icon": "calendar", "variant": "secondary"})
+        return actions
+
+    # Month stats -> Reports + Week + Pending
+    if "total lun" in s_low or "bilanț" in s_low or "statistici" in s_low:
+        actions.append({"label": "Rapports", "href": "/admin/reports", "icon": "external-link", "variant": "secondary"})
+        actions.append({"label": "Săptămâna asta", "cmd": "Ce avem săptămâna asta?", "icon": "calendar", "variant": "secondary"})
+        actions.append({"label": "Devize în așteptare", "cmd": "Câte devize avem în așteptare?", "icon": "file", "variant": "secondary"})
+        return actions
+
+    # Sand stations -> Planning + Weather
+    if "stați" in s_low and "nisip" in s_low:
+        actions.append({"label": "Planning azi", "cmd": "Ce avem azi în planning?", "icon": "calendar", "variant": "secondary"})
+        actions.append({"label": "Planning mâine", "cmd": "Ce avem mâine în planning?", "icon": "calendar", "variant": "secondary"})
+        actions.append({"label": "Meteo Belgia", "cmd": "Care este vremea azi și mâine în Belgia?", "icon": "clock", "variant": "secondary"})
+        return actions
+
     return actions
+
+
+def _build_wo_quick_controls(
+    db: Session,
+    org_id: str,
+    text: str,
+    team_names: List[str],
+    work_order_id: Optional[str] = None,
+) -> List[dict]:
+    """
+    Returns compact structured WorkOrder quick controls (1-tap Team switcher + inline Calendar date picker)
+    for every existing DEV work order referenced in an assistant reply (up to 6).
+    """
+    s = str(text or "")
+    if not s and not work_order_id:
+        return []
+    # Skip unconfirmed draft previews (not saved WorkOrders yet — they already have their dedicated buttons)
+    if any(marker in s for marker in ("VERIFICĂ DEVIZUL", "VERIFICĂ COMANDA", "VERIFICĂ MESAJUL CĂTRE CLIENT")):
+        return []
+
+    found_qnos: List[str] = []
+    for m in re.finditer(r"\b(DEV\d{4}-\d{3,5})\b", s, flags=re.IGNORECASE):
+        qn = m.group(1).upper()
+        if qn not in found_qnos:
+            found_qnos.append(qn)
+        if len(found_qnos) >= 6:
+            break
+
+    if not found_qnos and not work_order_id:
+        return []
+
+    try:
+        from app.models import WorkOrder, Team
+        from sqlalchemy import or_
+
+        conds = []
+        if found_qnos:
+            conds.append(WorkOrder.quote_number.in_(found_qnos))
+        if work_order_id:
+            conds.append(WorkOrder.id == work_order_id)
+
+        wos = db.query(WorkOrder).filter(
+            WorkOrder.organization_id == org_id,
+            WorkOrder.status.notin_(["deleted", "cancelled"]),
+            or_(*conds),
+        ).all()
+        if not wos:
+            return []
+
+        # Order matched WOs in the same order they appeared in the reply
+        qno_order = {qn: idx for idx, qn in enumerate(found_qnos)}
+        wos.sort(key=lambda w: qno_order.get(str(w.quote_number or "").upper(), 99))
+
+        teams_all = db.query(Team).filter(
+            Team.organization_id == org_id,
+            Team.is_active == True,
+        ).order_by(Team.name.asc()).all()
+        team_id_to_short = {}
+        named_teams: List[dict] = []
+        numeric_teams: List[dict] = []
+        for t in teams_all:
+            if not t.name:
+                continue
+            short_t = re.sub(r"^echip[aă]\s+", "", t.name.strip(), flags=re.IGNORECASE).strip() or t.name.strip()
+            t_color = str(getattr(t, "color", None) or "").strip() or "#8E8E93"
+            team_id_to_short[str(t.id)] = short_t
+            if "grue" in t.name.lower():
+                continue
+            t_entry = {"name": short_t, "color": t_color}
+            if short_t.isdigit():
+                numeric_teams.append(t_entry)
+            else:
+                named_teams.append(t_entry)
+        ordered_team_items = named_teams + numeric_teams
+        if not ordered_team_items and team_names:
+            ordered_team_items = [
+                {
+                    "name": re.sub(r"^echip[aă]\s+", "", t.strip(), flags=re.IGNORECASE).strip() or t.strip(),
+                    "color": "#8E8E93",
+                }
+                for t in team_names
+                if t and "grue" not in t.lower()
+            ]
+        ordered_team_items = ordered_team_items[:6]
+        ordered_teams = [it["name"] for it in ordered_team_items]
+
+        controls: List[dict] = []
+        for w in wos[:6]:
+            if not w.quote_number:
+                continue
+            cname = (w.client_name if w.client_name and w.client_name != "None" else (w.title or "Client")).strip()
+            cur_tm = team_id_to_short.get(str(w.assigned_team_id), "") if w.assigned_team_id else ""
+            controls.append({
+                "id": str(w.id),
+                "quote_number": str(w.quote_number),
+                "client_name": cname,
+                "token": str(w.token or ""),
+                "client_language": (str(w.client_language or "fr").lower().split("-")[0].strip() or "fr"),
+                "start_date": w.start_date.isoformat() if w.start_date else "",
+                "start_date_display": w.start_date.strftime("%d.%m.%Y") if w.start_date else "",
+                "team_name": cur_tm,
+                "teams": ordered_teams,
+                "team_items": ordered_team_items,
+            })
+        return controls
+    except Exception as e:
+        logger.debug(f"[AdminAssistant] _build_wo_quick_controls skipped: {e}")
+        return []
+
+
+def _enrich_messages_wo_controls(db: Session, org_id: str, messages_out: List[dict]) -> None:
+    """
+    Batched (2 queries total) enrichment so ALL assistant messages mentioning DEV quote numbers
+    (including older history) show live team assignment, live date, and real Team.color dots.
+    """
+    if not messages_out:
+        return
+    msg_qnos: Dict[int, List[str]] = {}
+    all_qnos: set = set()
+    for idx, m in enumerate(messages_out):
+        if m.get("role") != "assistant":
+            continue
+        txt = str(m.get("content") or "")
+        if any(mk in txt for mk in ("VERIFICĂ DEVIZUL", "VERIFICĂ COMANDA", "VERIFICĂ MESAJUL CĂTRE CLIENT")):
+            continue
+        found: List[str] = []
+        for match in re.finditer(r"\b(DEV\d{4}-\d{3,5})\b", txt, flags=re.IGNORECASE):
+            qn = match.group(1).upper()
+            if qn not in found:
+                found.append(qn)
+            if len(found) >= 6:
+                break
+        if found:
+            msg_qnos[idx] = found
+            all_qnos.update(found)
+    if not all_qnos:
+        return
+    try:
+        from app.models import WorkOrder, Team
+
+        teams_all = db.query(Team).filter(
+            Team.organization_id == org_id,
+            Team.is_active == True,
+        ).order_by(Team.name.asc()).all()
+        team_id_to_short = {}
+        named_t: List[dict] = []
+        num_t: List[dict] = []
+        for t in teams_all:
+            if not t.name:
+                continue
+            short_t = re.sub(r"^echip[aă]\s+", "", t.name.strip(), flags=re.IGNORECASE).strip() or t.name.strip()
+            t_color = str(getattr(t, "color", None) or "").strip() or "#8E8E93"
+            team_id_to_short[str(t.id)] = short_t
+            if "grue" in t.name.lower():
+                continue
+            entry = {"name": short_t, "color": t_color}
+            (num_t if short_t.isdigit() else named_t).append(entry)
+        ordered_items = (named_t + num_t)[:6]
+        ordered_names = [it["name"] for it in ordered_items]
+
+        wos = db.query(WorkOrder).filter(
+            WorkOrder.organization_id == org_id,
+            WorkOrder.status.notin_(["deleted", "cancelled"]),
+            WorkOrder.quote_number.in_(list(all_qnos)),
+        ).all()
+        wo_by_qno = {str(w.quote_number).upper(): w for w in wos if w.quote_number}
+        if not wo_by_qno:
+            return
+
+        for idx, qlist in msg_qnos.items():
+            ctrls = []
+            for qn in qlist:
+                w = wo_by_qno.get(qn)
+                if not w:
+                    continue
+                cname = (w.client_name if w.client_name and w.client_name != "None" else (w.title or "Client")).strip()
+                cur_tm = team_id_to_short.get(str(w.assigned_team_id), "") if w.assigned_team_id else ""
+                ctrls.append({
+                    "id": str(w.id),
+                    "quote_number": str(w.quote_number),
+                    "client_name": cname,
+                    "token": str(w.token or ""),
+                    "client_language": (str(w.client_language or "fr").lower().split("-")[0].strip() or "fr"),
+                    "start_date": w.start_date.isoformat() if w.start_date else "",
+                    "start_date_display": w.start_date.strftime("%d.%m.%Y") if w.start_date else "",
+                    "team_name": cur_tm,
+                    "teams": ordered_names,
+                    "team_items": ordered_items,
+                })
+            if ctrls:
+                meta_d = messages_out[idx].setdefault("meta", {})
+                if isinstance(meta_d, dict):
+                    meta_d["wo_quick_controls"] = ctrls
+                    # Remove redundant bottom "Ouvrir la fiche" & refresh smart client-notify actions on internal modifications
+                    msg_txt = str(messages_out[idx].get("content") or "")
+                    if "Modificare internă" in msg_txt or "NU s-a trimis niciun email" in msg_txt:
+                        meta_d["actions"] = _extract_web_actions(
+                            msg_txt,
+                            ordered_names,
+                            work_order_id=meta_d.get("work_order_id"),
+                            has_wo_controls=True,
+                            item_kind=str(meta_d.get("kind") or "text"),
+                        )
+                    elif isinstance(meta_d.get("actions"), list):
+                        meta_d["actions"] = [
+                            a for a in meta_d["actions"]
+                            if not (isinstance(a, dict) and str(a.get("href") or "").startswith("/admin/work-orders/"))
+                        ]
+    except Exception as e:
+        logger.debug(f"[AdminAssistant] _enrich_messages_wo_controls skipped: {e}")
 
 
 def _admin_display_name(admin_obj) -> str:
@@ -950,10 +1289,15 @@ def _get_thread_messages(db: Session, org_id: str, current_admin_id: str, thread
             sqlt(
                 "SELECT id FROM saas_app.voice_quote_drafts "
                 "WHERE organization_id = :oid AND status IN ('pending_confirm', 'created_draft') "
-                "AND (group_id = :g1 OR group_id LIKE :g2) "
+                "AND (group_id = :g1 OR group_id LIKE :g2 OR group_id LIKE :g3) "
                 "ORDER BY updated_at DESC LIMIT 1"
             ),
-            {"oid": org_id, "g1": f"web:{org_id}:thread:{thread_id}", "g2": f"web:{org_id}:%:{thread_id}"},
+            {
+                "oid": org_id,
+                "g1": f"web:{org_id}:thread:{thread_id}",
+                "g2": f"web:{org_id}:%:{thread_id}",
+                "g3": f"web:%:{thread_id}",
+            },
         ).fetchone()
         if dr and dr.id:
             latest_draft_id = str(dr.id)
@@ -986,6 +1330,7 @@ def _get_thread_messages(db: Session, org_id: str, current_admin_id: str, thread
             "meta": meta_d,
             "created_at": (r.created_at.isoformat() + "Z") if r.created_at else None,
         })
+    _enrich_messages_wo_controls(db, org_id, out)
     return out
 
 
@@ -1200,8 +1545,8 @@ def delete_assistant_thread(
     )
     try:
         db.execute(
-            sqlt("DELETE FROM saas_app.voice_quote_drafts WHERE group_id LIKE :pat1 OR group_id = :pat2"),
-            {"pat1": f"web:{org_id}:%:{thread_id}", "pat2": f"web:{org_id}:thread:{thread_id}"},
+            sqlt("DELETE FROM saas_app.voice_quote_drafts WHERE group_id LIKE :pat1 OR group_id = :pat2 OR group_id LIKE :pat3"),
+            {"pat1": f"web:{org_id}:%:{thread_id}", "pat2": f"web:{org_id}:thread:{thread_id}", "pat3": f"web:%:{thread_id}"},
         )
     except Exception:
         pass
@@ -1573,7 +1918,8 @@ async def send_assistant_message(
         active_tid = created_t["id"]
         thread_title = ""
 
-    web_group_key = f"web:{org_id}:{admin_id}:thread:{active_tid}"
+    # Keep group_id well under VARCHAR(120) (49 chars: "web:<8-char-admin>:<36-char-thread>") while staying 100% admin-isolated
+    web_group_key = f"web:{admin_id[:8]}:{active_tid}"
     team_names = get_active_team_names(db, org_id)
 
     raw_data: Dict[str, Any] = {}
@@ -1746,10 +2092,16 @@ async def send_assistant_message(
     )
 
     if not captured:
-        captured.append({
-            "kind": "text",
-            "content": "Nu am identificat o comandă clară. Poți întreba despre planning, clienți, meteo, devize sau să dictezi un deviz nou.",
-        })
+        if transport_state.get("rate_limited"):
+            captured.append({
+                "kind": "text",
+                "content": "Google Gemini este momentan suprasolicitat (limită temporară de cereri / 429). Încearcă din nou în 15–30 de secunde — butoanele rapide de Planning, Briefing, Devize, Echipă și Calendar funcționează instant și fără Gemini.",
+            })
+        else:
+            captured.append({
+                "kind": "text",
+                "content": "Nu am identificat o comandă clară. Poți întreba despre planning, clienți, meteo, devize sau să dictezi un deviz nou.",
+            })
 
     model_info = get_active_ai_model_info()
     used_model = transport_state.get("last_model") or model_info["active_model"]
@@ -1759,11 +2111,21 @@ async def send_assistant_message(
     saved_replies: List[dict] = []
     for item in captured:
         c_text = item.get("content") or ""
+        wo_controls = _build_wo_quick_controls(db, org_id, c_text, team_names, work_order_id=wo_id_res)
         a_meta: Dict[str, Any] = {
             "kind": item.get("kind", "text"),
             "model_used": used_model,
-            "actions": _extract_web_actions(c_text, team_names, work_order_id=wo_id_res, draft_id=draft_id_res),
+            "actions": _extract_web_actions(
+                c_text,
+                team_names,
+                work_order_id=wo_id_res,
+                draft_id=draft_id_res,
+                has_wo_controls=bool(wo_controls),
+                item_kind=item.get("kind", "text"),
+            ),
         }
+        if wo_controls:
+            a_meta["wo_quick_controls"] = wo_controls
         if item.get("filename"):
             a_meta["filename"] = item["filename"]
         if item.get("pdf_bytes"):

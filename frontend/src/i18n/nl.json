@@ -324,7 +324,8 @@
         "missing": "Ontbreekt",
         "sending": "Verzenden...",
         "share": "Delen",
-        "error_file_upload": "Fout bij het uploaden van het bestand."
+        "error_file_upload": "Fout bij het uploaden van het bestand.",
+        "apply": "Toepassen"
     },
     "users": {
         "delete_confirm_msg": "Weet je zeker dat je de gebruiker wilt verwijderen ",
@@ -4376,7 +4377,7 @@
         "act_pending": "In afwachting",
         "act_planning": "Direct in Planning",
         "act_cancel": "Annuleren",
-        "act_send_both": "Verzenden WhatsApp + E-mail",
+        "act_send_both": "WhatsApp + Email",
         "act_confirm_send": "Verzending bevestigen",
         "act_apply_route": "Toepassen in Planning (07/08/09)",
         "new_quote_prefill": "Nieuwe offerte voor ",
@@ -4429,6 +4430,19 @@
         "qp_briefing": "Briefing vandaag",
         "qp_briefing_sub": "Werven, kraan, vorst, offertes & berichten",
         "act_open_chats": "Klantchat",
-        "act_open_quotes": "Offertes openen"
+        "act_open_quotes": "Offertes openen",
+        "change_date": "Datum wijzigen",
+        "pick_date": "Kies datum",
+        "act_open_clients": "Klanten",
+        "act_open_reports": "Rapporten",
+        "act_send_to_client": "Naar klant sturen",
+        "act_send_message": "Bericht sturen",
+        "delete_wo_title": "Offerte verwijderen",
+        "delete_wo_confirm": "Weet u zeker dat u {{quote}} ({{client}}) en alle bijbehorende gegevens wilt verwijderen?",
+        "wo_deleted": "Offerte verwijderd",
+        "send_live_track_title": "Live tracking link sturen",
+        "wo_chat_btn": "Klantchat van deze offerte",
+        "wo_chat_placeholder": "Bericht voor {{client}} (auto-vertaald naar {{lang}})...",
+        "wo_chat_sent": "Bericht verzonden in de offertechat!"
     }
 }

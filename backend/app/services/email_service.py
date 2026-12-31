@@ -802,6 +802,100 @@ def send_chat_notification_email(to_email: str, client_name: str, client_languag
         _log_email(org_id, wo_id, to_email, client_name, subject, html_content, "failed", str(e))
         return False
 
+
+def send_custom_client_email(
+    to_email: str,
+    client_name: str,
+    subject: str,
+    body_text: str,
+    image_url: str = None,
+    org_id: str = None,
+) -> bool:
+    """Sends a branded custom email (e.g. holiday greeting or direct outreach) to a client via Brevo API."""
+    import html as _html
+
+    brevo_api_key = os.getenv("BREVO_API_KEY")
+    from_email = os.getenv("EMAIL_FROM", "info@davidechape.pontaj.app")
+    if not brevo_api_key or not (to_email or "").strip():
+        logger.warning("send_custom_client_email skipped: missing BREVO_API_KEY or recipient email.")
+        return False
+
+    primary_color = "#007BA7"
+    tenant_name = "Davide Chape"
+    tenant_logo = "https://davidechape.pontaj.app/davide_logo.png"
+    try:
+        from app.database import SessionLocal
+        from app.models import Organization
+        db = SessionLocal()
+        try:
+            org = db.query(Organization).filter(Organization.id == org_id).first() if org_id else db.query(Organization).first()
+            if org:
+                if org.primary_color:
+                    primary_color = org.primary_color
+                if org.name:
+                    tenant_name = org.name
+                if org.logo_url:
+                    tenant_logo = org.logo_url
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+    clean_subject = (subject or f"Message de {tenant_name}").strip()
+    safe_body = _html.escape(str(body_text or "").strip()).replace("\n", "<br>")
+    img_block = ""
+    if image_url and str(image_url).strip().startswith(("http://", "https://")):
+        safe_img = _html.escape(str(image_url).strip(), quote=True)
+        img_block = f"""
+            <div style="text-align: center; margin: 0 0 22px 0;">
+                <img src="{safe_img}" alt="{_html.escape(tenant_name)}" style="width: 100%; max-width: 540px; border-radius: 12px; display: block; margin: 0 auto;" />
+            </div>
+        """
+
+    html_content = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; color: #1d1d1f; max-width: 600px; margin: 0 auto; border: 1px solid #e5e5ea; border-radius: 12px; overflow: hidden; background-color: #ffffff;">
+        <div style="background-color: #ffffff; padding: 20px; text-align: center; border-bottom: 3px solid {primary_color};">
+            <img src="{tenant_logo}" alt="{_html.escape(tenant_name)}" style="max-height: 58px;" />
+        </div>
+        <div style="padding: 28px 26px; background-color: #ffffff;">
+            {img_block}
+            <div style="font-size: 15.5px; line-height: 1.65; color: #1d1d1f;">
+                {safe_body}
+            </div>
+        </div>
+        <div style="background-color: #f6f6f8; text-align: center; padding: 18px 20px; font-size: 12px; color: #636366; border-top: 1px solid #e5e5ea;">
+            <p style="margin: 0; font-weight: 600;">{_html.escape(tenant_name)}</p>
+            <p style="margin: 4px 0 0 0;">info@davidechape.be &middot; www.davidechape.be</p>
+        </div>
+    </div>
+    """
+
+    payload = {
+        "sender": {"name": tenant_name, "email": from_email},
+        "to": [{"email": to_email.strip(), "name": (client_name or "").strip() or to_email.strip()}],
+        "subject": clean_subject,
+        "htmlContent": html_content,
+    }
+    try:
+        response = httpx.post(
+            BREVO_API_URL,
+            json=payload,
+            headers={
+                "api-key": brevo_api_key,
+                "accept": "application/json",
+                "content-type": "application/json",
+            },
+            timeout=12.0,
+        )
+        response.raise_for_status()
+        logger.info(f"Custom client email sent successfully to {to_email}")
+        _log_email(org_id, None, to_email.strip(), client_name or "Client", clean_subject, html_content, "sent")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to send custom client email to {to_email}: {e}")
+        _log_email(org_id, None, to_email.strip(), client_name or "Client", clean_subject, html_content, "failed", str(e))
+        return False
+
 def send_order_confirmation_email(to_email: str, client_name: str, client_language: str, signing_url: str, date_str: str, org_id: str = None, wo_id: str = None):
     client_language = str(client_language).lower().split('-')[0].strip() if client_language else 'fr'
     if client_language in ['eng', 'english']: client_language = 'en'

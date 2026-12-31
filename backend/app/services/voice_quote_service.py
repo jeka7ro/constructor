@@ -687,6 +687,179 @@ def _parse_client_header_shortcut(body: str, has_pending_draft: bool = False) ->
     }
 
 
+def _try_fast_deterministic_intent(
+    body: str,
+    active: Optional[dict],
+    chat_memory: Optional[dict],
+    available_teams: Optional[List[str]] = None,
+) -> Optional[dict]:
+    """
+    Zero-latency (0 ms, zero Gemini API call) deterministic router for quick buttons,
+    explicit Team/Date work-order controls, and pending clarification replies.
+    Never hijacks ambiguous sentences — falls back cleanly to Gemini.
+    """
+    raw = (body or "").strip()
+    if not raw or len(raw) > 160:
+        return None
+    low = _norm_cmd(raw)
+    today = get_local_today()
+
+    def _mark_fast(res: dict) -> dict:
+        tr_ctx = _ACTIVE_CHANNEL_TRANSPORT.get()
+        if isinstance(tr_ctx, dict):
+            tr_ctx["last_model"] = "instant"
+        return res
+
+    def _parse_dmy(d_s: str, m_s: str, y_s: Optional[str] = None) -> Optional[str]:
+        try:
+            dd = int(d_s)
+            mm = int(m_s)
+            yy = int(y_s) if y_s else today.year
+            if yy < 100:
+                yy += 2000
+            return date(yy, mm, dd).isoformat()
+        except Exception:
+            return None
+
+    def _norm_qno(q_raw: str) -> str:
+        s = re.sub(r"\s+", "-", str(q_raw or "").strip().upper())
+        return s
+
+    # 1. Quick Team Assignment button: "Pune DEV2027-0006 la Echipa Badea"
+    m_tm = re.match(
+        r"^(?:pune|atribuie|schimba\s+echipa(?:\s+la)?|muta)\s+(dev\d{4}[-\s]\d{3,5}|\d{3,5})\s+(?:la\s+)?(?:echipa\s+)?(.+?)[.!?]*$",
+        low,
+    )
+    if m_tm:
+        qref = _norm_qno(m_tm.group(1))
+        t_hint = m_tm.group(2).strip()
+        # Exclude date-like tails (handled by #2 below)
+        if not re.match(r"^(?:pe|la|data)\s+\d", t_hint) and not re.match(r"^\d{1,2}[./\-\s]+\d{1,2}", t_hint):
+            return _mark_fast({
+                "intent": "modify_existing_order",
+                "quote_number": qref,
+                "team_name": t_hint,
+                "transcript": raw,
+            })
+
+    # 2. Quick Date Move button: "Mută DEV2027-0006 pe 05.01.2027"
+    m_dt_mv = re.match(
+        r"^(?:muta|reprogrameaza|schimba\s+data(?:\s+la)?|programeaza)\s+(dev\d{4}[-\s]\d{3,5}|\d{3,5})\s+(?:pe|la)(?:\s+data(?:\s+de)?)?\s+(\d{1,2})[./\-\s]+(\d{1,2})[./\-\s]+(\d{2,4})[.!?]*$",
+        low,
+    )
+    if m_dt_mv:
+        iso_d = _parse_dmy(m_dt_mv.group(2), m_dt_mv.group(3), m_dt_mv.group(4))
+        if iso_d:
+            return _mark_fast({
+                "intent": "modify_existing_order",
+                "quote_number": _norm_qno(m_dt_mv.group(1)),
+                "approximate_date": iso_d,
+                "transcript": raw,
+            })
+
+    # 2b. Quick Send-to-Client & Get-PDF buttons on an exact DEV number (0 ms, no Gemini!)
+    m_snd = re.match(
+        r"^trimite\s+(dev\d{4}[-\s]\d{3,5}|\d{3,5})\s+(?:clientului\s+)?pe\s+(whatsapp\s+(?:si|and|\+)\s+e?mail|e?mail\s+(?:si|and|\+)\s+whatsapp|ambele|whatsapp|e?mail)[.!?]*$",
+        low,
+    )
+    if m_snd:
+        qref_s = _norm_qno(m_snd.group(1))
+        ch_tok = m_snd.group(2).strip()
+        if ("whatsapp" in ch_tok and "mail" in ch_tok) or "ambele" in ch_tok:
+            s_intent = "send_both"
+        elif "whatsapp" in ch_tok:
+            s_intent = "send_whatsapp"
+        else:
+            s_intent = "send_email"
+        return _mark_fast({
+            "intent": s_intent,
+            "quote_number": qref_s,
+            "transcript": raw,
+        })
+
+    m_pdf = re.match(
+        r"^(?:trimite\s*mi|da\s*mi|arata\s*mi|genereaza)\s+pdf(?:\s*ul)?\s+(?:de\s+la\s+|lui\s+|pentru\s+)?(dev\d{4}[-\s]\d{3,5}|\d{3,5})[.!?]*$",
+        low,
+    )
+    if m_pdf:
+        return _mark_fast({
+            "intent": "get_quote_pdf",
+            "quote_number": _norm_qno(m_pdf.group(1)),
+            "transcript": raw,
+        })
+
+    # 3. Pending modification clarification: admin answers just "Deviz 0006" / "0006" / "DEV2027-0006"
+    pend_mod = (chat_memory or {}).get("pending_modify_intent")
+    if isinstance(pend_mod, dict) and pend_mod:
+        m_only_dev = re.match(r"^(?:deviz(?:ul)?|devis|nr\.?)?\s*#?(dev\d{4}[-\s]\d{3,5}|\d{1,5})[.!?]*$", low)
+        if m_only_dev:
+            merged_mod = dict(pend_mod)
+            merged_mod["intent"] = "modify_existing_order"
+            merged_mod["quote_number"] = _norm_qno(m_only_dev.group(1))
+            merged_mod["transcript"] = raw
+            return _mark_fast(merged_mod)
+
+    # Never hijack active quote-confirmation flows with generic prompt matches
+    if active and active.get("status") in ("pending_send", "pending_outreach", "pending_modify"):
+        return None
+
+    # 4. Daily Briefing quick prompts
+    m_br_d = re.match(r"^briefing(?:\s+complet)?(?:\s+pentru)?\s+(\d{1,2})[./\-\s]+(\d{1,2})[./\-\s]+(\d{2,4})[.!?]*$", low)
+    if m_br_d:
+        iso_d = _parse_dmy(m_br_d.group(1), m_br_d.group(2), m_br_d.group(3))
+        if iso_d:
+            return _mark_fast({"intent": "daily_briefing", "check_date": iso_d, "transcript": raw})
+    if re.match(r"^(?:briefing(?:\s+complet)?(?:\s+pentru)?\s+(?:azi|astazi)|briefing(?:\s+complet)?|rezumat(?:ul)?\s+zilei)[.!?]*$", low):
+        return _mark_fast({"intent": "daily_briefing", "check_date": today.isoformat(), "transcript": raw})
+    if re.match(r"^briefing(?:\s+complet)?(?:\s+pentru)?\s+maine[.!?]*$", low):
+        return _mark_fast({"intent": "daily_briefing", "check_date": (today + timedelta(days=1)).isoformat(), "transcript": raw})
+
+    # 5. Planning day quick prompts
+    if re.match(r"^(?:ce\s+avem\s+(?:azi|astazi)(?:\s+in\s+planning)?|planning\s+(?:azi|astazi)|ce\s+lucrari\s+avem\s+(?:azi|astazi))[.!?]*$", low):
+        return _mark_fast({"intent": "check_date", "check_date": today.isoformat(), "transcript": raw})
+    if re.match(r"^(?:ce\s+avem\s+maine(?:\s+in\s+planning)?|planning\s+maine|ce\s+lucrari\s+avem\s+maine)[.!?]*$", low):
+        return _mark_fast({"intent": "check_date", "check_date": (today + timedelta(days=1)).isoformat(), "transcript": raw})
+    m_pl_d = re.match(r"^(?:ce\s+(?:avem|lucrari\s+avem)\s+pe(?:\s+data(?:\s+de)?)?|planning(?:\s+pe)?)\s+(\d{1,2})[./\-\s]+(\d{1,2})[./\-\s]+(\d{2,4})[.!?]*$", low)
+    if m_pl_d:
+        iso_d = _parse_dmy(m_pl_d.group(1), m_pl_d.group(2), m_pl_d.group(3))
+        if iso_d:
+            return _mark_fast({"intent": "check_date", "check_date": iso_d, "transcript": raw})
+
+    # 6. Weekly planning quick prompts
+    if re.match(r"^(?:ce\s+avem\s+saptamana\s+viitoare|saptamana\s+viitoare|planning\s+saptamana\s+viitoare)[.!?]*$", low):
+        return _mark_fast({"intent": "check_week", "check_date": (today + timedelta(days=7)).isoformat(), "transcript": raw})
+    if re.match(r"^(?:ce\s+avem\s+saptamana\s+(?:asta|aceasta)|cum\s+stam\s+saptamana\s+asta|saptamana\s+asta)[.!?]*$", low):
+        return _mark_fast({"intent": "check_week", "check_date": today.isoformat(), "transcript": raw})
+
+    # 7. Pending quotes
+    if re.match(r"^(?:cate\s+devize\s+avem\s+in\s+asteptare|ce\s+devize\s+(?:avem\s+)?in\s+asteptare|devize\s+in\s+asteptare)[.!?]*$", low):
+        return _mark_fast({"intent": "check_pending_quotes", "transcript": raw})
+
+    # 8. Weather quick prompts
+    if re.match(r"^(?:care\s+este\s+vremea\s+azi\s+si\s+maine(?:\s+in\s+belgia)?|meteo\s+belgia|vremea\s+azi\s+si\s+maine)[.!?]*$", low):
+        return _mark_fast({"intent": "check_weather", "check_date": today.isoformat(), "weather_days": 2, "transcript": raw})
+    m_wx_d = re.match(r"^(?:care\s+este\s+vremea(?:\s+pe\s+santiere)?\s+pe|meteo)\s+(\d{1,2})[./\-\s]+(\d{1,2})[./\-\s]+(\d{2,4})[.!?]*$", low)
+    if m_wx_d:
+        iso_d = _parse_dmy(m_wx_d.group(1), m_wx_d.group(2), m_wx_d.group(3))
+        if iso_d:
+            return _mark_fast({"intent": "check_weather", "check_date": iso_d, "weather_days": 1, "transcript": raw})
+
+    # 9. Clients overview & Free teams & Optimize route
+    if re.match(r"^(?:ce\s+clienti\s+noi\s+avem|clienti\s+noi|cati\s+clienti\s+avem)[.!?]*$", low):
+        return _mark_fast({"intent": "check_client", "client_name": "clienti noi", "transcript": raw})
+    if re.match(r"^cine\s+e(?:ste)?\s+liber\s+maine[.!?]*$", low):
+        return _mark_fast({"intent": "check_free_teams", "check_date": (today + timedelta(days=1)).isoformat(), "transcript": raw})
+    if re.match(r"^cine\s+e(?:ste)?\s+liber\s+(?:azi|astazi)[.!?]*$", low):
+        return _mark_fast({"intent": "check_free_teams", "check_date": today.isoformat(), "transcript": raw})
+    m_opt_d = re.match(r"^care\s+ar\s+fi\s+ordinea\s+optima\s+a\s+lucrarilor\s+pe\s+(\d{1,2})[./\-\s]+(\d{1,2})[./\-\s]+(\d{2,4})[.!?]*$", low)
+    if m_opt_d:
+        iso_d = _parse_dmy(m_opt_d.group(1), m_opt_d.group(2), m_opt_d.group(3))
+        if iso_d:
+            return _mark_fast({"intent": "optimize_day_route", "check_date": iso_d, "transcript": raw})
+
+    return None
+
+
 _RO_NUMBER_WORDS = {
     "unu": "1", "una": "1", "doi": "2", "doua": "2", "trei": "3", "patru": "4",
     "cinci": "5", "sase": "6", "sapte": "7", "opt": "8", "noua": "9", "zece": "10",
@@ -1251,6 +1424,8 @@ def _build_extraction_prompt(
             )
         if chat_memory.get("last_checked_date"):
             mem_lines.append(f"- Ultima dată de Planning verificată chiar acum: {chat_memory['last_checked_date']}")
+        if chat_memory.get("last_generated_image_url"):
+            mem_lines.append("- Tocmai ai generat o imagine/felicitare în acest chat (disponibilă pentru atașare dacă adminul cere să o trimită unui client!).")
         if chat_memory.get("pending_route_plan"):
             rp = chat_memory["pending_route_plan"]
             mem_lines.append(f"- Tocmai ai propus o ordine optimă de traseu pentru data {rp.get('date')} ({len(rp.get('updates') or [])} lucrări) — dacă adminul zice „aranjează-le așa” / „ok” / „pune-le așa”, setează intent='apply_route_order'!")
@@ -1279,6 +1454,14 @@ STARE CURENTĂ: EXISTĂ O CONFIRMARE DE TRIMITERE DEVIZ CĂTRE CLIENT ÎN AȘTEP
 {json.dumps(existing_draft, ensure_ascii=False)}
 - Dacă aprobă („da”, „da la ăsta”, „ok”, „confirm”, „trimite”, „exact”) => intent="accept".
 - Dacă renunță („nu”, „anulează”, „altul”) => intent="cancel".
+"""
+    elif existing_draft and active_status == "pending_outreach":
+        mode_block = f"""
+STARE CURENTĂ: EXISTĂ UN MESAJ / FELICITARE CĂTRE CLIENT PREGĂTIT PENTRU CONFIRMARE (status="pending_outreach"):
+{json.dumps(existing_draft, ensure_ascii=False)}
+- Dacă aprobă („da”, „ok”, „trimite”, „confirm”) => intent="accept".
+- Dacă cere doar WhatsApp => intent="send_whatsapp"; doar Email => intent="send_email"; ambele => intent="send_both".
+- Dacă renunță („nu”, „anulează”) => intent="cancel".
 """
     elif existing_draft and active_status == "pending_confirm":
         has_work_items = bool(
@@ -1324,7 +1507,11 @@ IMPORTANT TON: {greeting_rule}
 
 Înțelege PERFECT SENSUL real al mesajului (sute de formulări naturale posibile!) și returnează STRICT JSON valid (fără markdown):
 {{
-  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "daily_briefing" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_weather" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "generate_image" | "help" | "assistant_chat" | "ignore",
+  "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "draft_client_outreach" | "cancel" | "daily_briefing" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_weather" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "optimize_day_route" | "apply_route_order" | "generate_image" | "help" | "assistant_chat" | "ignore",
+  "outreach_subject": "dacă intent='draft_client_outreach': subiect scurt și profesionist pentru email în limba cerută/a clientului (ex: 'Joyeuses Fêtes — Davide Chape'); altfel null",
+  "outreach_message": "dacă intent='draft_client_outreach': textul complet, politicos și gata de trimis către client (semnat Davide Chape); altfel null",
+  "outreach_channels": "both" | "whatsapp" | "email" | null (pentru draft_client_outreach, implicit "both"),
+  "outreach_attach_last_image": true/false (pentru draft_client_outreach: true dacă cere să atașeze poza/felicitarea generată anterior în chat),
   "image_prompt": "dacă intent='generate_image': prompt detaliat de design grafic (compoziție, stil premium, textul EXACT care trebuie scris pe imagine în limba cerută — ex. franceză/română, culori festive/corporate); altfel null",
   "include_org_logo": true/false (pentru generate_image: true dacă cere logo-ul firmei / branding Davide Chape sau o felicitare/poster pentru clienți),
   "image_caption": "dacă intent='generate_image': un mesaj scurt de însoțire în română + textul de trimis clienților dacă e o felicitare/postare; altfel null",
@@ -1409,6 +1596,7 @@ Ghid complet de intenții (alege EXACT intenția potrivită):
 13. `optimize_day_route`: DOAR când ÎNTREABĂ consultativ fără să ceară salvarea („care ar fi ordinea optimă de executare a lucrărilor?”, „care ar fi primul, al doilea, al treilea după adresă/distanță?”) — pune check_date (din mesaj sau din MEMORIE) + team_name dacă a zis o echipă.
 14. `apply_route_order`: când CERE ACȚIUNE de aranjare/atribuire în Planning pe o zi! Exemple: „pe data de 11.01 toate cele 3 lucrări atribuie-le echipei Badea și stabilește ordinea în planning conform celei mai optime rute”, „atribuie toate lucrările de pe 11 ianuarie la Badea și aranjează-le optim”, „aranjează-le pentru mine așa”, „pune-le în ordinea asta în planning”. Pune OBLIGATORIU check_date (YYYY-MM-DD) și team_name (dacă cere să le atribuie unei echipe, ex. 'Echipa Badea')! NU confunda asta cu `check_date`!
 15. `generate_image`: AI ACCES REAL LA GENERARE IMAGINI STUDIO (cu logo-ul real al firmei!). Orice cerere de a genera/crea o poză, felicitare, banner, poster, carte de vizită sau vizual grafic (ex: „generează-mi o poză frumoasă cu logo Davide Chape de Revelion în franceză”, „fă o felicitare de Crăciun / Paște pentru clienți”, „creează un banner cu șapă și izolație”) => OBLIGATORIU `intent="generate_image"`, `image_prompt` foarte detaliat, `include_org_logo=true`, `image_caption` scurt și util! NU SPUNE NICIODATĂ că nu poți genera imagini!
+15b. `draft_client_outreach`: AI ACCES REAL LA TRIMITERE MESAJE / FELICITĂRI PERSONALIZATE CĂTRE CLIENȚI pe WhatsApp și Email (cu confirmare înainte de trimitere)! Orice cerere de a trimite o felicitare (Crăciun, Anul Nou, Paște, zi de naștere), un mesaj personalizat sau imaginea generată unui client (ex: „trimite o felicitare de Anul Nou lui Eugeniu Cazmal pe WhatsApp și email”, „trimite poza asta lui Jean Dupont”, „scrie-i lui Isoflex că ajungem la 8:30”) => OBLIGATORIU `intent="draft_client_outreach"` + `client_name` + `outreach_subject` + `outreach_message` + `outreach_channels` (`"both"` / `"whatsapp"` / `"email"`) + `outreach_attach_last_image`! NU confunda asta cu `send_both` (care este STRICT pentru trimiterea PDF-ului unui deviz/ofertă)!
 16. `help`: „ce știi să faci?”, „ajutor”, „cum te folosesc?”.
 16. `assistant_chat`: orice altă întrebare legată de activitatea Davide Chape (ex: „Badea poate duce 240 m² de 8 cm singur fără grue?”, „care e TVA-ul la renovare?”, „de la câți km se plătește transport?”) sau dacă se adresează direct asistentului => răspunde natural și precis în `reply_text`!
 17. `create_quote` / `create_order` / `edit_draft`: creare/modificare deviz sau comandă (inclusiv când scrie un mesaj scurt DOAR cu numele clientului: „client nou Jean Dupont”, „Andrei Chiperi”, „Vasile Popescu” => intent="create_quote" sau "edit_draft", is_quote_request=true, force_new_client=true dacă a scris „client nou”).
@@ -1547,39 +1735,63 @@ def extract_quote_from_message(
                 }
             })
         model_chain = get_preferred_gemini_models(gemini_key)
+        saw_429 = False
+
+        def _call_gemini_once(m_name: str) -> Tuple[Optional[dict], int]:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={gemini_key}"
+            resp = httpx.post(
+                url,
+                json={
+                    "contents": [{"parts": parts}],
+                    "generationConfig": {
+                        "temperature": 0.1,
+                        "responseMimeType": "application/json",
+                    },
+                },
+                timeout=45.0,
+            )
+            if resp.status_code == 200:
+                cands = resp.json().get("candidates") or []
+                if cands:
+                    txt_parts = [p.get("text", "") for p in (cands[0].get("content", {}).get("parts") or []) if isinstance(p, dict)]
+                    parsed = _parse_json_loose("\n".join(txt_parts))
+                    if isinstance(parsed, dict):
+                        parsed["_model_used"] = m_name
+                        _GEMINI_MODEL_CACHE["last_used"] = m_name
+                        tr_ctx = _ACTIVE_CHANNEL_TRANSPORT.get()
+                        if isinstance(tr_ctx, dict):
+                            tr_ctx["last_model"] = m_name
+                            if parsed.get("transcript"):
+                                tr_ctx["last_transcript"] = str(parsed["transcript"])
+                        logger.warning(f"[VoiceQuote] AI OK via {m_name}")
+                        return parsed, 200
+            else:
+                logger.warning(f"[VoiceQuote] Gemini {m_name} HTTP {resp.status_code}: {resp.text[:180]}")
+            return None, resp.status_code
+
         for model_name in model_chain:
             try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
-                resp = httpx.post(
-                    url,
-                    json={
-                        "contents": [{"parts": parts}],
-                        "generationConfig": {
-                            "temperature": 0.1,
-                            "responseMimeType": "application/json",
-                        },
-                    },
-                    timeout=45.0,
-                )
-                if resp.status_code == 200:
-                    cands = resp.json().get("candidates") or []
-                    if cands:
-                        txt_parts = [p.get("text", "") for p in (cands[0].get("content", {}).get("parts") or []) if isinstance(p, dict)]
-                        parsed = _parse_json_loose("\n".join(txt_parts))
-                        if isinstance(parsed, dict):
-                            parsed["_model_used"] = model_name
-                            _GEMINI_MODEL_CACHE["last_used"] = model_name
-                            tr_ctx = _ACTIVE_CHANNEL_TRANSPORT.get()
-                            if isinstance(tr_ctx, dict):
-                                tr_ctx["last_model"] = model_name
-                                if parsed.get("transcript"):
-                                    tr_ctx["last_transcript"] = str(parsed["transcript"])
-                            logger.warning(f"[VoiceQuote] AI OK via {model_name}")
-                            return parsed
-                else:
-                    logger.warning(f"[VoiceQuote] Gemini {model_name} HTTP {resp.status_code}: {resp.text[:180]}")
+                parsed, st_code = _call_gemini_once(model_name)
+                if parsed is not None:
+                    return parsed
+                if st_code == 429:
+                    saw_429 = True
             except Exception as e:
                 logger.warning(f"[VoiceQuote] Gemini {model_name} failed: {e}")
+
+        # Single brief backoff retry on lightest model if Google returned transient 429 burst limit
+        if saw_429 and model_chain:
+            try:
+                time.sleep(1.5)
+                retry_m = "gemini-2.5-flash" if "gemini-2.5-flash" in model_chain else model_chain[-1]
+                parsed, st_code = _call_gemini_once(retry_m)
+                if parsed is not None:
+                    return parsed
+            except Exception as e:
+                logger.warning(f"[VoiceQuote] Gemini 429 retry failed: {e}")
+            tr_ctx = _ACTIVE_CHANNEL_TRANSPORT.get()
+            if isinstance(tr_ctx, dict):
+                tr_ctx["rate_limited"] = True
 
     # 2. OpenAI fallback (Whisper transcription + gpt-4o-mini JSON extraction)
     if openai_key:
@@ -2052,6 +2264,9 @@ def _save_chat_memory(
     checked_date: Optional[str] = None,
     pending_route_plan: Optional[dict] = None,
     clear_route_plan: bool = False,
+    pending_modify_intent: Optional[dict] = None,
+    clear_modify_intent: bool = False,
+    last_generated_image_url: Optional[str] = None,
     mark_greeted: bool = False,
 ) -> None:
     """Persists rolling 6-turn conversation memory + last discussed WorkOrder/date/route + greeting timestamp."""
@@ -2073,6 +2288,12 @@ def _save_chat_memory(
             mem["pending_route_plan"] = pending_route_plan
         elif clear_route_plan:
             mem.pop("pending_route_plan", None)
+        if pending_modify_intent is not None:
+            mem["pending_modify_intent"] = pending_modify_intent
+        elif clear_modify_intent:
+            mem.pop("pending_modify_intent", None)
+        if last_generated_image_url:
+            mem["last_generated_image_url"] = str(last_generated_image_url)
         if mark_greeted or not mem.get("last_greeted_at"):
             mem["last_greeted_at"] = datetime.utcnow().isoformat()
         existing = db.execute(
@@ -2137,10 +2358,10 @@ def _get_latest_active_draft(db: Session, group_id: str) -> Optional[dict]:
         if st in ("sent_to_client", "applied_modify", "cancelled"):
             seen_newer_completed = True
             continue
-        if st not in ("pending_confirm", "pending_modify", "pending_send", "created_draft"):
+        if st not in ("pending_confirm", "pending_modify", "pending_send", "pending_outreach", "created_draft"):
             continue
-        # Never revive an older `created_draft` or `pending_send` once a newer quote/modify/cancel already happened, or after 30 min
-        if st in ("created_draft", "pending_send"):
+        # Never revive an older `created_draft`, `pending_send` or `pending_outreach` once a newer action already happened, or after 30 min
+        if st in ("created_draft", "pending_send", "pending_outreach"):
             if seen_newer_completed:
                 continue
             if row.updated_at:
@@ -2480,12 +2701,19 @@ async def handle_voice_quote_group_message(
         if not extracted and not audio_bytes and not image_bytes and not (body or "").strip():
             return {"status": "ignored", "reason": "empty_message"}
 
-        existing_for_merge = active["extracted_data"] if (active and active["status"] in ("pending_confirm", "pending_modify")) else None
-        # Fast zero-latency paths: (a) pasted phone number from Recent Calls, (b) pure client header text ("client nou Andrei Chiperi")
+        existing_for_merge = active["extracted_data"] if (active and active["status"] in ("pending_confirm", "pending_modify", "pending_send", "pending_outreach")) else None
+        # Fast zero-latency paths: (a) pasted phone number from Recent Calls, (b) pure client header text, (c) deterministic quick buttons & team/date moves
         if not extracted and not audio_bytes and not image_bytes and body and body.strip():
             extracted = _parse_phone_paste_shortcut(body, has_pending_draft=bool(active and active["status"] == "pending_confirm"))
         if not extracted and not audio_bytes and not image_bytes and body and body.strip():
             extracted = _parse_client_header_shortcut(body, has_pending_draft=bool(active and active["status"] == "pending_confirm"))
+        if not extracted and not audio_bytes and not image_bytes and body and body.strip():
+            extracted = _try_fast_deterministic_intent(
+                body=body,
+                active=active,
+                chat_memory=chat_memory,
+                available_teams=available_teams,
+            )
 
         if not extracted:
             if (audio_bytes or image_bytes) and not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or os.getenv("OPENAI_API_KEY")):
@@ -2613,12 +2841,131 @@ async def handle_voice_quote_group_message(
                 ext_i = "png" if "png" in (img_mt_gen or "").lower() else "jpg"
                 fn_i = f"DavideChape_{datetime.utcnow().strftime('%Y%m%d_%H%M')}.{ext_i}"
                 cap_i = (extracted.get("image_caption") or f"Gata, {admin_name}! Uite imaginea generată — o poți descărca sau trimite direct clienților.").strip()
+                if suppress_greeting:
+                    cap_i = strip_repeated_greeting(cap_i)
+                public_img_url = None
+                try:
+                    from app.storage import upload_file
+                    public_img_url = upload_file(img_bytes_gen, f"assistant_media/{uuid.uuid4().hex[:10]}_{fn_i}", img_mt_gen or "image/jpeg")
+                except Exception as up_e:
+                    logger.debug(f"[VoiceQuote] Public upload for generated image skipped: {up_e}")
                 send_whatsapp_group_image(group_id, img_bytes_gen, img_mt_gen, fn_i, cap_i)
-                _save_chat_memory(db, org_id, group_id, user_utterance, cap_i, mark_greeted=True)
+                _save_chat_memory(
+                    db, org_id, group_id, user_utterance, cap_i,
+                    last_generated_image_url=public_img_url,
+                    mark_greeted=True,
+                )
                 return {"status": "generated_image", "model": img_model_used}
             err_img_msg = f"Îmi pare rău, {admin_name}, nu am reușit să generez imaginea acum. Încearcă din nou într-o clipă."
             send_whatsapp_group_text(group_id, err_img_msg)
             return {"status": "generate_image_failed"}
+
+        if ai_intent == "draft_client_outreach":
+            out_client_q = (extracted.get("client_name") or "").strip()
+            out_phone = (extracted.get("client_phone") or "").strip()
+            out_email = (extracted.get("client_email") or "").strip()
+            matched_c = None
+            if out_client_q or out_phone or out_email:
+                matched_c, _ = match_existing_client(db, org_id, {
+                    "client_name": out_client_q or None,
+                    "client_phone": out_phone or None,
+                    "client_email": out_email or None,
+                })
+            # Fallback: look up recent WorkOrder if client has quotes but no Client profile
+            if not matched_c and out_client_q:
+                wo_c = db.query(WorkOrder).filter(
+                    WorkOrder.organization_id == org_id,
+                    WorkOrder.client_name.ilike(f"%{out_client_q}%"),
+                    WorkOrder.status.notin_(["deleted", "cancelled"]),
+                ).order_by(WorkOrder.created_at.desc()).first()
+                if wo_c:
+                    out_client_q = wo_c.client_name or out_client_q
+                    out_phone = out_phone or (wo_c.client_phone or "").strip()
+                    out_email = out_email or (wo_c.client_email or "").strip()
+
+            final_name = (matched_c.name if matched_c else out_client_q) or ""
+            final_phone = (out_phone or (matched_c.phone if matched_c else "") or "").strip()
+            final_email = (out_email or (matched_c.email if matched_c else "") or "").strip()
+
+            if not final_name and not final_phone and not final_email:
+                ask_c = f"{admin_name}, spune-mi cui vrei să trimitem mesajul (numele clientului, telefonul sau adresa de email)."
+                send_whatsapp_group_text(group_id, ask_c)
+                _save_chat_memory(db, org_id, group_id, user_utterance, ask_c, mark_greeted=True)
+                return {"status": "outreach_missing_client"}
+
+            if not final_phone and not final_email:
+                no_contact = f"⚠️ {admin_name}, l-am găsit pe *{final_name}*, dar nu are încă număr de telefon sau email salvat în fișa clientului. Scrie-mi telefonul/emailul lui și pregătesc imediat mesajul."
+                send_whatsapp_group_text(group_id, no_contact)
+                _save_chat_memory(db, org_id, group_id, user_utterance, no_contact, mark_greeted=True)
+                return {"status": "outreach_missing_contact"}
+
+            out_ch = str(extracted.get("outreach_channels") or "both").strip().lower()
+            if out_ch not in ("both", "whatsapp", "email"):
+                out_ch = "both"
+            out_subj = (extracted.get("outreach_subject") or "Message de Davide Chape").strip()
+            out_body = (extracted.get("outreach_message") or "").strip()
+            if not out_body:
+                out_body = f"Bonjour {final_name},\n\nToute l'équipe de Davide Chape vous souhaite de très joyeuses fêtes et une excellente année !\n\nCordialement,\nDavide Chape"
+
+            attach_img_url = None
+            wants_img = bool(extracted.get("outreach_attach_last_image")) or bool(
+                re.search(r"\b(poza|poză|imagine|felicitare|card|carte|foto)\b", user_utterance, flags=re.IGNORECASE)
+            )
+            if wants_img and chat_memory.get("last_generated_image_url"):
+                attach_img_url = str(chat_memory["last_generated_image_url"])
+
+            po_id = str(uuid.uuid4())
+            po_payload = {
+                "client_id": matched_c.id if matched_c else None,
+                "client_name": final_name or "Client",
+                "to_phone": final_phone,
+                "to_email": final_email,
+                "subject": out_subj,
+                "body_text": out_body,
+                "channels": out_ch,
+                "image_url": attach_img_url,
+            }
+            db.execute(
+                sqlt(
+                    "INSERT INTO saas_app.voice_quote_drafts "
+                    "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, created_at, updated_at) "
+                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_outreach', CAST(:ed AS jsonb), NOW(), NOW())"
+                ),
+                {
+                    "id": po_id,
+                    "oid": org_id,
+                    "gid": group_id,
+                    "sp": sender_phone[:60],
+                    "sn": sender_name[:160],
+                    "ed": json.dumps(po_payload, ensure_ascii=False),
+                },
+            )
+            db.commit()
+
+            ch_disp = "WhatsApp + Email" if out_ch == "both" else ("WhatsApp" if out_ch == "whatsapp" else "Email")
+            preview_lines = [
+                "✉️ *VERIFICĂ MESAJUL CĂTRE CLIENT*",
+                "",
+                f"👤 *Client:* {final_name or 'Client'}",
+            ]
+            if final_phone:
+                preview_lines.append(f"📞 *WhatsApp:* {final_phone}")
+            if final_email:
+                preview_lines.append(f"📧 *Email:* {final_email}")
+            preview_lines.append(f"🚀 *Canale:* {ch_disp}")
+            preview_lines.append(f"📌 *Subiect email:* {out_subj}")
+            if attach_img_url:
+                preview_lines.append("🖼️ *Imagine atașată:* Imaginea generată anterior în chat")
+            preview_lines.extend([
+                "",
+                f"💬 *Mesaj:*\n{out_body}",
+                "",
+                "Apasă *TRIMITE* (WhatsApp + Email), *TRIMITE WHATSAPP*, *TRIMITE EMAIL* sau *ANULEAZĂ*.",
+            ])
+            prev_out_msg = "\n".join(preview_lines)
+            send_whatsapp_group_text(group_id, prev_out_msg)
+            _save_chat_memory(db, org_id, group_id, user_utterance, prev_out_msg, mark_greeted=True)
+            return {"status": "pending_outreach_confirmation", "draft_id": po_id}
 
         if ai_intent == "help":
             help_msg = format_help_message_ro(admin_name)
@@ -2870,6 +3217,29 @@ async def handle_voice_quote_group_message(
             new_date = extracted.get("approximate_date") or extracted.get("check_date")
             new_time = extracted.get("start_time")
             new_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
+            has_disc_change = (ext_disc_pct is not None or ext_pur_disc is not None or ext_eps_disc is not None)
+
+            # Avoid overwriting start_date with the same checked date when only team/time/discount was requested
+            if (
+                not extracted.get("approximate_date")
+                and new_date
+                and chat_memory.get("last_checked_date") == new_date
+                and (new_tm or new_time or has_disc_change)
+            ):
+                new_date = None
+
+            pending_mod_snapshot = None
+            if new_date or new_tm or new_time or has_disc_change:
+                pending_mod_snapshot = {
+                    "approximate_date": new_date,
+                    "start_time": new_time,
+                    "team_name": new_tm.name if new_tm else extracted.get("team_name"),
+                    "discount_pct": ext_disc_pct,
+                    "pur_discount_pct": ext_pur_disc,
+                    "eps_discount_pct": ext_eps_disc,
+                    "notify_client": bool(extracted.get("notify_client")),
+                    "notify_channels": extracted.get("notify_channels"),
+                }
 
             wo_found = None
             # 1. Explicit DEV / quote number ALWAYS wins unambiguously
@@ -2879,7 +3249,9 @@ async def handle_voice_quote_group_message(
             # 2. Filter by source_date (from "de pe data de X" or just-checked Planning day) BEFORE guessing by client_name!
             if not wo_found and not explicit_qref:
                 cand_src_date = src_date_str
-                if not cand_src_date and chat_memory.get("last_checked_date") and chat_memory.get("last_checked_date") != new_date:
+                if not cand_src_date and chat_memory.get("last_checked_date") and (
+                    chat_memory.get("last_checked_date") != new_date or new_tm or new_time or has_disc_change
+                ):
                     cand_src_date = chat_memory.get("last_checked_date")
                 if cand_src_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(cand_src_date)):
                     try:
@@ -2900,14 +3272,19 @@ async def handle_voice_quote_group_message(
                         if len(day_matches) == 1:
                             wo_found = day_matches[0]
                         elif len(day_matches) > 1:
-                            c_lines = [f"{admin_name}, am găsit *{len(day_matches)} lucrări* pe *{sd_obj.strftime('%d.%m.%Y')}* — pe care vrei să o mutăm?"]
+                            c_lines = [f"{admin_name}, am găsit *{len(day_matches)} lucrări* pe *{sd_obj.strftime('%d.%m.%Y')}* — pe care vrei să o modificăm?"]
                             for i_c, cw in enumerate(day_matches[:6], 1):
                                 c_m2 = sum(float(v.get("quantity") or 0) for v in (cw.volumes or []) if isinstance(v, dict)) if isinstance(cw.volumes, list) else float(cw.actual_surface_m2 or 0)
                                 c_lines.append(f"{i_c}. *{cw.quote_number or cw.id[:8]}* — {cw.client_name} · {c_m2:g} m² · {cw.site_address or '—'}")
-                            c_lines.append("\nSpune-mi numărul devizului (ex: *„0006”*).")
+                            c_lines.append("\nSpune-mi numărul devizului (ex: *„0006”*) sau apasă direct pe echipa/data dorită mai jos.")
                             amb_msg = "\n".join(c_lines)
                             send_whatsapp_group_text(group_id, amb_msg)
-                            _save_chat_memory(db, org_id, group_id, user_utterance, amb_msg, checked_date=cand_src_date, mark_greeted=True)
+                            _save_chat_memory(
+                                db, org_id, group_id, user_utterance, amb_msg,
+                                checked_date=cand_src_date,
+                                pending_modify_intent=pending_mod_snapshot,
+                                mark_greeted=True,
+                            )
                             return {"status": "modify_ambiguous_date"}
                     except ValueError:
                         pass
@@ -2927,7 +3304,7 @@ async def handle_voice_quote_group_message(
                     if mem_wo and src_date_str is None:
                         wo_found = mem_wo
                     else:
-                        c_lines = [f"{admin_name}, *{req_client}* are *{len(c_wos)} devize/lucrări* active — pe care vrei să o mutăm?"]
+                        c_lines = [f"{admin_name}, *{req_client}* are *{len(c_wos)} devize/lucrări* active — pe care vrei să o modificăm?"]
                         for i_c, cw in enumerate(c_wos[:6], 1):
                             d_s = cw.start_date.strftime("%d.%m.%Y") if cw.start_date else "în așteptare"
                             c_m2 = sum(float(v.get("quantity") or 0) for v in (cw.volumes or []) if isinstance(v, dict)) if isinstance(cw.volumes, list) else float(cw.actual_surface_m2 or 0)
@@ -2935,7 +3312,11 @@ async def handle_voice_quote_group_message(
                         c_lines.append("\nSpune-mi numărul devizului (ex: *„mută 0006 pe 2 ianuarie”*).")
                         amb_msg = "\n".join(c_lines)
                         send_whatsapp_group_text(group_id, amb_msg)
-                        _save_chat_memory(db, org_id, group_id, user_utterance, amb_msg, mark_greeted=True)
+                        _save_chat_memory(
+                            db, org_id, group_id, user_utterance, amb_msg,
+                            pending_modify_intent=pending_mod_snapshot,
+                            mark_greeted=True,
+                        )
                         return {"status": "modify_ambiguous_client"}
 
             if not wo_found and chat_memory.get("last_wo_id"):
@@ -2943,7 +3324,13 @@ async def handle_voice_quote_group_message(
             if not wo_found and active and active.get("work_order_id"):
                 wo_found = db.query(WorkOrder).filter(WorkOrder.id == active["work_order_id"]).first()
             if not wo_found:
-                send_whatsapp_group_text(group_id, f"{admin_name}, nu am găsit lucrarea pe care vrei s-o modificăm — spune-mi numărul *DEV* sau numele clientului.")
+                not_found_m = f"{admin_name}, nu am găsit lucrarea pe care vrei s-o modificăm — spune-mi numărul *DEV* sau numele clientului."
+                send_whatsapp_group_text(group_id, not_found_m)
+                _save_chat_memory(
+                    db, org_id, group_id, user_utterance, not_found_m,
+                    pending_modify_intent=pending_mod_snapshot,
+                    mark_greeted=True,
+                )
                 return {"status": "modify_target_not_found"}
 
             # Cancel any lingering empty draft so subsequent messages stay clean
@@ -2954,7 +3341,6 @@ async def handle_voice_quote_group_message(
                 )
                 db.commit()
 
-            has_disc_change = (ext_disc_pct is not None or ext_pur_disc is not None or ext_eps_disc is not None)
             if not new_date and not new_tm and not new_time and not has_disc_change:
                 send_whatsapp_group_text(group_id, f"{admin_name}, spune-mi ce vrei să modificăm la *{wo_found.quote_number or wo_found.client_name}* (ex: *discount 20%*, *mută pe 5 ianuarie* sau *echipa Badea*).")
                 return {"status": "modify_missing_fields"}
@@ -3140,6 +3526,7 @@ async def handle_voice_quote_group_message(
                 db, org_id, group_id, user_utterance, done_mod_msg,
                 wo=wo_found,
                 checked_date=new_date if new_date else None,
+                clear_modify_intent=True,
                 mark_greeted=True,
             )
             return {"status": "applied_modify_immediate", "work_order_id": wo_found.id}
@@ -3151,7 +3538,7 @@ async def handle_voice_quote_group_message(
 
     # ── Command: CANCEL ──
     if cmd == "cancel":
-        if active and active["status"] in ("pending_confirm", "pending_modify", "pending_send"):
+        if active and active["status"] in ("pending_confirm", "pending_modify", "pending_send", "pending_outreach"):
             db.execute(
                 sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'cancelled', updated_at = NOW() WHERE id = :id"),
                 {"id": active["id"]},
@@ -3159,7 +3546,69 @@ async def handle_voice_quote_group_message(
             db.commit()
             send_whatsapp_group_text(group_id, f"Nicio problemă, {admin_name}, am anulat!")
             return {"status": "cancelled", "draft_id": active["id"]}
+        if chat_memory.get("pending_route_plan") or chat_memory.get("pending_modify_intent"):
+            cancel_msg = f"Nicio problemă, {admin_name}, am anulat!"
+            send_whatsapp_group_text(group_id, cancel_msg)
+            _save_chat_memory(
+                db, org_id, group_id, body or "ANULEAZĂ", cancel_msg,
+                clear_route_plan=True,
+                clear_modify_intent=True,
+                mark_greeted=True,
+            )
+            return {"status": "cancelled_memory_pending"}
         return {"status": "ignored", "reason": "no_pending_draft_to_cancel"}
+
+    # ── Command: CONFIRM & SEND custom client outreach / holiday greeting (pending_outreach) ──
+    if (
+        cmd in ("accept", "accept_order", "accept_quote", "send_both", "send_whatsapp", "send_email")
+        and active
+        and active["status"] == "pending_outreach"
+    ):
+        po = active.get("extracted_data") or {}
+        eff_ch = str(po.get("channels") or "both").lower()
+        if cmd == "send_both":
+            eff_ch = "both"
+        elif cmd == "send_whatsapp":
+            eff_ch = "whatsapp"
+        elif cmd == "send_email":
+            eff_ch = "email"
+
+        want_wa_o = eff_ch in ("both", "whatsapp")
+        want_em_o = eff_ch in ("both", "email")
+        to_ph_o = (po.get("to_phone") or "").strip()
+        to_em_o = (po.get("to_email") or "").strip()
+        c_name_o = (po.get("client_name") or "Client").strip()
+        subj_o = (po.get("subject") or "Message de Davide Chape").strip()
+        body_o = (po.get("body_text") or "").strip()
+        img_o = (po.get("image_url") or "").strip() or None
+
+        sent_wa_o = False
+        sent_em_o = False
+        if want_wa_o and to_ph_o:
+            from app.services.whatsapp_service import send_chat_image_whatsapp, send_custom_text_whatsapp
+            if img_o:
+                sent_wa_o = bool(send_chat_image_whatsapp(to_ph_o, img_o, body_o))
+            else:
+                sent_wa_o = bool(send_custom_text_whatsapp(to_ph_o, body_o))
+        if want_em_o and to_em_o:
+            from app.services.email_service import send_custom_client_email
+            sent_em_o = bool(send_custom_client_email(to_em_o, c_name_o, subj_o, body_o, image_url=img_o, org_id=org_id))
+
+        db.execute(
+            sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'sent_to_client', updated_at = NOW() WHERE id = :id"),
+            {"id": active["id"]},
+        )
+        db.commit()
+
+        ch_res = []
+        if want_wa_o:
+            ch_res.append(f"WhatsApp {'✅' if sent_wa_o else ('❌ (lipsă tel)' if not to_ph_o else '❌')}")
+        if want_em_o:
+            ch_res.append(f"Email {'✅' if sent_em_o else ('❌ (lipsă email)' if not to_em_o else '❌')}")
+        out_done = f"Trimis, {admin_name}! 🚀 *Mesaj trimis către {c_name_o}:*\n" + " · ".join(ch_res)
+        send_whatsapp_group_text(group_id, out_done)
+        _save_chat_memory(db, org_id, group_id, body or "TRIMITE", out_done, mark_greeted=True)
+        return {"status": "sent_client_outreach", "whatsapp": sent_wa_o, "email": sent_em_o}
 
     # ── Command: ACCEPT pending external send confirmation (pending_send) ──
     if cmd in ("accept", "accept_order", "accept_quote") and active and active["status"] == "pending_send":

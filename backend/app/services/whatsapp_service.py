@@ -1689,3 +1689,52 @@ def send_admin_reply_log_whatsapp(
     except Exception as e:
         logger.warning(f"Failed sending admin reply mirror to Chat WhatsApp group {grp_id}: {e}")
         return False
+
+
+def send_custom_text_whatsapp(phone_number: str, text: str) -> bool:
+    """Sends a custom direct WhatsApp message (e.g. holiday greeting or client outreach) via UltraMsg."""
+    instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
+    api_token = os.getenv("ULTRAMSG_API_TOKEN")
+    formatted_phone = normalize_phone_number(phone_number)
+    if not instance_id or not api_token or not formatted_phone or not (text or "").strip():
+        return False
+    try:
+        resp = httpx.post(
+            f"https://api.ultramsg.com/{instance_id}/messages/chat",
+            data={"token": api_token, "to": formatted_phone, "body": str(text).strip()},
+            timeout=12.0,
+        )
+        resp.raise_for_status()
+        logger.info(f"Custom WhatsApp message sent to {formatted_phone}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed sending custom WhatsApp message to {formatted_phone}: {e}")
+        return False
+
+
+def send_chat_image_whatsapp(phone_number: str, image_url: str, caption: str = "") -> bool:
+    """Sends an image with caption to a client phone via UltraMsg (falls back to text if no image URL)."""
+    if not (image_url or "").strip():
+        return send_custom_text_whatsapp(phone_number, caption)
+    instance_id = os.getenv("ULTRAMSG_INSTANCE_ID")
+    api_token = os.getenv("ULTRAMSG_API_TOKEN")
+    formatted_phone = normalize_phone_number(phone_number)
+    if not instance_id or not api_token or not formatted_phone:
+        return False
+    try:
+        resp = httpx.post(
+            f"https://api.ultramsg.com/{instance_id}/messages/image",
+            data={
+                "token": api_token,
+                "to": formatted_phone,
+                "image": str(image_url).strip(),
+                "caption": str(caption or "").strip(),
+            },
+            timeout=18.0,
+        )
+        resp.raise_for_status()
+        logger.info(f"Custom WhatsApp image sent to {formatted_phone}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed sending custom WhatsApp image to {formatted_phone}: {e}")
+        return False
