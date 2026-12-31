@@ -1,5 +1,26 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 09:16 — Fix root-cause PDF pe Railway (`backend/Dockerfile` cu Playwright Chromium) + upload Supabase PDF pe WhatsApp + fallback `get_quote_pdf` & update adresă pe devizul tocmai creat
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Root cause PDF pe Railway identificat din loguri live:** Railpack nu instala browser-ul Chromium pentru Playwright (`Executable doesn't exist at /root/.cache/ms-playwright/chromium-1105/chrome-linux/chrome`), motiv pentru care `generate_quote_pdf` eșua în producție. Creat `backend/Dockerfile` (`python:3.11-slim` + `pip install -r requirements.txt` + `playwright install --with-deps chromium`, cu straturi cachate pentru deploy-uri rapide).
+  - **`backend/app/services/voice_quote_service.py`:**
+    - `send_whatsapp_group_document`: încarcă PDF-ul în Supabase Storage (`app.storage.upload_file`) și trimite URL-ul HTTPS public la UltraMsg `messages/document` (identic cu `whatsapp_service.py`), cu verificare răspuns JSON și fallback curat la text dacă eșuează.
+    - `get_quote_pdf` / `check_work_order`: fallback automat la ultimul deviz creat pe grup (`active["work_order_id"]`) atunci când Iulian cere PDF-ul fără să mai repete numărul `DEV`.
+    - Locație WhatsApp sau „adaugă adresa în deviz” trimisă imediat după `created_draft`: actualizează direct devizul tocmai creat (recalculează km/transport/preț și retrimite PDF-ul), fără să creeze un deviz gol de `0.00 €`; adăugată gardă pe `ACCEPT` împotriva devizelor goale fără suprafețe.
+- **Fișiere:** `backend/Dockerfile` (nou), `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push + activare Dockerfile pe Railway)
+- **Build / Teste:** `run_prepush_audit.py` 🟢 VERDE (88 fișiere `.py`).
+
+### 2026-12-31 09:09 — Fix nume „Iulian” (pentru profil WhatsApp DavideChape), salut pe oră (Bună dimineața / ziua / seara) & TVA B2B client existent
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_assistant_skills.py`: `resolve_admin_first_name` mapează `DavideChape` / `Davide Chape` → `Iulian`; adăugat `get_time_greeting_ro()` pe ora Belgiei (`Bună dimineața` 05–11, `Bună ziua` 12–17, `Bună seara` 18–04) și eliminat complet „Salut”.
+  - `backend/app/services/voice_quote_service.py`: injectat `time_greeting` în prompt cu regulă strictă fără „Salut” și adresare exclusiv „Iulian”; păstrarea automată a `client_type='juridica'` pentru clienții B2B existenți (ex. `LOGIN RENOVATION`) fără ca valoarea implicită `"fizica"` din JSON să o suprascrie.
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste unitare `resolve_admin_first_name('DavideChape') == 'Iulian'` + `get_time_greeting_ro` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 09:00 — Toggle ON/OFF pentru grupul WhatsApp Asistent Vocal în Setări (0 hardcodare)
 - **Autor:** Antigravity
 - **Ce s-a făcut:** Adăugat câmp additiv `organizations.voice_quote_enabled` (`BOOLEAN DEFAULT TRUE`) în `main.py`, `clockin.py` și `voice_quote_service.py` (când e OFF, botul ignoră grupul fără a șterge ID-ul salvat), plus comutator vizual `ON/OFF` (`role="switch"`) în `frontend/src/pages/admin/SettingsPage.jsx` în cardul *Devize rapide WhatsApp*.

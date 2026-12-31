@@ -21,7 +21,7 @@ from app.models import (
     Team,
     LogisticSandStation,
 )
-from app.timezone import get_local_today
+from app.timezone import get_local_today, get_local_now
 
 WEEKDAYS_RO = ["Luni", "Marți", "Miercuri", "Joi", "Vineri", "Sâmbătă", "Duminică"]
 MONTHS_RO = [
@@ -30,13 +30,23 @@ MONTHS_RO = [
 ]
 
 
+def get_time_greeting_ro() -> str:
+    """Polite Romanian time-of-day greeting (Belgium local time): Bună dimineața / Bună ziua / Bună seara."""
+    hr = get_local_now().hour
+    if 5 <= hr < 12:
+        return "Bună dimineața"
+    if 12 <= hr < 18:
+        return "Bună ziua"
+    return "Bună seara"
+
+
 def resolve_admin_first_name(sender_name: Optional[str]) -> str:
-    """Returns a friendly first name for replies (e.g. 'Carabet Iulian' -> 'Iulian')."""
+    """Returns a friendly first name for replies (maps DavideChape / Carabet / Iulian -> 'Iulian')."""
     raw = (sender_name or "").strip()
     if not raw:
         return "Iulian"
     low = raw.lower()
-    if "iulian" in low or "carabet" in low:
+    if any(k in low for k in ("iulian", "carabet", "davide", "chape")):
         return "Iulian"
     # Ignore pure phone / group fallback strings
     if re.match(r"^[\d+@.\s-]+$", raw) or low in ("echipă", "echipa", "admin", "client"):
@@ -614,8 +624,9 @@ def format_work_order_status_ro(db: Session, wo: WorkOrder, admin_name: str) -> 
 
 
 def format_help_message_ro(admin_name: str) -> str:
+    greet = get_time_greeting_ro()
     return (
-        f"Salut, {admin_name}! 👋 Sunt asistentul tău *Davide Chape* din mașină — vorbește natural (vocal sau text) și mă ocup imediat:\n\n"
+        f"{greet}, {admin_name}! 👋 Sunt asistentul tău *Davide Chape* din mașină — vorbește natural (vocal sau text) și mă ocup imediat:\n\n"
         f"📝 *Devize & Comenzi rapide:*\n"
         f"• _„Vreau un deviz pentru Jean Dupont, șapă 140 cu 7, fibră, Bruxelles”_\n"
         f"• _„Client nou Andrei Chiperi”_ (scris) + vocal cu restul detaliilor\n"

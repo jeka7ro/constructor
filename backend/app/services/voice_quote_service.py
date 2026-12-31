@@ -102,20 +102,41 @@ def send_whatsapp_group_document(group_id: str, pdf_path: str, filename: str, ca
     if not inst or not tok or not group_id or not pdf_path or not os.path.exists(pdf_path):
         return False
     try:
-        with open(pdf_path, "rb") as f:
-            b64_pdf = base64.b64encode(f.read()).decode("utf-8")
+        # Upload PDF to Supabase Storage public HTTPS URL (proven UltraMsg format used in whatsapp_service.py)
+        doc_value = None
+        try:
+            from app.storage import upload_file
+            storage_name = os.path.basename(pdf_path)
+            with open(pdf_path, "rb") as f:
+                pdf_bytes = f.read()
+            doc_value = upload_file(pdf_bytes, f"pdfs/{storage_name}", "application/pdf")
+        except Exception as up_err:
+            logger.warning(f"[VoiceQuote] Supabase PDF upload fallback ({up_err}), trying base64")
+            with open(pdf_path, "rb") as f:
+                doc_value = base64.b64encode(f.read()).decode("utf-8")
+
         r = httpx.post(
             f"https://api.ultramsg.com/{inst}/messages/document",
             data={
                 "token": tok,
                 "to": group_id,
                 "filename": filename,
-                "document": b64_pdf,
+                "document": doc_value,
                 "caption": caption,
             },
             timeout=30.0,
         )
-        return r.status_code == 200
+        if r.status_code >= 400:
+            logger.error(f"[VoiceQuote] UltraMsg document HTTP {r.status_code}: {r.text[:300]}")
+            return False
+        try:
+            rj = r.json()
+            if isinstance(rj, dict) and rj.get("error"):
+                logger.error(f"[VoiceQuote] UltraMsg document error: {rj}")
+                return False
+        except Exception:
+            pass
+        return True
     except Exception as e:
         logger.error(f"[VoiceQuote] Failed sending WhatsApp group document: {e}")
         return False
@@ -803,6 +824,7 @@ def _build_extraction_prompt(
     available_teams: Optional[List[str]] = None,
     org_context: Optional[dict] = None,
     admin_name: str = "Iulian",
+    time_greeting: str = "Bună ziua",
 ) -> str:
     ctx = org_context or {}
     teams_line = (
@@ -850,16 +872,17 @@ STARE CURENTĂ: TOCMAI S-A CREAT UN DEVIZ CU PDF ȘI AȘTEAPTĂ EVENTUAL TRIMITE
 - Dacă dictează un client/deviz/comandă nouă => intent="create_quote" sau "create_order", is_new_quote=true.
 """
     return f"""Ești cel mai inteligent asistent intern de dispecerat și devize al firmei Davide Chape din Belgia (turnare șapă / chape + izolație PUR pulverizată + izolație EPS lichidă).
-Data de azi în Belgia este: {today_iso}.
+Data de azi în Belgia este: {today_iso}. Formula de salut potrivită pentru ora curentă este: „{time_greeting}”.
 Administratorul cu care vorbești se numește {admin_name} (conduce 90% din timp și îți dă comenzi vocale sau scurte mesaje text în ROMÂNĂ, uneori cu nume/străzi belgiene în FR/NL).
+IMPORTANT TON: NU folosi NICIODATĂ cuvântul „Salut”! Folosește exclusiv „{time_greeting}, {admin_name}!” când saluți, sau replici politicoase directe („Da, {admin_name}, adăugăm imediat!”, „Sigur, {admin_name}, verific imediat!”). Adresează-te MEREU cu „{admin_name}” (niciodată „DavideChape”).
 {teams_line}
 {pricing_line}
 
 Înțelege PERFECT SENSUL real al mesajului (sute de formulări naturale posibile!) și returnează STRICT JSON valid (fără markdown):
 {{
   "intent": "create_quote" | "create_order" | "edit_draft" | "accept" | "accept_order" | "accept_quote" | "send_both" | "send_whatsapp" | "send_email" | "cancel" | "check_date" | "check_week" | "check_free_teams" | "check_client" | "check_pending_quotes" | "quick_price_estimate" | "check_month_stats" | "check_sand_stations" | "check_work_order" | "get_quote_pdf" | "modify_existing_order" | "help" | "assistant_chat" | "ignore",
-  "reply_intro": "o replică caldă, scurtă, naturală în română adresată lui {admin_name} (ex: 'Da, {admin_name}, adăugăm imediat!', 'Sigur, {admin_name}, verific imediat!', 'Perfect, {admin_name}, am modificat!'), sau null",
-  "reply_text": "dacă intent='assistant_chat', răspunsul tău complet, concis și precis în română adresat lui {admin_name} folosind regulile Davide Chape de mai sus; altfel null",
+  "reply_intro": "o replică caldă, politicoasă și scurtă în română adresată lui {admin_name} (ex: '{time_greeting}, {admin_name}! Adăugăm imediat!', 'Da, {admin_name}, pregătesc imediat!', 'Sigur, {admin_name}, am actualizat!'), FĂRĂ 'Salut', sau null",
+  "reply_text": "dacă intent='assistant_chat', răspunsul tău complet, concis și politicos în română adresat lui {admin_name} (cu '{time_greeting}, {admin_name}!' dacă e un salut, FĂRĂ 'Salut'!) folosind regulile Davide Chape de mai sus; altfel null",
   "is_quote_request": true/false,
   "is_new_quote": true/false,
   "check_date": "YYYY-MM-DD (pentru check_date / check_week / check_free_teams, rezolvată relativ la {today_iso}) sau null",
@@ -967,6 +990,7 @@ def extract_quote_from_message(
     admin_name: str = "Iulian",
 ) -> Optional[dict]:
     """Extracts structured intent & quote JSON from audio bytes and/or text using Gemini Flash (with OpenAI fallback)."""
+    from app.services.voice_assistant_skills import get_time_greeting_ro
     today_iso = get_local_today().isoformat()
     prompt = _build_extraction_prompt(
         today_iso,
@@ -975,6 +999,7 @@ def extract_quote_from_message(
         available_teams=available_teams,
         org_context=org_context,
         admin_name=admin_name,
+        time_greeting=get_time_greeting_ro(),
     )
     gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
     openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
@@ -1563,6 +1588,54 @@ async def handle_voice_quote_group_message(
             send_whatsapp_group_text(group_id, preview_msg)
             return {"status": "location_attached_to_draft", "draft_id": active["id"], "address": fmt_addr}
 
+        # If a quote was JUST created (status='created_draft') -> update that WorkOrder's address directly & resend PDF!
+        if active and active["status"] == "created_draft" and active.get("work_order_id"):
+            wo_upd = db.query(WorkOrder).filter(WorkOrder.id == active["work_order_id"]).first()
+            if wo_upd:
+                wo_upd.site_address = fmt_addr
+                wo_upd.site_latitude = lat
+                wo_upd.site_longitude = lng
+                cl_upd = db.query(Client).filter(Client.id == wo_upd.client_id).first() if wo_upd.client_id else None
+                ed_upd = dict(active.get("extracted_data") or {})
+                ed_upd.update({
+                    "site_address": fmt_addr,
+                    "resolved_address": fmt_addr,
+                    "site_latitude": lat,
+                    "site_longitude": lng,
+                    "distance_km": dist_km,
+                    "gps_source_label": "Locație WhatsApp",
+                    "needs_gps_location": False,
+                })
+                summary_upd, _, prices_upd = compute_draft_pricing_and_volumes(db, org_id, ed_upd, cl_upd, dist_km)
+                if summary_upd["total_net"] > 0:
+                    wo_upd.estimated_price = str(summary_upd["total_net"])
+                wo_upd.prices = prices_upd
+                flag_modified(wo_upd, "prices")
+                db.execute(
+                    sqlt("UPDATE saas_app.voice_quote_drafts SET extracted_data = CAST(:ed AS jsonb), updated_at = NOW() WHERE id = :id"),
+                    {"ed": json.dumps(ed_upd, ensure_ascii=False), "id": active["id"]},
+                )
+                db.commit()
+                db.refresh(wo_upd)
+                pdf_upd = None
+                try:
+                    from app.services.pdf_generator import generate_quote_pdf
+                    pdf_upd = await generate_quote_pdf(wo_upd, cl_upd)
+                except Exception as pdf_e:
+                    logger.error(f"[VoiceQuote] Updated PDF failed for {wo_upd.id}: {pdf_e}")
+                qno = wo_upd.quote_number or "Devis"
+                km_s = f" ({dist_km:.0f} km)" if dist_km > 0 else ""
+                cap_upd = (
+                    f"Perfect, {admin_name}! ✅ Am actualizat adresa direct pe *{qno}* ({wo_upd.client_name}):\n"
+                    f"📍 {fmt_addr}{km_s}\n"
+                    f"💶 {summary_upd['total_net']:,.2f} € HT ({summary_upd['total_gross']:,.2f} € TTC)\n"
+                    f"🔗 https://davidechape.pontaj.app/admin/work-orders/{wo_upd.id}"
+                )
+                sent_doc = bool(pdf_upd and os.path.exists(pdf_upd) and send_whatsapp_group_document(group_id, pdf_upd, f"Devis_{qno}.pdf", cap_upd))
+                if not sent_doc:
+                    send_whatsapp_group_text(group_id, cap_upd)
+                return {"status": "location_updated_created_wo", "work_order_id": wo_upd.id, "address": fmt_addr}
+
         # No active pending draft yet -> store recent location for 15 min so next voice note uses it automatically!
         loc_payload = {
             "resolved_address": fmt_addr,
@@ -1719,6 +1792,8 @@ async def handle_voice_quote_group_message(
 
         if ai_intent == "check_work_order":
             wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number"), extracted.get("client_name"))
+            if not wo_found and active and active.get("work_order_id"):
+                wo_found = db.query(WorkOrder).filter(WorkOrder.id == active["work_order_id"]).first()
             if not wo_found:
                 send_whatsapp_group_text(group_id, f"{admin_name}, nu am găsit lucrarea cerută — spune-mi numărul *DEV* sau numele clientului.")
                 return {"status": "work_order_not_found"}
@@ -1727,6 +1802,20 @@ async def handle_voice_quote_group_message(
 
         if ai_intent == "get_quote_pdf":
             wo_found = find_work_order_by_ref(db, org_id, extracted.get("quote_number"), extracted.get("client_name"))
+            if not wo_found and active and active.get("work_order_id"):
+                wo_found = db.query(WorkOrder).filter(WorkOrder.id == active["work_order_id"]).first()
+            if not wo_found:
+                # Fallback: most recently created quote in this WhatsApp group (last 24h)
+                row_last = db.execute(
+                    sqlt(
+                        "SELECT work_order_id FROM saas_app.voice_quote_drafts "
+                        "WHERE group_id = :gid AND work_order_id IS NOT NULL "
+                        "ORDER BY updated_at DESC LIMIT 1"
+                    ),
+                    {"gid": group_id},
+                ).fetchone()
+                if row_last and row_last.work_order_id:
+                    wo_found = db.query(WorkOrder).filter(WorkOrder.id == row_last.work_order_id).first()
             if not wo_found:
                 send_whatsapp_group_text(group_id, f"{admin_name}, nu am găsit devizul cerut ca să-ți trimit PDF-ul.")
                 return {"status": "pdf_work_order_not_found"}
@@ -1736,16 +1825,17 @@ async def handle_voice_quote_group_message(
                 pdf_p = await generate_quote_pdf(wo_found, cl_found)
                 if pdf_p and os.path.exists(pdf_p):
                     qno = wo_found.quote_number or "Devis"
-                    send_whatsapp_group_document(
+                    sent_ok = send_whatsapp_group_document(
                         group_id,
                         pdf_p,
                         f"Devis_{qno}.pdf",
                         f"Sigur, {admin_name}! Uite PDF-ul oficial pentru *{qno}* ({wo_found.client_name or 'Client'}).\n🔗 https://davidechape.pontaj.app/admin/work-orders/{wo_found.id}",
                     )
-                    return {"status": "sent_existing_pdf", "work_order_id": wo_found.id}
+                    if sent_ok:
+                        return {"status": "sent_existing_pdf", "work_order_id": wo_found.id}
             except Exception as pdf_e:
                 logger.error(f"[VoiceQuote] On-demand PDF failed: {pdf_e}")
-            send_whatsapp_group_text(group_id, f"⚠️ {admin_name}, nu am putut genera PDF-ul pentru {wo_found.quote_number or wo_found.id}.")
+            send_whatsapp_group_text(group_id, f"⚠️ {admin_name}, nu am putut genera sau trimite PDF-ul pentru {wo_found.quote_number or wo_found.id}.")
             return {"status": "pdf_error"}
 
         if ai_intent == "modify_existing_order":
@@ -1862,6 +1952,16 @@ async def handle_voice_quote_group_message(
             return {"status": "ignored", "reason": "no_pending_draft_to_accept"}
 
         ddata = active["extracted_data"]
+        has_any_work = bool(
+            any(float(s.get("surface") or 0) > 0 for s in (ddata.get("surfaces") or []))
+            or any(float(i.get("surface") or 0) > 0 for i in (ddata.get("isolations") or []))
+        )
+        if not has_any_work:
+            send_whatsapp_group_text(
+                group_id,
+                f"⚠️ {admin_name}, ciorna nu are încă suprafețe de Chape sau Izolație — spune-mi întâi suprafața și grosimea (sau *ANULEAZĂ*).",
+            )
+            return {"status": "empty_draft_blocked"}
         matched_client, _ = match_existing_client(db, org_id, ddata)
         c_name = ((matched_client.name if matched_client else None) or ddata.get("client_name") or "Client").strip()
         c_email = (ddata.get("client_email") or (matched_client.email if matched_client else None) or None)
@@ -2009,9 +2109,10 @@ async def handle_voice_quote_group_message(
             f"• *TRIMITE WHATSAPP* — doar WhatsApp\n"
             f"• *TRIMITE EMAIL* — doar Email"
         )
+        sent_pdf_ok = False
         if pdf_path and os.path.exists(pdf_path):
-            send_whatsapp_group_document(group_id, pdf_path, f"Devis_{wo.quote_number}.pdf", caption)
-        else:
+            sent_pdf_ok = send_whatsapp_group_document(group_id, pdf_path, f"Devis_{wo.quote_number}.pdf", caption)
+        if not sent_pdf_ok:
             send_whatsapp_group_text(group_id, caption)
 
         return {
@@ -2105,6 +2206,71 @@ async def handle_voice_quote_group_message(
         or any(float(i.get("surface") or 0) > 0 for i in (extracted.get("isolations") or []))
     )
 
+    # If a quote was JUST created (created_draft) and admin says ONLY "adaugă adresa..." (no new client, no new surfaces),
+    # update that just-created WorkOrder directly instead of creating an empty 0 EUR draft!
+    if (
+        active
+        and active["status"] == "created_draft"
+        and active.get("work_order_id")
+        and not incoming_client_name
+        and not incoming_has_items
+        and (extracted.get("use_current_location") or (extracted.get("site_address") and str(extracted.get("site_address")).strip()))
+    ):
+        wo_upd = db.query(WorkOrder).filter(WorkOrder.id == active["work_order_id"]).first()
+        if wo_upd:
+            cl_upd = db.query(Client).filter(Client.id == wo_upd.client_id).first() if wo_upd.client_id else None
+            fmt_addr, lat, lng, dist_km = None, None, None, 0.0
+            if extracted.get("site_address") and str(extracted.get("site_address")).strip():
+                fmt_addr, lat, lng, dist_km = geocode_and_distance(db, org_id, extracted.get("site_address"))
+            else:
+                gps_loc = resolve_current_gps_location(db, org_id, group_id)
+                if gps_loc:
+                    fmt_addr = gps_loc.get("address")
+                    lat, lng = gps_loc["lat"], gps_loc["lng"]
+                    dist_km = float(gps_loc.get("distance_km") or 0.0)
+                    if not fmt_addr:
+                        fmt_addr, lat, lng, dist_km = reverse_geocode_and_distance(db, org_id, lat, lng)
+            if not fmt_addr:
+                send_whatsapp_group_text(
+                    group_id,
+                    f"Da, {admin_name}! Trimite acum locația din WhatsApp (*📎 → Locație → Locația actuală*) și o adaug direct pe *{wo_upd.quote_number}* ({wo_upd.client_name})!",
+                )
+                return {"status": "waiting_location_for_created_wo", "work_order_id": wo_upd.id}
+            wo_upd.site_address = fmt_addr
+            wo_upd.site_latitude = lat
+            wo_upd.site_longitude = lng
+            ed_upd = dict(active.get("extracted_data") or {})
+            ed_upd.update({"site_address": fmt_addr, "resolved_address": fmt_addr, "site_latitude": lat, "site_longitude": lng, "distance_km": dist_km})
+            summary_upd, _, prices_upd = compute_draft_pricing_and_volumes(db, org_id, ed_upd, cl_upd, dist_km)
+            if summary_upd["total_net"] > 0:
+                wo_upd.estimated_price = str(summary_upd["total_net"])
+            wo_upd.prices = prices_upd
+            flag_modified(wo_upd, "prices")
+            db.execute(
+                sqlt("UPDATE saas_app.voice_quote_drafts SET extracted_data = CAST(:ed AS jsonb), updated_at = NOW() WHERE id = :id"),
+                {"ed": json.dumps(ed_upd, ensure_ascii=False), "id": active["id"]},
+            )
+            db.commit()
+            db.refresh(wo_upd)
+            pdf_upd = None
+            try:
+                from app.services.pdf_generator import generate_quote_pdf
+                pdf_upd = await generate_quote_pdf(wo_upd, cl_upd)
+            except Exception as pdf_e:
+                logger.error(f"[VoiceQuote] Updated PDF failed for {wo_upd.id}: {pdf_e}")
+            qno = wo_upd.quote_number or "Devis"
+            km_s = f" ({dist_km:.0f} km)" if dist_km > 0 else ""
+            cap_upd = (
+                f"Gata, {admin_name}! ✅ Am adăugat adresa pe *{qno}* ({wo_upd.client_name}):\n"
+                f"📍 {fmt_addr}{km_s}\n"
+                f"💶 {summary_upd['total_net']:,.2f} € HT ({summary_upd['total_gross']:,.2f} € TTC)\n"
+                f"🔗 https://davidechape.pontaj.app/admin/work-orders/{wo_upd.id}"
+            )
+            sent_doc = bool(pdf_upd and os.path.exists(pdf_upd) and send_whatsapp_group_document(group_id, pdf_upd, f"Devis_{qno}.pdf", cap_upd))
+            if not sent_doc:
+                send_whatsapp_group_text(group_id, cap_upd)
+            return {"status": "address_updated_created_wo", "work_order_id": wo_upd.id}
+
     # Deterministic check: if admin typed "client nou ..." explicitly, always set force_new_client=True
     if body and re.search(r"\b(client\s+nou|clent\s+nou|nouveau\s+client|new\s+client)\b", _norm_cmd(body)):
         extracted["force_new_client"] = True
@@ -2175,7 +2341,9 @@ async def handle_voice_quote_group_message(
 
     matched_client, client_match_meta = match_existing_client(db, org_id, merged)
     if matched_client:
-        if not merged.get("client_type") and matched_client.client_type:
+        if matched_client.client_type in ("juridica", "pj") or (matched_client.cui and len(str(matched_client.cui).strip()) >= 6):
+            merged["client_type"] = "juridica"
+        elif not merged.get("client_type") and matched_client.client_type:
             merged["client_type"] = matched_client.client_type
         if not merged.get("client_language") and matched_client.preferred_language:
             merged["client_language"] = matched_client.preferred_language
