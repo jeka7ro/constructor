@@ -567,16 +567,40 @@ def find_work_order_by_ref(
     quote_number: Optional[str] = None,
     client_query: Optional[str] = None,
 ) -> Optional[WorkOrder]:
-    """Finds the most relevant active WorkOrder by DEV number or fuzzy client name."""
+    """
+    Finds the most relevant active WorkOrder by DEV number (handles '006', '6', 'DEV006',
+    'DEV-0006', 'DEV2027-0006') or fuzzy client name.
+    """
     if quote_number:
-        qclean = re.sub(r"\s+", "", str(quote_number)).upper()
-        wo = db.query(WorkOrder).filter(
-            WorkOrder.organization_id == org_id,
-            WorkOrder.quote_number.ilike(f"%{qclean}%"),
-            WorkOrder.status != "deleted",
-        ).order_by(WorkOrder.created_at.desc()).first()
-        if wo:
-            return wo
+        qclean = re.sub(r"[^A-Z0-9-]", "", str(quote_number).upper())
+        if qclean:
+            wo = db.query(WorkOrder).filter(
+                WorkOrder.organization_id == org_id,
+                WorkOrder.quote_number.ilike(f"%{qclean}%"),
+                WorkOrder.status != "deleted",
+            ).order_by(WorkOrder.created_at.desc()).first()
+            if wo:
+                return wo
+        # Trailing-sequence match: "DEV006" / "006" / "6" -> "%-0006" (matches DEV2027-0006!)
+        m_num = re.search(r"(\d{1,5})$", qclean or str(quote_number))
+        if m_num:
+            num_int = int(m_num.group(1))
+            if num_int > 0:
+                padded = f"{num_int:04d}"
+                wo = db.query(WorkOrder).filter(
+                    WorkOrder.organization_id == org_id,
+                    WorkOrder.quote_number.ilike(f"%-{padded}"),
+                    WorkOrder.status != "deleted",
+                ).order_by(WorkOrder.created_at.desc()).first()
+                if wo:
+                    return wo
+                wo = db.query(WorkOrder).filter(
+                    WorkOrder.organization_id == org_id,
+                    WorkOrder.quote_number.ilike(f"%{padded}"),
+                    WorkOrder.status != "deleted",
+                ).order_by(WorkOrder.created_at.desc()).first()
+                if wo:
+                    return wo
 
     if client_query:
         from app.services.voice_quote_service import match_existing_client

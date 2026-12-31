@@ -1,5 +1,14 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 09:32 — Memorie conversațională activă (ultimul deviz + ultimele 6 replici) + căutare flexibilă număr DEV (`006` / `DEV006` / `6` → `DEV2027-0006`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/voice_assistant_skills.py`: `find_work_order_by_ref` potrivește acum orice formă pronunțată vocal (`006`, `6`, `DEV006`, `DEV-0006`, `DEV2027-0006`) pe sufixul `-0006` al `quote_number`.
+  - `backend/app/services/voice_quote_service.py`: adăugată memorie conversațională de scurtă durată per grup (`chat_memory` pe 30 min: ultimul deviz/client discutat + ultimele 6 replici injectate în prompt-ul AI), citire nativă **Reply/Quote WhatsApp** (`raw_data.quotedMsg` cu extragere directă `DEV2027-XXXX`), gardă ca *„Mută pe data de 2.01 devizul ăsta”* să intre direct pe `modify_existing_order` (niciodată pe o ciornă goală `Client necunoscut`), și fallback automat în `modify_existing_order`, `check_work_order` și `get_quote_pdf`. Afișează explicit `🔕 Modificare internă — NU se trimite niciun email/WhatsApp clientului`.
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste DB read-only (`006`, `6`, `DEV006`, `DEV-0006`, `DEV2027-0006` -> `DEV2027-0006`) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 09:16 — Fix root-cause PDF pe Railway (`backend/Dockerfile` cu Playwright Chromium) + upload Supabase PDF pe WhatsApp + fallback `get_quote_pdf` & update adresă pe devizul tocmai creat
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
