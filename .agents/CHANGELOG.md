@@ -1,5 +1,16 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 11:05 — Wizard ghidat `➕ Deviz nou` pe Telegram (Client nou/existent → GPS 1-tap / Adresă → Chape/PUR/EPS → m² & cm → Preview + PDF) + fix HTML `/start` + buton `Săptămâna viitoare`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `backend/app/services/telegram_assistant_service.py`:
+    - Adăugat butonul hero **`➕ Deviz nou`** (și comanda `/nou`) în meniul Telegram + butonul **`📆 Săptămâna viitoare`**.
+    - Implementat wizard-ul complet `_handle_telegram_wizard`: (1) `[🆕 Client nou]` / `[👤 Client existent]` (cu top 6 clienți ca butoane 1-tap + căutare vocală/text), (2) Adresă cu buton nativ Telegram **`📍 Trimite locația mea actuală`** (`request_location: true`) sau adresă scrisă/vocală, (3) Prestație (`Chape`, `PUR`, `EPS`, `Chape+PUR`, `Chape+EPS`), (4) Suprafață & grosime (`140 cu 7`, vocal sau butoane rapide `= aceeași suprafață · 6/8/10/12 cm` pentru izolație), (5) Preview complet HT/TTC cu butoane 1-tap (`În Așteptare`, `Planning`, `Badea/Petrea/Vasea/Vitiok`, `Trimite WA+Email`).
+    - Reparat dublu-escaping HTML (`already_html=True`) pe `/start`, `/menu`, `/id`.
+- **Fișiere:** `backend/app/services/telegram_assistant_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Teste unitare wizard (`_parse_dims_fast`, meniuri, tastaturi) PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 10:44 — Integrare completă Assistant Vocal & Dispatch Telegram (vocale, poze, contacte, GPS, PDF direct, butoane 1-tap Inline, zero hardcodare)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
