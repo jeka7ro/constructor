@@ -3,7 +3,7 @@
 ### 2026-12-31 09:16 — Fix root-cause PDF pe Railway (`backend/Dockerfile` cu Playwright Chromium) + upload Supabase PDF pe WhatsApp + fallback `get_quote_pdf` & update adresă pe devizul tocmai creat
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
-  - **Root cause PDF pe Railway identificat din loguri live:** Railpack nu instala browser-ul Chromium pentru Playwright (`Executable doesn't exist at /root/.cache/ms-playwright/chromium-1105/chrome-linux/chrome`), motiv pentru care `generate_quote_pdf` eșua în producție. Creat `backend/Dockerfile` (`python:3.11-slim` + `pip install -r requirements.txt` + `playwright install --with-deps chromium`, cu straturi cachate pentru deploy-uri rapide).
+  - **Root cause PDF pe Railway identificat din loguri live:** Railpack nu instala browser-ul Chromium pentru Playwright (`Executable doesn't exist at /root/.cache/ms-playwright/chromium-1105/chrome-linux/chrome`), motiv pentru care `generate_quote_pdf` eșua în producție. Creat `backend/Dockerfile` (`python:3.11-slim-bookworm` + `pip install -r requirements.txt` + `playwright install --with-deps chromium`, cu straturi cachate pentru deploy-uri rapide).
   - **`backend/app/services/voice_quote_service.py`:**
     - `send_whatsapp_group_document`: încarcă PDF-ul în Supabase Storage (`app.storage.upload_file`) și trimite URL-ul HTTPS public la UltraMsg `messages/document` (identic cu `whatsapp_service.py`), cu verificare răspuns JSON și fallback curat la text dacă eșuează.
     - `get_quote_pdf` / `check_work_order`: fallback automat la ultimul deviz creat pe grup (`active["work_order_id"]`) atunci când Iulian cere PDF-ul fără să mai repete numărul `DEV`.
