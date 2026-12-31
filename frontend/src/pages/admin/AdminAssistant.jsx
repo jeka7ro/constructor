@@ -36,7 +36,11 @@ import {
     Eye,
     Smartphone,
     Maximize2,
+    Minimize2,
     Paperclip,
+    Car,
+    Keyboard,
+    ChevronLeft,
 } from 'lucide-react'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
@@ -274,9 +278,34 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         !compact &&
         (searchParams.get('speak') === '1' ||
             searchParams.get('car') === '1')
-    const [carGreetingPending, setCarGreetingPending] = useState(false)
-    const carGreetingPlayedRef = useRef(false)
-    const pendingGreetingUrlRef = useRef('')
+    const [carMode, setCarMode] = useState(() => isSpeakLaunch)
+    const [isFullScreen, setIsFullScreen] = useState(false)
+    const [carKeyboardOpen, setCarKeyboardOpen] = useState(false)
+
+    const toggleFullScreen = useCallback(() => {
+        setIsFullScreen((prev) => {
+            const next = !prev
+            try {
+                if (next && document.documentElement?.requestFullscreen) {
+                    document.documentElement.requestFullscreen().catch(() => {})
+                } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+                    document.exitFullscreen().catch(() => {})
+                }
+            } catch {}
+            return next
+        })
+    }, [])
+
+    useEffect(() => {
+        const onFsChange = () => {
+            if (!document.fullscreenElement) {
+                // Keep overlay controllable independently; only sync if user pressed Esc
+                setIsFullScreen(false)
+            }
+        }
+        document.addEventListener('fullscreenchange', onFsChange)
+        return () => document.removeEventListener('fullscreenchange', onFsChange)
+    }, [])
 
     // Multi-conversation threads state (ChatGPT style)
     const [threads, setThreads] = useState([])
@@ -310,6 +339,129 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
     const [loadingDocId, setLoadingDocId] = useState(null)
     const [copiedMsgId, setCopiedMsgId] = useState(null)
 
+    // Inline Quick-Quote Wizard (Client existent / Client nou -> Adresă/GPS -> Chape/PUR/EPS)
+    const [quoteWizardMode, setQuoteWizardMode] = useState(null) // null | 'existing' | 'new'
+    const [clientsList, setClientsList] = useState([])
+    const [clientsLoading, setClientsLoading] = useState(false)
+    const [clientSearch, setClientSearch] = useState('')
+    const [qwClientId, setQwClientId] = useState('')
+    const [qwClientName, setQwClientName] = useState('')
+    const [qwClientPhone, setQwClientPhone] = useState('')
+    const [qwClientEmail, setQwClientEmail] = useState('')
+    const [qwAddress, setQwAddress] = useState('')
+    const [qwCoords, setQwCoords] = useState(null)
+    const [qwGpsLoading, setQwGpsLoading] = useState(false)
+    const [qwHasChape, setQwHasChape] = useState(true)
+    const [qwChapeM2, setQwChapeM2] = useState('')
+    const [qwChapeCm, setQwChapeCm] = useState('8')
+    const [qwChapeMesh, setQwChapeMesh] = useState(false)
+    const [qwChapeFoil, setQwChapeFoil] = useState(false)
+    const [qwHasPur, setQwHasPur] = useState(false)
+    const [qwPurM2, setQwPurM2] = useState('')
+    const [qwPurCm, setQwPurCm] = useState('8')
+    const [qwHasEps, setQwHasEps] = useState(false)
+    const [qwEpsM2, setQwEpsM2] = useState('')
+    const [qwEpsCm, setQwEpsCm] = useState('8')
+    const [qwDate, setQwDate] = useState('')
+
+    const openQuoteWizard = useCallback(async (mode) => {
+        setQuoteWizardMode(mode)
+        if (mode === 'existing' && clientsList.length === 0 && !clientsLoading) {
+            try {
+                setClientsLoading(true)
+                const res = await api.get('/admin/clients')
+                const arr = Array.isArray(res?.data) ? res.data : (res?.data?.items || [])
+                setClientsList(arr)
+            } catch {} finally {
+                setClientsLoading(false)
+            }
+        }
+    }, [clientsList.length, clientsLoading])
+
+    const handleQwGrabGps = () => {
+        if (qwGpsLoading) return
+        if (!navigator.geolocation) {
+            showToast(t('assistant.gps_unsupported', 'La géolocalisation n’est pas disponible sur cet appareil'), 'error')
+            return
+        }
+        setQwGpsLoading(true)
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                setQwGpsLoading(false)
+                setQwCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude })
+                setQwAddress('')
+            },
+            () => {
+                setQwGpsLoading(false)
+                showToast(t('assistant.gps_denied', 'Autorisez la localisation GPS dans le navigateur'), 'error')
+            },
+            { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
+        )
+    }
+
+    const handleSubmitQuoteWizard = (e) => {
+        e?.preventDefault()
+        const parts = []
+        if (quoteWizardMode === 'new') {
+            if (!qwClientName.trim()) {
+                showToast(t('assistant.qw_need_client', 'Introdu numele clientului'), 'error')
+                return
+            }
+            parts.push(`Fă un deviz nou pentru client nou ${qwClientName.trim()}`)
+            if (qwClientPhone.trim()) parts.push(`telefon ${qwClientPhone.trim()}`)
+            if (qwClientEmail.trim()) parts.push(`email ${qwClientEmail.trim()}`)
+        } else {
+            if (!qwClientName.trim()) {
+                showToast(t('assistant.qw_pick_client', 'Alege un client existent din listă'), 'error')
+                return
+            }
+            parts.push(`Fă un deviz nou pentru clientul ${qwClientName.trim()}`)
+        }
+
+        const workBits = []
+        if (qwHasChape && parseFloat(qwChapeM2) > 0) {
+            const opts = []
+            if (qwChapeMesh) opts.push('plasă')
+            if (qwChapeFoil) opts.push('folie')
+            workBits.push(`Chape ${qwChapeM2} m² grosime ${qwChapeCm || 8} cm${opts.length ? ` cu ${opts.join(' și ')}` : ''}`)
+        }
+        if (qwHasPur && parseFloat(qwPurM2) > 0) {
+            workBits.push(`izolație PUR ${qwPurM2} m² grosime ${qwPurCm || 8} cm`)
+        }
+        if (qwHasEps && parseFloat(qwEpsM2) > 0) {
+            workBits.push(`izolație EPS ${qwEpsM2} m² grosime ${qwEpsCm || 8} cm`)
+        }
+        if (workBits.length === 0) {
+            showToast(t('assistant.qw_need_surface', 'Introdu cel puțin o suprafață (m²)'), 'error')
+            return
+        }
+        parts.push(workBits.join(', '))
+        if (qwAddress.trim()) {
+            parts.push(`adresa șantierului ${qwAddress.trim()}`)
+        } else if (qwCoords) {
+            parts.push('adresa unde mă aflu acum (GPS)')
+        }
+        if (qwDate) {
+            parts.push(`data ${qwDate}`)
+        }
+
+        const promptText = parts.join(', ') + '.'
+        const usedCoords = !qwAddress.trim() ? qwCoords : null
+        setQuoteWizardMode(null)
+        setClientSearch('')
+        setQwClientId('')
+        setQwClientName('')
+        setQwClientPhone('')
+        setQwClientEmail('')
+        setQwAddress('')
+        setQwCoords(null)
+        setQwChapeM2('')
+        setQwPurM2('')
+        setQwEpsM2('')
+        setQwDate('')
+        sendPayload({ textVal: promptText, coords: usedCoords })
+    }
+
     const handleCopyMessage = useCallback(
         (msg) => {
             const txt = String(msg?.content || '').trim()
@@ -324,19 +476,34 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         [showToast, t]
     )
 
-    // Voice TTS (Hands-free Auto-read Mode — active by default unless user switches OFF)
+    // Voice TTS (Hands-free Auto-read Mode — OFF by default; persisted in localStorage + PostgreSQL per admin across all devices)
     const [autoSpeak, setAutoSpeak] = useState(() => {
         try {
             const saved = localStorage.getItem('assistant_auto_speak')
             if (saved === '1') return true
             if (saved === '0') return false
         } catch {}
-        return true
+        return false
     })
     const autoSpeakRef = useRef(autoSpeak)
+    const userToggledAutoSpeakRef = useRef(false)
+    const [prefsLoaded, setPrefsLoaded] = useState(false)
+    const carGreetingPlayedRef = useRef(false)
     useEffect(() => {
         autoSpeakRef.current = autoSpeak
     }, [autoSpeak])
+    useEffect(() => {
+        const onSynced = (e) => {
+            if (userToggledAutoSpeakRef.current) return
+            const val = e?.detail?.assistant_auto_speak
+            if (typeof val === 'boolean') {
+                autoSpeakRef.current = val
+                setAutoSpeak(val)
+            }
+        }
+        window.addEventListener('assistant-prefs-synced', onSynced)
+        return () => window.removeEventListener('assistant-prefs-synced', onSynced)
+    }, [])
     const [speakingMsgId, setSpeakingMsgId] = useState(null)
     const [loadingTtsId, setLoadingTtsId] = useState(null)
     const audioPlayerRef = useRef(null)
@@ -374,10 +541,24 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                     setActiveThreadId(null)
                     setMessages([])
                     setSidebarOpenMobile(false)
-                    if (isSpeakLaunch) setAutoSpeak(true)
                 } else {
                     setActiveThreadId(res.data.active_thread_id || null)
                     setMessages(Array.isArray(res.data.messages) ? res.data.messages : [])
+                }
+                const serverPrefs = res.data.preferences || {}
+                if (!userToggledAutoSpeakRef.current && typeof serverPrefs.assistant_auto_speak === 'boolean') {
+                    autoSpeakRef.current = serverPrefs.assistant_auto_speak
+                    setAutoSpeak(serverPrefs.assistant_auto_speak)
+                    try {
+                        localStorage.setItem('assistant_auto_speak', serverPrefs.assistant_auto_speak ? '1' : '0')
+                    } catch {}
+                }
+                if (serverPrefs.ui_language && i18n.language !== serverPrefs.ui_language) {
+                    try {
+                        localStorage.setItem('user_ui_language', serverPrefs.ui_language)
+                        localStorage.setItem('language', serverPrefs.ui_language)
+                    } catch {}
+                    i18n.changeLanguage(serverPrefs.ui_language)
                 }
                 if (res.data.active_model_label) setActiveModelLabel(res.data.active_model_label)
                 if (res.data.active_model) setActiveModelId(res.data.active_model)
@@ -388,16 +569,17 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         } catch (err) {
             console.error('Failed loading assistant threads:', err)
         } finally {
+            setPrefsLoaded(true)
             setLoadingInit(false)
             setTimeout(() => scrollToBottom(false), 60)
         }
-    }, [scrollToBottom, isNewLaunch, isSpeakLaunch])
+    }, [scrollToBottom, isNewLaunch, i18n])
 
     useEffect(() => {
         loadInitial()
     }, [loadInitial])
 
-    // iPhone Action Button / Hands-Free Car Mode greeting: "Salut [User Name], cu ce pot să te ajut astăzi?"
+    // iPhone Action Button / Car Mode spoken greeting: plays ONCE on `?new=1&speak=1` ONLY AFTER DB prefs load AND ONLY when Auto-read is explicitly ON
     const buildSpokenGreetingText = useCallback(
         (nameVal) => {
             const first = String(nameVal || adminName || '').trim()
@@ -430,21 +612,27 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
     )
 
     useEffect(() => {
-        if (!isSpeakLaunch || loadingInit || carGreetingPlayedRef.current) return
+        if (!isSpeakLaunch || !prefsLoaded || loadingInit || carGreetingPlayedRef.current) return
         carGreetingPlayedRef.current = true
+        // Strict gate: NEVER call TTS or speak if Auto-read is OFF
+        if (!autoSpeak || !autoSpeakRef.current) return
+
         const greetText = buildSpokenGreetingText(adminName)
         const baseL = (i18n.language || 'ro').slice(0, 2).toLowerCase()
-
         let cancelled = false
+
         api.post(
             '/admin/assistant/tts',
             { text: greetText, lang: baseL },
             { responseType: 'blob', timeout: 20000 }
         )
             .then(async (res) => {
-                if (cancelled || res.status !== 200 || !res.data || res.data.size <= 400) return
+                if (cancelled || !autoSpeakRef.current || res.status !== 200 || !res.data || res.data.size <= 400) return
                 const url = URL.createObjectURL(res.data)
-                pendingGreetingUrlRef.current = url
+                if (audioBlobUrlRef.current) {
+                    URL.revokeObjectURL(audioBlobUrlRef.current)
+                }
+                audioBlobUrlRef.current = url
                 if (!audioPlayerRef.current) {
                     audioPlayerRef.current = new Audio()
                     audioPlayerRef.current.playsInline = true
@@ -455,17 +643,22 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                     p.onended = null
                     p.onerror = null
                     p.removeAttribute('src')
+                    if (audioBlobUrlRef.current === url) {
+                        URL.revokeObjectURL(url)
+                        audioBlobUrlRef.current = ''
+                    }
                 }
-                p.onerror = null
+                p.onerror = () => {
+                    setSpeakingMsgId(null)
+                    p.onerror = null
+                }
                 p.src = url
                 try {
                     setSpeakingMsgId('car-greeting')
                     await p.play()
-                    setCarGreetingPending(false)
                 } catch {
-                    // iOS Safari blocks unmuted autoplay before first tap -> keep preloaded audio ready for instant 1-tap play + mic!
+                    // iOS Safari may block autoplay prior to first tap; user can tap mic directly without interference
                     setSpeakingMsgId(null)
-                    setCarGreetingPending(true)
                 }
             })
             .catch(() => {})
@@ -473,42 +666,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         return () => {
             cancelled = true
         }
-    }, [isSpeakLaunch, loadingInit, adminName, i18n.language, buildSpokenGreetingText])
-
-    const handleCarTapSpeakAndListen = async () => {
-        setCarGreetingPending(false)
-        unlockAudioForIOS()
-        const preUrl = pendingGreetingUrlRef.current
-        if (preUrl) {
-            try {
-                if (!audioPlayerRef.current) {
-                    audioPlayerRef.current = new Audio()
-                    audioPlayerRef.current.playsInline = true
-                }
-                const p = audioPlayerRef.current
-                p.onended = () => {
-                    setSpeakingMsgId(null)
-                    p.onended = null
-                    p.onerror = null
-                    p.removeAttribute('src')
-                    pendingGreetingUrlRef.current = ''
-                    // Automatically open microphone right after the spoken greeting finishes!
-                    if (!isRecording) handleToggleRecording()
-                }
-                p.onerror = () => {
-                    setSpeakingMsgId(null)
-                    if (!isRecording) handleToggleRecording()
-                }
-                p.src = preUrl
-                setSpeakingMsgId('car-greeting')
-                await p.play()
-                return
-            } catch {
-                setSpeakingMsgId(null)
-            }
-        }
-        handleToggleRecording()
-    }
+    }, [isSpeakLaunch, prefsLoaded, loadingInit, autoSpeak, adminName, i18n.language, buildSpokenGreetingText])
 
     const handleCopyPhoneShortcutLink = () => {
         const shortcutUrl = `${window.location.origin}/admin/assistant?new=1&speak=1`
@@ -654,19 +812,19 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
     }, [speakingMsgId, loadingTtsId, stopSpeaking, i18n.language, speakWithBrowserFallback])
 
     const toggleAutoSpeak = () => {
-        setAutoSpeak((prev) => {
-            const next = !prev
-            autoSpeakRef.current = next
-            try {
-                localStorage.setItem('assistant_auto_speak', next ? '1' : '0')
-            } catch {}
-            if (next) {
-                unlockAudioForIOS()
-            } else {
-                stopSpeaking()
-            }
-            return next
-        })
+        userToggledAutoSpeakRef.current = true
+        const next = !autoSpeakRef.current
+        autoSpeakRef.current = next
+        setAutoSpeak(next)
+        try {
+            localStorage.setItem('assistant_auto_speak', next ? '1' : '0')
+        } catch {}
+        api.put('/admin/assistant/preferences', { assistant_auto_speak: next }).catch(() => {})
+        if (next) {
+            unlockAudioForIOS()
+        } else {
+            stopSpeaking()
+        }
     }
 
     useEffect(() => {
@@ -1115,6 +1273,321 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         },
     ]
 
+    const filteredQwClients = clientsList
+        .filter((c) => {
+            const q = clientSearch.trim().toLowerCase()
+            if (!q) return true
+            return (
+                String(c.name || '').toLowerCase().includes(q) ||
+                String(c.phone || '').toLowerCase().includes(q) ||
+                String(c.email || '').toLowerCase().includes(q)
+            )
+        })
+        .slice(0, 8)
+
+    const renderInlineQuoteWizard = () => (
+        <form
+            onSubmit={handleSubmitQuoteWizard}
+            className="w-full max-w-xl mx-auto rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.09] dark:border-white/[0.12] shadow-sm p-3.5 sm:p-4 space-y-3 text-left"
+        >
+            <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#F2F2F4] dark:bg-[#262629]">
+                    <button
+                        type="button"
+                        onClick={() => openQuoteWizard('existing')}
+                        style={
+                            quoteWizardMode === 'existing'
+                                ? { backgroundColor: 'var(--tenant-bg, #18181B)', color: 'var(--tenant-accent-fg, #FFFFFF)' }
+                                : undefined
+                        }
+                        className={`h-8 px-3 rounded-lg text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation ${
+                            quoteWizardMode === 'existing' ? 'shadow-2xs' : 'text-[#48484A] dark:text-[#AEAEB2]'
+                        }`}
+                    >
+                        {t('assistant.qw_existing_client', 'Client existant')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setQuoteWizardMode('new')
+                            setQwClientId('')
+                            setQwClientName('')
+                        }}
+                        style={
+                            quoteWizardMode === 'new'
+                                ? { backgroundColor: 'var(--tenant-bg, #18181B)', color: 'var(--tenant-accent-fg, #FFFFFF)' }
+                                : undefined
+                        }
+                        className={`h-8 px-3 rounded-lg text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation ${
+                            quoteWizardMode === 'new' ? 'shadow-2xs' : 'text-[#48484A] dark:text-[#AEAEB2]'
+                        }`}
+                    >
+                        {t('assistant.qw_new_client', 'Nouveau client')}
+                    </button>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => setQuoteWizardMode(null)}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#636366] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                    <X className="w-4 h-4" />
+                </button>
+            </div>
+
+            {quoteWizardMode === 'existing' ? (
+                <div className="space-y-1.5">
+                    <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#8E8E93] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            type="text"
+                            value={clientSearch}
+                            onChange={(e) => {
+                                setClientSearch(e.target.value)
+                                if (qwClientId) {
+                                    setQwClientId('')
+                                    setQwClientName('')
+                                }
+                            }}
+                            placeholder={t('assistant.qw_search_client', 'Rechercher un client par nom, téléphone...')}
+                            className="w-full h-10 pl-8.5 pr-3 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] text-[14px] text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none focus:border-[color:var(--tenant-bg)]"
+                        />
+                    </div>
+                    {qwClientName && (
+                        <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[13px] font-bold text-emerald-700 dark:text-emerald-300">
+                            <span className="truncate">✓ {qwClientName}</span>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setQwClientId('')
+                                    setQwClientName('')
+                                }}
+                                className="text-xs underline ml-2 shrink-0 cursor-pointer"
+                            >
+                                {t('common.change', 'Schimbă')}
+                            </button>
+                        </div>
+                    )}
+                    {!qwClientName && (
+                        <div className="max-h-36 overflow-y-auto rounded-xl border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                            {clientsLoading ? (
+                                <div className="p-3 text-center text-[12px] text-[#8E8E93]">
+                                    <Loader2 className="w-4 h-4 animate-spin inline mr-1" />
+                                    {t('common.loading', 'Chargement...')}
+                                </div>
+                            ) : filteredQwClients.length === 0 ? (
+                                <div className="p-3 text-center text-[12px] text-[#8E8E93]">
+                                    {t('common.no_results', 'Aucun résultat')}
+                                </div>
+                            ) : (
+                                filteredQwClients.map((cl) => (
+                                    <button
+                                        key={cl.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setQwClientId(cl.id)
+                                            setQwClientName(cl.name || '')
+                                            setClientSearch(cl.name || '')
+                                        }}
+                                        className="w-full text-left px-3 py-2 hover:bg-[#F6F6F8] dark:hover:bg-[#262629] flex items-center justify-between gap-2 cursor-pointer"
+                                    >
+                                        <span className="text-[13px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                                            {cl.name}
+                                        </span>
+                                        <span className="text-[11.5px] text-[#8E8E93] tabular-nums shrink-0">
+                                            {cl.phone || cl.email || ''}
+                                        </span>
+                                    </button>
+                                ))
+                            )}
+                        </div>
+                    )}
+                </div>
+            ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                        type="text"
+                        value={qwClientName}
+                        onChange={(e) => setQwClientName(e.target.value)}
+                        placeholder={t('assistant.qw_client_name', 'Nom & Prénom / Société *')}
+                        className="sm:col-span-2 h-10 px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] text-[14px] text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none focus:border-[color:var(--tenant-bg)]"
+                    />
+                    <input
+                        type="tel"
+                        value={qwClientPhone}
+                        onChange={(e) => setQwClientPhone(e.target.value)}
+                        placeholder={t('assistant.qw_client_phone', 'Téléphone')}
+                        className="h-10 px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] text-[14px] text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none focus:border-[color:var(--tenant-bg)]"
+                    />
+                    <input
+                        type="email"
+                        value={qwClientEmail}
+                        onChange={(e) => setQwClientEmail(e.target.value)}
+                        placeholder="Email"
+                        className="h-10 px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] text-[14px] text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none focus:border-[color:var(--tenant-bg)]"
+                    />
+                </div>
+            )}
+
+            {/* Address / 1-tap GPS */}
+            <div className="flex items-center gap-2">
+                <input
+                    type="text"
+                    value={qwAddress}
+                    onChange={(e) => {
+                        setQwAddress(e.target.value)
+                        if (e.target.value.trim()) setQwCoords(null)
+                    }}
+                    placeholder={
+                        qwCoords
+                            ? `✓ GPS (${qwCoords.lat.toFixed(4)}, ${qwCoords.lng.toFixed(4)})`
+                            : t('assistant.qw_address', 'Adresse du chantier (ou GPS)')
+                    }
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] text-[14px] text-[#1D1D1F] dark:text-[#F5F5F7] focus:outline-none focus:border-[color:var(--tenant-bg)]"
+                />
+                <button
+                    type="button"
+                    onClick={handleQwGrabGps}
+                    disabled={qwGpsLoading}
+                    className={`h-10 px-3 rounded-xl text-[12.5px] font-bold inline-flex items-center gap-1.5 border shrink-0 cursor-pointer touch-manipulation ${
+                        qwCoords
+                            ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-[#F6F6F8] dark:bg-[#262629] border-black/[0.08] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7]'
+                    }`}
+                >
+                    {qwGpsLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4 text-[color:var(--tenant-bg)]" />}
+                    <span>GPS</span>
+                </button>
+            </div>
+
+            {/* Work types: Chape / PUR / EPS */}
+            <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                        { key: 'chape', label: 'Chape', active: qwHasChape, toggle: () => setQwHasChape((v) => !v) },
+                        { key: 'pur', label: 'Isolation PUR', active: qwHasPur, toggle: () => setQwHasPur((v) => !v) },
+                        { key: 'eps', label: 'Isolation EPS', active: qwHasEps, toggle: () => setQwHasEps((v) => !v) },
+                    ].map((s) => (
+                        <button
+                            key={s.key}
+                            type="button"
+                            onClick={s.toggle}
+                            style={
+                                s.active
+                                    ? { backgroundColor: 'var(--tenant-bg, #18181B)', color: 'var(--tenant-accent-fg, #FFFFFF)' }
+                                    : undefined
+                            }
+                            className={`h-8 px-3 rounded-lg text-[12.5px] font-bold border transition-all cursor-pointer touch-manipulation ${
+                                s.active
+                                    ? 'border-transparent shadow-2xs'
+                                    : 'bg-[#F6F6F8] dark:bg-[#262629] border-black/[0.08] dark:border-white/[0.1] text-[#48484A] dark:text-[#AEAEB2]'
+                            }`}
+                        >
+                            {s.label}
+                        </button>
+                    ))}
+                </div>
+
+                {qwHasChape && (
+                    <div className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-[#F6F6F8] dark:bg-[#262629]">
+                        <span className="text-[12px] font-extrabold text-[#48484A] dark:text-[#AEAEB2] w-12">Chape</span>
+                        <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={qwChapeM2}
+                            onChange={(e) => setQwChapeM2(e.target.value)}
+                            placeholder="m²"
+                            className="w-20 h-9 px-2.5 rounded-lg bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.1] text-[14px] font-bold tabular-nums"
+                        />
+                        <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={qwChapeCm}
+                            onChange={(e) => setQwChapeCm(e.target.value)}
+                            placeholder="cm"
+                            className="w-16 h-9 px-2.5 rounded-lg bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.1] text-[14px] font-bold tabular-nums"
+                        />
+                        <label className="inline-flex items-center gap-1 text-[12px] font-bold text-[#48484A] dark:text-[#E5E5EA] cursor-pointer">
+                            <input type="checkbox" checked={qwChapeMesh} onChange={(e) => setQwChapeMesh(e.target.checked)} />
+                            <span>{t('assistant.qw_mesh', 'Treillis')}</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[12px] font-bold text-[#48484A] dark:text-[#E5E5EA] cursor-pointer">
+                            <input type="checkbox" checked={qwChapeFoil} onChange={(e) => setQwChapeFoil(e.target.checked)} />
+                            <span>{t('assistant.qw_foil', 'Film')}</span>
+                        </label>
+                    </div>
+                )}
+
+                {qwHasPur && (
+                    <div className="flex items-center gap-2 p-2 rounded-xl bg-[#F6F6F8] dark:bg-[#262629]">
+                        <span className="text-[12px] font-extrabold text-[#48484A] dark:text-[#AEAEB2] w-12">PUR</span>
+                        <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={qwPurM2}
+                            onChange={(e) => setQwPurM2(e.target.value)}
+                            placeholder="m²"
+                            className="w-20 h-9 px-2.5 rounded-lg bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.1] text-[14px] font-bold tabular-nums"
+                        />
+                        <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={qwPurCm}
+                            onChange={(e) => setQwPurCm(e.target.value)}
+                            placeholder="cm"
+                            className="w-16 h-9 px-2.5 rounded-lg bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.1] text-[14px] font-bold tabular-nums"
+                        />
+                    </div>
+                )}
+
+                {qwHasEps && (
+                    <div className="flex items-center gap-2 p-2 rounded-xl bg-[#F6F6F8] dark:bg-[#262629]">
+                        <span className="text-[12px] font-extrabold text-[#48484A] dark:text-[#AEAEB2] w-12">EPS</span>
+                        <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={qwEpsM2}
+                            onChange={(e) => setQwEpsM2(e.target.value)}
+                            placeholder="m²"
+                            className="w-20 h-9 px-2.5 rounded-lg bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.1] text-[14px] font-bold tabular-nums"
+                        />
+                        <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={qwEpsCm}
+                            onChange={(e) => setQwEpsCm(e.target.value)}
+                            placeholder="cm"
+                            className="w-16 h-9 px-2.5 rounded-lg bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.1] text-[14px] font-bold tabular-nums"
+                        />
+                    </div>
+                )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+                <input
+                    type="date"
+                    value={qwDate}
+                    onChange={(e) => setQwDate(e.target.value)}
+                    className="h-10 px-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] text-[13px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]"
+                />
+                <button
+                    type="submit"
+                    disabled={sending}
+                    style={{ backgroundColor: 'var(--tenant-bg, #18181B)', color: 'var(--tenant-accent-fg, #FFFFFF)' }}
+                    className="h-10 px-4 rounded-xl text-[13px] font-extrabold inline-flex items-center gap-1.5 shadow-xs hover:opacity-90 cursor-pointer touch-manipulation"
+                >
+                    <FileText className="w-4 h-4" />
+                    <span>{t('assistant.qw_submit', 'Calculer le devis')}</span>
+                </button>
+            </div>
+        </form>
+    )
+
     const orgDisplayName = tenant?.name || 'Davide Chape'
     const hrNow = new Date().getHours()
     const timeGreeting =
@@ -1352,7 +1825,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         </div>
     )
 
-    return (
+    const assistantShell = (
         <div
             onPaste={handleClipboardPaste}
             onDragOver={(e) => {
@@ -1371,7 +1844,9 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
             className={`${
                 compact
                     ? 'relative flex h-full w-full bg-[#FFFFFF] dark:bg-[#1C1C1E] overflow-hidden'
-                    : 'relative flex -mx-2.5 -mt-2 md:mx-0 md:mt-0 h-[calc(100dvh-132px-env(safe-area-inset-bottom))] md:h-[calc(100dvh-112px)] min-h-[440px] w-[calc(100%+1.25rem)] md:w-full bg-[#FFFFFF] dark:bg-[#1C1C1E] rounded-none md:rounded-2xl border-y md:border border-black/[0.08] dark:border-white/[0.09] shadow-none md:shadow-sm overflow-hidden'
+                    : carMode || isFullScreen
+                      ? 'fixed inset-0 z-[9994] flex h-[100dvh] w-screen bg-[#FFFFFF] dark:bg-[#141416] overflow-hidden'
+                      : 'relative flex h-[calc(100dvh-48px-env(safe-area-inset-top,0px))] md:h-[calc(100dvh-96px-env(safe-area-inset-top,0px))] min-h-[380px] w-full bg-[#FFFFFF] dark:bg-[#1C1C1E] rounded-none md:rounded-2xl border-0 md:border border-black/[0.08] dark:border-white/[0.09] shadow-none md:shadow-sm overflow-hidden'
             } ${dragOver ? 'ring-2 ring-[color:var(--tenant-bg)]' : ''}`}
         >
             {/* ── Desktop Conversations Sidebar ── */}
@@ -1397,22 +1872,42 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
             {/* ── Main Chat Column ── */}
             <div className="flex flex-col flex-1 min-w-0 h-full">
                 {/* Top Bar */}
-                <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-black/[0.075] dark:border-white/[0.085] bg-white/95 dark:bg-[#1C1C1E]/95">
+                <div
+                    className={`shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 border-b border-black/[0.075] dark:border-white/[0.085] bg-white dark:bg-[#1C1C1E] ${
+                        carMode || isFullScreen
+                            ? 'pt-[calc(env(safe-area-inset-top,0px)+10px)] pb-2.5'
+                            : 'py-2.5'
+                    }`}
+                >
                     <div className="flex items-center gap-2 min-w-0">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (!compact && window.innerWidth >= 1024) {
-                                    setSidebarOpenDesktop((v) => !v)
-                                } else {
-                                    setSidebarOpenMobile((v) => !v)
-                                }
-                            }}
-                            title={t('assistant.toggle_sidebar', 'Conversations')}
-                            className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
-                        >
-                            <PanelLeft className="w-4 h-4" />
-                        </button>
+                        {carMode ? (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    stopSpeaking()
+                                    setCarMode(false)
+                                }}
+                                title={t('common.back', 'Retour')}
+                                className="w-10 h-10 rounded-xl flex items-center justify-center bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] cursor-pointer touch-manipulation shrink-0"
+                            >
+                                <ChevronLeft className="w-5 h-5" />
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (!compact && window.innerWidth >= 1024) {
+                                        setSidebarOpenDesktop((v) => !v)
+                                    } else {
+                                        setSidebarOpenMobile((v) => !v)
+                                    }
+                                }}
+                                title={t('assistant.toggle_sidebar', 'Conversations')}
+                                className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
+                            >
+                                <PanelLeft className="w-4 h-4" />
+                            </button>
+                        )}
                         <div className="w-9 h-9 rounded-full overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.14] shadow-2xs shrink-0">
                             <img
                                 src="/davide_ai_assistant.svg"
@@ -1422,12 +1917,12 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                         </div>
                         <div className="min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
-                                <h1 className="text-[14px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight truncate">
-                                    {compact
-                                        ? t('assistant.title', 'Assistant IA')
+                                <h1 className="text-[14px] sm:text-[14.5px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight truncate">
+                                    {compact || carMode
+                                        ? `${orgDisplayName} AI`
                                         : activeThreadObj?.title || `${t('assistant.title', 'Assistant IA')} · ${orgDisplayName}`}
                                 </h1>
-                                {!compact && activeThreadObj?.admin_name && (
+                                {!compact && !carMode && activeThreadObj?.admin_name && (
                                     <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#48484A] dark:text-[#AEAEB2] shrink-0 whitespace-nowrap">
                                         <User className="w-3 h-3 shrink-0" />
                                         <span>{activeThreadObj.admin_name}</span>
@@ -1435,13 +1930,13 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 )}
                                 <span
                                     title={activeModelId || activeModelLabel}
-                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap"
+                                    className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap"
                                 >
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                                     <span>{activeModelLabel}</span>
                                 </span>
                             </div>
-                            {!compact && (
+                            {!compact && !carMode && (
                                 <p className="text-[11.5px] text-[#636366] dark:text-[#AEAEB2] truncate hidden sm:block">
                                     {t('assistant.subtitle', 'Devis vocaux, planning, itinéraires optimaux, météo & clients')}
                                 </p>
@@ -1450,6 +1945,17 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                        {!compact && !carMode && (
+                            <button
+                                type="button"
+                                onClick={() => setCarMode(true)}
+                                title={t('assistant.car_mode_btn', 'Mode Voiture (Mains libres)')}
+                                className="inline-flex items-center justify-center gap-1.5 h-9 w-9 sm:w-auto sm:px-3 rounded-xl text-[12.5px] font-bold border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
+                            >
+                                <Car className="w-4 h-4 shrink-0" />
+                                <span className="hidden md:inline">{t('assistant.car_mode_short', 'Mașină')}</span>
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={toggleAutoSpeak}
@@ -1462,7 +1968,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                       }
                                     : undefined
                             }
-                            className={`inline-flex items-center justify-center gap-1.5 h-9 ${compact ? 'w-9' : 'px-3'} rounded-xl text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
+                            className={`inline-flex items-center justify-center gap-1.5 h-9 ${compact || carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : 'w-9 sm:w-auto sm:px-3'} rounded-xl text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation whitespace-nowrap ${
                                 autoSpeak
                                     ? 'shadow-xs'
                                     : 'border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#48484A] dark:text-[#AEAEB2]'
@@ -1473,23 +1979,47 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                             ) : (
                                 <VolumeX className="w-4 h-4 shrink-0" />
                             )}
-                            {!compact && (
-                                <span>
+                            {!compact && !carMode && (
+                                <span className="hidden sm:inline">
                                     {autoSpeak
                                         ? t('assistant.voice_reply_on', 'Auto-read ON')
                                         : t('assistant.voice_reply_off', 'Auto-read OFF')}
                                 </span>
                             )}
                         </button>
+                        {carMode && (
+                            <button
+                                type="button"
+                                onClick={() => setSidebarOpenMobile(true)}
+                                title={t('assistant.toggle_sidebar', 'Conversations')}
+                                className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] cursor-pointer touch-manipulation"
+                            >
+                                <PanelLeft className="w-4 h-4" />
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={startNewConversation}
                             title={t('assistant.new_chat_btn', 'Nouvelle conversation')}
-                            className={`inline-flex items-center justify-center gap-1.5 h-9 ${compact ? 'w-9' : 'px-3'} rounded-xl text-[12.5px] font-bold border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation`}
+                            className={`inline-flex items-center justify-center gap-1.5 ${carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : compact ? 'w-9 h-9' : 'w-9 h-9 sm:w-auto sm:px-3'} rounded-xl text-[12.5px] font-bold border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation`}
                         >
                             <Plus className="w-4 h-4 shrink-0" />
-                            {!compact && <span className="hidden sm:inline">{t('assistant.new_chat_short', 'Nouveau chat')}</span>}
+                            {!compact && !carMode && <span className="hidden sm:inline">{t('assistant.new_chat_short', 'Nouveau chat')}</span>}
                         </button>
+                        {!compact && (
+                            <button
+                                type="button"
+                                onClick={toggleFullScreen}
+                                title={
+                                    isFullScreen
+                                        ? t('common.exit_fullscreen', 'Quitter le plein écran')
+                                        : t('common.fullscreen', 'Plein écran')
+                                }
+                                className={`${carMode ? 'w-10 h-10 sm:w-9 sm:h-9' : 'w-9 h-9'} rounded-xl inline-flex items-center justify-center border border-black/[0.08] dark:border-white/[0.12] bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0`}
+                            >
+                                {isFullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                            </button>
+                        )}
                         {compact && onExpand && (
                             <button
                                 type="button"
@@ -1530,9 +2060,84 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                             </span>
                         </div>
                     ) : messages.length === 0 ? (
-                        <div className="max-w-2xl mx-auto pt-2 sm:pt-8 pb-6 space-y-6">
-                            <div className="text-center space-y-2">
-                                <div className="w-14 h-14 rounded-full mx-auto overflow-hidden shadow-md ring-2 ring-black/[0.06] dark:ring-white/[0.12]">
+                        carMode ? (
+                            <div className="min-h-full max-w-md mx-auto flex flex-col items-center justify-center text-center px-2 py-6 space-y-5">
+                                <div className="space-y-2.5">
+                                    <div className="w-20 h-20 rounded-full mx-auto overflow-hidden shadow-lg ring-4 ring-white dark:ring-[#262629]">
+                                        <img
+                                            src="/davide_ai_assistant.svg"
+                                            alt="Davide Chape AI"
+                                            className="w-full h-full object-cover block"
+                                        />
+                                    </div>
+                                    <h2 className="text-[24px] font-black text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight leading-tight">
+                                        {adminName
+                                            ? t('assistant.car_greeting_title', 'Salut, {{name}} !', { name: adminName })
+                                            : t('assistant.welcome_default', 'Assistant IA prêt')}
+                                    </h2>
+                                    <p className="text-[16px] font-medium text-[#636366] dark:text-[#AEAEB2]">
+                                        {t('assistant.car_greeting_sub', 'Cu ce pot să te ajut astăzi?')}
+                                    </p>
+                                </div>
+
+                                {quoteWizardMode ? (
+                                    renderInlineQuoteWizard()
+                                ) : (
+                                    <div className="w-full space-y-2.5">
+                                        <div className="p-3 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-[color:var(--tenant-accent-border)] shadow-2xs space-y-2 text-left">
+                                            <div className="flex items-center gap-2 text-[14px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                                <FileText className="w-4.5 h-4.5 text-[color:var(--tenant-bg)] shrink-0" />
+                                                <span>{t('assistant.qw_title', 'Créer un nouveau devis')}</span>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openQuoteWizard('existing')}
+                                                    style={{ backgroundColor: 'var(--tenant-bg, #18181B)', color: 'var(--tenant-accent-fg, #FFFFFF)' }}
+                                                    className="h-11 px-3 rounded-xl text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] cursor-pointer touch-manipulation"
+                                                >
+                                                    <User className="w-4 h-4 shrink-0" />
+                                                    <span>{t('assistant.qw_existing_client', 'Client existant')}</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openQuoteWizard('new')}
+                                                    className="h-11 px-3 rounded-xl text-[13.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] active:scale-[0.98] cursor-pointer touch-manipulation"
+                                                >
+                                                    <Plus className="w-4 h-4 shrink-0" />
+                                                    <span>{t('assistant.qw_new_client', 'Nouveau client')}</span>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div className="w-full grid grid-cols-2 gap-2.5">
+                                            {quickPrompts.slice(0, 4).map((qp, i) => {
+                                                const Icon = qp.icon
+                                                return (
+                                                    <button
+                                                        key={i}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            unlockAudioForIOS()
+                                                            sendPayload({ textVal: qp.prompt })
+                                                        }}
+                                                        className="flex items-center gap-2.5 px-3.5 py-3.5 rounded-2xl text-left bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.1] shadow-2xs active:scale-[0.98] transition-all cursor-pointer touch-manipulation min-w-0"
+                                                    >
+                                                        <Icon className="w-5 h-5 text-[color:var(--tenant-bg)] shrink-0" />
+                                                        <span className="text-[14px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] leading-tight line-clamp-2">
+                                                            {qp.title}
+                                                        </span>
+                                                    </button>
+                                                )
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                        <div className="max-w-2xl mx-auto pt-5 sm:pt-8 pb-6 space-y-5 sm:space-y-6">
+                            <div className="text-center space-y-2.5">
+                                <div className="w-16 h-16 rounded-full mx-auto overflow-hidden shadow-md ring-2 ring-black/[0.06] dark:ring-white/[0.12]">
                                     <img
                                         src="/davide_ai_assistant.svg"
                                         alt="Davide Chape AI"
@@ -1544,66 +2149,100 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                         ? t('assistant.car_greeting_title', 'Salut, {{name}} !', { name: adminName })
                                         : t('assistant.welcome_default', 'Assistant IA prêt')}
                                 </h2>
-                                <p className="text-[13.5px] text-[#636366] dark:text-[#AEAEB2] max-w-md mx-auto leading-relaxed">
+                                <p className="text-[14px] text-[#636366] dark:text-[#AEAEB2] max-w-md mx-auto leading-relaxed">
                                     {t(
                                         'assistant.car_greeting_sub',
                                         'Cu ce pot să te ajut astăzi?'
                                     )}
                                 </p>
-                                <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                                <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
                                     <button
                                         type="button"
                                         onClick={() => {
-                                            if (carGreetingPending) {
-                                                handleCarTapSpeakAndListen()
-                                            } else {
-                                                stopSpeaking()
-                                                unlockAudioForIOS()
-                                                handleToggleRecording()
-                                            }
+                                            stopSpeaking()
+                                            unlockAudioForIOS()
+                                            handleToggleRecording()
                                         }}
                                         style={{
                                             backgroundColor: 'var(--tenant-bg, #18181B)',
                                             color: 'var(--tenant-accent-fg, #FFFFFF)',
                                         }}
-                                        className="inline-flex items-center gap-2 h-9 px-4 rounded-xl text-[12.5px] font-bold shadow-xs hover:opacity-92 transition-all cursor-pointer touch-manipulation"
+                                        className="inline-flex items-center justify-center gap-2.5 h-12 sm:h-10 px-6 sm:px-5 rounded-2xl text-[15px] sm:text-[13px] font-extrabold shadow-sm hover:opacity-92 active:scale-[0.98] transition-all cursor-pointer touch-manipulation"
                                     >
-                                        <Mic className={`w-4 h-4 shrink-0 ${isRecording || speakingMsgId === 'car-greeting' ? 'animate-pulse' : ''}`} />
-                                        <span>
-                                            {carGreetingPending
-                                                ? t('assistant.car_tap_start', 'Pornește vocea & vorbește')
-                                                : t('assistant.speak_now', 'Apasă și vorbește')}
-                                        </span>
+                                        <Mic className={`w-5 h-5 sm:w-4 sm:h-4 shrink-0 ${isRecording ? 'animate-pulse' : ''}`} />
+                                        <span>{t('assistant.speak_now', 'Apasă și vorbește')}</span>
                                     </button>
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
-                                {quickPrompts.map((qp, i) => {
-                                    const Icon = qp.icon
-                                    return (
-                                        <button
-                                            key={i}
-                                            type="button"
-                                            onClick={() => sendPayload({ textVal: qp.prompt })}
-                                            className="flex flex-col sm:flex-row items-start gap-2 sm:gap-3 p-3 sm:p-3.5 rounded-2xl text-left bg-white dark:bg-[#1C1C1E] border border-black/[0.075] dark:border-white/[0.09] hover:border-[color:var(--tenant-bg)] transition-all shadow-2xs cursor-pointer touch-manipulation group min-w-0"
-                                        >
-                                            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] text-[#48484A] dark:text-[#E5E5EA] group-hover:text-[color:var(--tenant-bg)] flex items-center justify-center shrink-0 transition-colors">
-                                                <Icon className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                            {quoteWizardMode ? (
+                                renderInlineQuoteWizard()
+                            ) : (
+                                <>
+                                    <div className="p-3.5 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-[color:var(--tenant-accent-border)] shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <div className="w-9 h-9 rounded-xl bg-[color:var(--tenant-accent-subtle)] text-[color:var(--tenant-bg)] flex items-center justify-center shrink-0">
+                                                <FileText className="w-4.5 h-4.5" />
                                             </div>
-                                            <div className="min-w-0 w-full flex-1">
-                                                <div className="text-[13px] sm:text-[13.5px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug line-clamp-2 sm:truncate">
-                                                    {qp.title}
+                                            <div className="min-w-0">
+                                                <div className="text-[14px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                                    {t('assistant.qw_title', 'Créer un nouveau devis')}
                                                 </div>
-                                                <div className="text-[11.5px] sm:text-[12px] text-[#636366] dark:text-[#AEAEB2] truncate mt-0.5 hidden sm:block">
-                                                    {qp.subtitle}
+                                                <div className="text-[12px] text-[#636366] dark:text-[#AEAEB2]">
+                                                    {t('assistant.qw_subtitle', 'Client existant ou nouveau · GPS · Chape / PUR / EPS')}
                                                 </div>
                                             </div>
-                                        </button>
-                                    )
-                                })}
-                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={() => openQuoteWizard('existing')}
+                                                style={{ backgroundColor: 'var(--tenant-bg, #18181B)', color: 'var(--tenant-accent-fg, #FFFFFF)' }}
+                                                className="flex-1 sm:flex-initial h-9 px-3.5 rounded-xl text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs hover:opacity-90 cursor-pointer touch-manipulation whitespace-nowrap"
+                                            >
+                                                <User className="w-3.5 h-3.5 shrink-0" />
+                                                <span>{t('assistant.qw_existing_client', 'Client existant')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => openQuoteWizard('new')}
+                                                className="flex-1 sm:flex-initial h-9 px-3.5 rounded-xl text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] cursor-pointer touch-manipulation whitespace-nowrap"
+                                            >
+                                                <Plus className="w-3.5 h-3.5 shrink-0" />
+                                                <span>{t('assistant.qw_new_client', 'Nouveau client')}</span>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
+                                        {quickPrompts.map((qp, i) => {
+                                            const Icon = qp.icon
+                                            return (
+                                                <button
+                                                    key={i}
+                                                    type="button"
+                                                    onClick={() => sendPayload({ textVal: qp.prompt })}
+                                                    className="flex flex-col sm:flex-row items-start gap-2 sm:gap-3 p-3 sm:p-3.5 rounded-2xl text-left bg-white dark:bg-[#1C1C1E] border border-black/[0.075] dark:border-white/[0.09] hover:border-[color:var(--tenant-bg)] transition-all shadow-2xs cursor-pointer touch-manipulation group min-w-0"
+                                                >
+                                                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] text-[#48484A] dark:text-[#E5E5EA] group-hover:text-[color:var(--tenant-bg)] flex items-center justify-center shrink-0 transition-colors">
+                                                        <Icon className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                                                    </div>
+                                                    <div className="min-w-0 w-full flex-1">
+                                                        <div className="text-[13px] sm:text-[13.5px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] leading-snug line-clamp-2 sm:truncate">
+                                                            {qp.title}
+                                                        </div>
+                                                        <div className="text-[11.5px] sm:text-[12px] text-[#636366] dark:text-[#AEAEB2] truncate mt-0.5 hidden sm:block">
+                                                            {qp.subtitle}
+                                                        </div>
+                                                    </div>
+                                                </button>
+                                            )
+                                        })}
+                                    </div>
+                                </>
+                            )}
                         </div>
+                        )
                     ) : (
                         <div className="max-w-3xl mx-auto space-y-4">
                             {messages.map((msg) => {
@@ -1985,8 +2624,21 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                     )}
                 </div>
 
-                {/* Pro Composer Dock */}
-                <div className="shrink-0 border-t border-black/[0.075] dark:border-white/[0.085] bg-white dark:bg-[#1C1C1E] px-3 sm:px-5 py-2.5 sm:py-3">
+                {/* Pro Composer Dock — Giant Car Voice Mode OR Clean WhatsApp-Style Mobile/Desktop Composer */}
+                <div
+                    className={`shrink-0 border-t border-black/[0.075] dark:border-white/[0.085] bg-white dark:bg-[#1C1C1E] ${
+                        carMode
+                            ? 'px-4 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]'
+                            : 'px-2.5 sm:px-5 pt-2 pb-[max(env(safe-area-inset-bottom),10px)] sm:py-3'
+                    }`}
+                >
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                        onChange={handleImageSelect}
+                        className="hidden"
+                    />
                     <div className="max-w-3xl mx-auto space-y-2">
                         {quotedMsg && (
                             <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border-l-2 border-[color:var(--tenant-bg)] text-[12px] text-[#48484A] dark:text-[#AEAEB2]">
@@ -2048,9 +2700,97 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                             </div>
                         )}
 
-                        {isRecording ? (
-                            <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30">
-                                <div className="flex items-center gap-2.5">
+                        {carMode && !carKeyboardOpen ? (
+                            <div className="space-y-2.5">
+                                {isRecording ? (
+                                    <div className="flex items-center gap-2.5">
+                                        <button
+                                            type="button"
+                                            onClick={handleCancelRecording}
+                                            className="h-[68px] px-4 rounded-2xl bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-extrabold text-[15px] flex items-center justify-center shrink-0 cursor-pointer touch-manipulation active:scale-[0.98]"
+                                        >
+                                            <X className="w-6 h-6" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleToggleRecording}
+                                            className="flex-1 h-[68px] rounded-2xl bg-rose-600 text-white font-black text-[18px] flex items-center justify-center gap-3 shadow-lg shadow-rose-600/30 animate-pulse cursor-pointer touch-manipulation active:scale-[0.99]"
+                                        >
+                                            <Square className="w-5 h-5 fill-current shrink-0" />
+                                            <span className="tabular-nums">
+                                                {t('assistant.send_voice', 'Envoyer')} · {formatDuration(recordSec)}
+                                            </span>
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        disabled={sending}
+                                        onClick={() => {
+                                            stopSpeaking()
+                                            unlockAudioForIOS()
+                                            handleToggleRecording()
+                                        }}
+                                        style={{
+                                            backgroundColor: 'var(--tenant-bg, #18181B)',
+                                            color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                        }}
+                                        className="w-full h-[68px] rounded-2xl font-black text-[18px] flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] transition-transform cursor-pointer touch-manipulation disabled:opacity-55"
+                                    >
+                                        {sending ? (
+                                            <>
+                                                <Loader2 className="w-6 h-6 animate-spin shrink-0" />
+                                                <span>{t('assistant.thinking_short', 'Se procesează...')}</span>
+                                            </>
+                                        ) : speakingMsgId ? (
+                                            <>
+                                                <Square className="w-5 h-5 fill-current shrink-0" />
+                                                <span>{t('assistant.car_stop_and_speak', 'Oprește și vorbește')}</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Mic className="w-6 h-6 shrink-0" />
+                                                <span>{t('assistant.speak_now', 'Apasă și vorbește')}</span>
+                                            </>
+                                        )}
+                                    </button>
+                                )}
+
+                                <div className="grid grid-cols-3 gap-2">
+                                    <button
+                                        type="button"
+                                        disabled={sending || gpsLoading}
+                                        onClick={handleShareGps}
+                                        className="h-11 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
+                                    >
+                                        {gpsLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4 text-[color:var(--tenant-bg)]" />}
+                                        <span>GPS</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={sending}
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className="h-11 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
+                                    >
+                                        <Paperclip className="w-4 h-4 text-[color:var(--tenant-bg)]" />
+                                        <span>{t('assistant.attach_short', 'Poză / PDF')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setCarKeyboardOpen(true)
+                                            setTimeout(() => textareaRef.current?.focus(), 60)
+                                        }}
+                                        className="h-11 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-[0.98]"
+                                    >
+                                        <Keyboard className="w-4 h-4 text-[color:var(--tenant-bg)]" />
+                                        <span>{t('assistant.type_short', 'Scrie')}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        ) : isRecording ? (
+                            <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30">
+                                <div className="flex items-center gap-2">
                                     <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
                                     <span className="text-[14px] font-bold text-rose-700 dark:text-rose-400 tabular-nums">
                                         {t('assistant.recording', 'Enregistrement')} · {formatDuration(recordSec)}
@@ -2060,7 +2800,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     <button
                                         type="button"
                                         onClick={handleCancelRecording}
-                                        className="px-3 py-2 rounded-xl text-[13px] font-bold bg-white dark:bg-[#262629] text-[#48484A] dark:text-[#E5E5EA] border border-black/10 dark:border-white/10 cursor-pointer touch-manipulation"
+                                        className="h-10 px-3 rounded-xl text-[13px] font-bold bg-white dark:bg-[#262629] text-[#48484A] dark:text-[#E5E5EA] border border-black/10 dark:border-white/10 cursor-pointer touch-manipulation"
                                     >
                                         {t('common.cancel', 'Annuler')}
                                     </button>
@@ -2071,7 +2811,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                             backgroundColor: 'var(--tenant-bg, #18181B)',
                                             color: 'var(--tenant-accent-fg, #FFFFFF)',
                                         }}
-                                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-bold shadow-xs cursor-pointer touch-manipulation"
+                                        className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl text-[13px] font-bold shadow-xs cursor-pointer touch-manipulation"
                                     >
                                         <Square className="w-3.5 h-3.5 fill-current" />
                                         <span>{t('assistant.send_voice', 'Envoyer')}</span>
@@ -2081,22 +2821,25 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                         ) : (
                             <form
                                 onSubmit={handleFormSubmit}
-                                className="flex items-end gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] focus-within:ring-2 focus-within:ring-[color:var(--tenant-bg)] transition-shadow"
+                                className="flex items-end gap-1 sm:gap-2 p-1.5 rounded-2xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] focus-within:ring-2 focus-within:ring-[color:var(--tenant-bg)] transition-shadow"
                             >
-                                <input
-                                    ref={fileInputRef}
-                                    type="file"
-                                    accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
-                                    onChange={handleImageSelect}
-                                    className="hidden"
-                                />
+                                {carMode && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setCarKeyboardOpen(false)}
+                                        title={t('assistant.car_mode_btn', 'Mode Voiture')}
+                                        className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[color:var(--tenant-bg)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer touch-manipulation shrink-0"
+                                    >
+                                        <Car className="w-5 h-5" />
+                                    </button>
+                                )}
 
                                 <button
                                     type="button"
                                     disabled={sending}
                                     onClick={() => fileInputRef.current?.click()}
                                     title={t('assistant.attach_image', 'Joindre une photo, PDF ou document (ou Ctrl/Cmd+V)')}
-                                    className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                    className="min-w-[42px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
                                 >
                                     <Paperclip className="w-5 h-5" />
                                 </button>
@@ -2106,7 +2849,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     disabled={sending || gpsLoading}
                                     onClick={handleShareGps}
                                     title={t('assistant.send_gps', 'Envoyer ma position GPS actuelle')}
-                                    className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                    className="min-w-[42px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
                                 >
                                     {gpsLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <MapPin className="w-5 h-5" />}
                                 </button>
@@ -2125,32 +2868,55 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     className="flex-1 min-w-0 bg-transparent border-0 resize-none py-2.5 px-1 text-[16px] sm:text-[14.5px] leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#8E8E93] focus:outline-none max-h-[140px]"
                                 />
 
-                                <button
-                                    type="button"
-                                    disabled={sending}
-                                    onClick={() => {
-                                        stopSpeaking()
-                                        unlockAudioForIOS()
-                                        handleToggleRecording()
-                                    }}
-                                    title={t('assistant.record_voice', 'Dicter un message vocal')}
-                                    className="min-w-[48px] min-h-[48px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
-                                >
-                                    <Mic className="w-5 h-5" />
-                                </button>
+                                {/* Mobile WhatsApp pattern: single primary Mic button when empty, swaps to Send when text/file is ready; Desktop shows both */}
+                                {(!inputText.trim() && !pendingImage && !pendingDoc) ? (
+                                    <button
+                                        type="button"
+                                        disabled={sending}
+                                        onClick={() => {
+                                            stopSpeaking()
+                                            unlockAudioForIOS()
+                                            handleToggleRecording()
+                                        }}
+                                        title={t('assistant.record_voice', 'Dicter un message vocal')}
+                                        style={{
+                                            backgroundColor: 'var(--tenant-bg, #18181B)',
+                                            color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                        }}
+                                        className="min-w-[46px] min-h-[46px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                    >
+                                        {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Mic className="w-5 h-5" />}
+                                    </button>
+                                ) : (
+                                    <>
+                                        <button
+                                            type="button"
+                                            disabled={sending}
+                                            onClick={() => {
+                                                stopSpeaking()
+                                                unlockAudioForIOS()
+                                                handleToggleRecording()
+                                            }}
+                                            title={t('assistant.record_voice', 'Dicter un message vocal')}
+                                            className="hidden sm:flex min-w-[44px] min-h-[44px] rounded-xl items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                        >
+                                            <Mic className="w-5 h-5" />
+                                        </button>
 
-                                <button
-                                    type="submit"
-                                    disabled={sending || (!inputText.trim() && !pendingImage && !pendingDoc)}
-                                    title={t('assistant.send', 'Envoyer')}
-                                    style={{
-                                        backgroundColor: 'var(--tenant-bg, #18181B)',
-                                        color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                    }}
-                                    className="min-w-[48px] min-h-[48px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation shrink-0 disabled:opacity-35"
-                                >
-                                    {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-4.5 h-4.5" />}
-                                </button>
+                                        <button
+                                            type="submit"
+                                            disabled={sending}
+                                            title={t('assistant.send', 'Envoyer')}
+                                            style={{
+                                                backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                            }}
+                                            className="min-w-[46px] min-h-[46px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation shrink-0 disabled:opacity-35"
+                                        >
+                                            {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-4.5 h-4.5" />}
+                                        </button>
+                                    </>
+                                )}
                             </form>
                         )}
                     </div>
@@ -2259,4 +3025,6 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                 )}
         </div>
     )
+
+    return (carMode || isFullScreen) ? createPortal(assistantShell, document.body) : assistantShell
 }

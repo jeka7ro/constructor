@@ -49,6 +49,14 @@ class TTSRequestPayload(BaseModel):
     lang: Optional[str] = "ro"
 
 
+class AdminPreferencesPayload(BaseModel):
+    ui_language: Optional[str] = None
+    assistant_auto_speak: Optional[bool] = None
+
+
+_VALID_UI_LANGS = {"ro", "fr", "nl", "en", "de"}
+
+
 _RO_MONTHS_SPOKEN = {
     1: "ianuarie", 2: "februarie", 3: "martie", 4: "aprilie",
     5: "mai", 6: "iunie", 7: "iulie", 8: "august",
@@ -464,7 +472,7 @@ def _ensure_assistant_chat_tables(db: Session) -> None:
             for r in db.execute(
                 sqlt(
                     "SELECT table_name FROM information_schema.tables "
-                    "WHERE table_schema = 'saas_app' AND table_name IN ('admin_assistant_threads', 'admin_assistant_messages', 'admin_assistant_attachments')"
+                    "WHERE table_schema = 'saas_app' AND table_name IN ('admin_assistant_threads', 'admin_assistant_messages', 'admin_assistant_attachments', 'admin_ui_preferences')"
                 )
             ).fetchall()
         }
@@ -476,9 +484,19 @@ def _ensure_assistant_chat_tables(db: Session) -> None:
                 )
             ).fetchone()
         )
-        if {"admin_assistant_threads", "admin_assistant_messages", "admin_assistant_attachments"}.issubset(tbls) and has_tid_col:
+        if {"admin_assistant_threads", "admin_assistant_messages", "admin_assistant_attachments", "admin_ui_preferences"}.issubset(tbls) and has_tid_col:
             _ASSISTANT_TABLES_ENSURED = True
             return
+
+        db.execute(sqlt("""
+            CREATE TABLE IF NOT EXISTS saas_app.admin_ui_preferences (
+                admin_id VARCHAR(36) PRIMARY KEY,
+                organization_id VARCHAR(36) NOT NULL,
+                ui_language VARCHAR(8),
+                assistant_auto_speak BOOLEAN,
+                updated_at TIMESTAMP DEFAULT NOW()
+            )
+        """))
 
         db.execute(sqlt("""
             CREATE TABLE IF NOT EXISTS saas_app.admin_assistant_threads (
@@ -1105,6 +1123,76 @@ def delete_assistant_thread(
     return {"status": "deleted", "id": thread_id}
 
 
+def _get_admin_ui_prefs(db: Session, admin_id: str) -> dict:
+    """Returns per-admin persistent UI preferences (ui_language & assistant_auto_speak) synced across Mac/iPhone/iPad."""
+    if not admin_id:
+        return {"ui_language": None, "assistant_auto_speak": None}
+    try:
+        row = db.execute(
+            sqlt(
+                "SELECT ui_language, assistant_auto_speak "
+                "FROM saas_app.admin_ui_preferences WHERE admin_id = :aid"
+            ),
+            {"aid": admin_id},
+        ).fetchone()
+        if not row:
+            return {"ui_language": None, "assistant_auto_speak": None}
+        lang = str(row.ui_language or "").strip().lower()[:2]
+        return {
+            "ui_language": lang if lang in _VALID_UI_LANGS else None,
+            "assistant_auto_speak": (bool(row.assistant_auto_speak) if row.assistant_auto_speak is not None else None),
+        }
+    except Exception as e:
+        logger.debug(f"[AdminAssistant] get prefs fallback: {e}")
+        return {"ui_language": None, "assistant_auto_speak": None}
+
+
+@router.get("/preferences")
+def get_admin_preferences(
+    db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
+):
+    admin_id = str(getattr(current_admin, "id", "") or "")
+    _ensure_assistant_chat_tables(db)
+    return _get_admin_ui_prefs(db, admin_id)
+
+
+@router.put("/preferences")
+def update_admin_preferences(
+    payload: AdminPreferencesPayload,
+    db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
+):
+    org_id = str(getattr(current_admin, "organization_id", "") or "")
+    admin_id = str(getattr(current_admin, "id", "") or "")
+    if not org_id or not admin_id:
+        raise HTTPException(status_code=400, detail="Admin context missing")
+
+    _ensure_assistant_chat_tables(db)
+    clean_lang: Optional[str] = None
+    if payload.ui_language is not None:
+        cand = str(payload.ui_language).strip().lower()[:2]
+        if cand in _VALID_UI_LANGS:
+            clean_lang = cand
+
+    auto_speak_val = payload.assistant_auto_speak if isinstance(payload.assistant_auto_speak, bool) else None
+
+    db.execute(
+        sqlt("""
+            INSERT INTO saas_app.admin_ui_preferences (admin_id, organization_id, ui_language, assistant_auto_speak, updated_at)
+            VALUES (:aid, :oid, :lang, :auto_speak, NOW())
+            ON CONFLICT (admin_id) DO UPDATE SET
+                organization_id = EXCLUDED.organization_id,
+                ui_language = COALESCE(EXCLUDED.ui_language, saas_app.admin_ui_preferences.ui_language),
+                assistant_auto_speak = COALESCE(EXCLUDED.assistant_auto_speak, saas_app.admin_ui_preferences.assistant_auto_speak),
+                updated_at = NOW()
+        """),
+        {"aid": admin_id, "oid": org_id, "lang": clean_lang, "auto_speak": auto_speak_val},
+    )
+    db.commit()
+    return _get_admin_ui_prefs(db, admin_id)
+
+
 @router.get("/history")
 def get_assistant_history(
     limit: int = 50,
@@ -1125,6 +1213,7 @@ def get_assistant_history(
     threads = _list_threads(db, org_id, admin_id, is_super=_is_super_admin(current_admin))
     active_thread = threads[0] if threads else None
     messages = _get_thread_messages(db, org_id, admin_id, active_thread["id"], limit=limit) if active_thread else []
+    prefs = _get_admin_ui_prefs(db, admin_id)
 
     admin_full = _admin_display_name(current_admin)
     model_info = get_active_ai_model_info()
@@ -1132,6 +1221,7 @@ def get_assistant_history(
         "threads": threads,
         "active_thread_id": active_thread["id"] if active_thread else None,
         "messages": messages,
+        "preferences": prefs,
         "current_admin_id": admin_id,
         "current_admin_name": admin_full,
         "admin_name": resolve_admin_first_name(admin_full),

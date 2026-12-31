@@ -5,7 +5,7 @@ import { useAdminStore } from '../../store/adminStore'
 import { useTenantStore } from '../../store/tenantStore'
 import api from '../../lib/api'
 import { useTranslation } from 'react-i18next'
-import { getSavedUserLanguage } from '../../i18n'
+import { getSavedUserLanguage, setPersistentUserLanguage } from '../../i18n'
 import LanguageSelector from '../../components/LanguageSelector'
 import HeaderNotifications from '../../components/HeaderNotifications'
 import HeaderDynamicIsland from '../../components/HeaderDynamicIsland'
@@ -126,6 +126,39 @@ export default function AdminDashboard() {
             i18n.changeLanguage(saved)
         }
     }, [i18n, location.pathname])
+
+    // Cross-device sync (Mac <-> iPhone/iPad) of admin UI language & Assistant Auto-read setting from DB
+    const prefsSyncedAdminRef = useRef('')
+    useEffect(() => {
+        const aid = String(admin?.id || '')
+        if (!aid || prefsSyncedAdminRef.current === aid) return
+        prefsSyncedAdminRef.current = aid
+        api.get('/admin/assistant/preferences')
+            .then((res) => {
+                const prefs = res?.data || {}
+                const localLang = getSavedUserLanguage()
+                if (prefs.ui_language) {
+                    setPersistentUserLanguage(prefs.ui_language)
+                } else if (localLang) {
+                    // First-time seed from current browser so iPhone/other devices inherit it automatically
+                    api.put('/admin/assistant/preferences', { ui_language: localLang }).catch(() => {})
+                }
+                if (typeof prefs.assistant_auto_speak === 'boolean') {
+                    try {
+                        localStorage.setItem('assistant_auto_speak', prefs.assistant_auto_speak ? '1' : '0')
+                    } catch {}
+                } else {
+                    try {
+                        const localSpeak = localStorage.getItem('assistant_auto_speak')
+                        if (localSpeak === '0' || localSpeak === '1') {
+                            api.put('/admin/assistant/preferences', { assistant_auto_speak: localSpeak === '1' }).catch(() => {})
+                        }
+                    } catch {}
+                }
+                window.dispatchEvent(new CustomEvent('assistant-prefs-synced', { detail: prefs }))
+            })
+            .catch(() => {})
+    }, [admin?.id])
 
     // Always restore bottom navigation bar AND reset main workspace scroll to top on every route change
     // (Fixes iPad PWA bug where returning from a scrolled WorkOrderDetail leaves Planning scrolled down, hiding the week-navigation bar)
@@ -1447,9 +1480,11 @@ export default function AdminDashboard() {
                     >
                         <div
                             className={`tps-main-inner w-full ${
-                                location.pathname.startsWith('/admin/chats') || location.pathname.startsWith('/admin/assistant')
-                                    ? 'px-2.5 pt-2 pb-2 md:px-4 md:pt-0 md:pb-3'
-                                    : 'px-2.5 pt-2 pb-20 md:p-4 md:pt-0 md:pb-24'
+                                location.pathname.startsWith('/admin/assistant')
+                                    ? 'p-0 md:px-4 md:pt-0 md:pb-3'
+                                    : location.pathname.startsWith('/admin/chats')
+                                      ? 'px-2.5 pt-2 pb-2 md:px-4 md:pt-0 md:pb-3'
+                                      : 'px-2.5 pt-2 pb-20 md:p-4 md:pt-0 md:pb-24'
                             }`}
                         >
                             <Suspense fallback={<div className="py-16 flex items-center justify-center"><div className="w-7 h-7 border-2 border-[color:var(--tenant-bg)] border-t-transparent rounded-full animate-spin" /></div>}>
@@ -1460,7 +1495,8 @@ export default function AdminDashboard() {
                 </main>
             </div>
 
-            {/* Bottom Navigation Bar (Admin Mobile — Same Color & Opacity as Header in Normal Mode; Hides Completely on Scroll Down, Reappears on Scroll Up) */}
+            {/* Bottom Navigation Bar (Admin Mobile — hidden on /admin/assistant so Voice Composer owns the bottom edge cleanly!) */}
+            {!location.pathname.startsWith('/admin/assistant') && (
             <nav 
                 className={`apple-header-glass md:hidden fixed left-3 right-3 bottom-[calc(env(safe-area-inset-bottom)+10px)] py-1.5 px-2 rounded-full flex justify-between items-center z-[70] shadow-[0_14px_34px_rgba(15,23,42,0.28)] transition-all duration-300 ${
                     darkMode
@@ -1539,6 +1575,7 @@ export default function AdminDashboard() {
                 </button>
 
             </nav>
+            )}
 
             {/* Birthday Popup */}
             {showBirthdayPopup && birthdayUsers.length > 0 && createPortal(

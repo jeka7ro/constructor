@@ -1,5 +1,24 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2026-12-31 14:15 — Mod Mașină Full-Screen (`createPortal`) + Optimizare Mobil iPhone pentru Asistentul AI (`/admin/assistant`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - `frontend/src/pages/admin/AdminAssistant.jsx` & `frontend/src/i18n/{ro,fr,nl,en,de}.json`:
+    - **Mod Mașină / iPhone Action Button Full-Screen (`?new=1&speak=1` sau butonul `🚗 Mașină`):** randat prin `createPortal(..., document.body)` ca `fixed inset-0 z-[9994]` peste întregul ecran al iPhone-ului (fără header albastru admin, fără bara de navigație jos), cu buton uriaș full-width **`68px`** (`APASĂ ȘI VORBEȘTE` / `TRIMITE · 0:04` roșu pulsant / `OPREȘTE ȘI VORBEȘTE`), 4 shortcut-uri rapide mari și bara secundară de 3 butoane (`GPS`, `Poză / PDF`, `Scrie`).
+    - **Card rapid `Creează deviz nou` (`Client existent` / `Client nou`) direct pe ecranul principal al Asistentului** (atât în Modul Normal, cât și în Modul Mașină): selectare rapidă client existent cu căutare sau client nou (nume, telefon, email), adresă sau 1-tap `GPS`, toggle `Chape / PUR / EPS` cu m² + cm + plasă/folie și trimitere directă spre calcul + `Vezi PDF`.
+    - **Buton Full-Screen (`Maximize2` / `Minimize2`) în bara de sus** a asistentului (desktop & mobil, `createPortal` + Fullscreen API nativ).
+    - **Fix microfon iOS Safari / Chrome (`NotAllowedError`):** apelul `getUserMedia({ audio: true })` se face acum sincron direct în click-ul butonului (nu întârziat în `audio.onended`, pe care WebKit pe iOS îl bloca automat).
+    - **Optimizare `/admin/assistant` pe mobil (375–430px):** eliminat overflow-ul din bara de sus (ascuns badge model & text `Auto-read` pe `<640px`), compozitor stil WhatsApp (un singur buton mare `🎤` primar când nu scrii, se transformă în `Trimite` când tastezi), și `safe-area-inset-bottom` curat.
+  - `frontend/index.html`, `frontend/src/index.css`, `frontend/src/pages/admin/AdminAssistant.jsx`: eliminat blur-ul translucid din partea de sus în modul PWA pe **iPhone 17 / 17 Pro Max & iPhone Duo** (schimbat `apple-mobile-web-app-status-bar-style` la `default`, mutat `padding-top: env(safe-area-inset-top)` pe `.pwa-safe-root` pe toate lățimile cu fundal opac în culoarea tenantului + ajustat înălțimea `AdminAssistant` și padding-ul top bar-ului în `carMode`/`isFullScreen` sub Dynamic Island).
+  - `frontend/src/i18n/index.js` & `frontend/src/App.jsx`: eliminat citirea vechii chei poluate `localStorage.language` (`'fr'`) și blocat suprascrierea limbii din `tenant-config.default_language` pe `/admin/*`; pe dispozitive noi (ex. iPhone), dacă nu există `user_ui_language` explicit, preia automat limba telefonului (`navigator.languages`, ex. `ro`) în loc să forțeze franceza.
+  - `backend/app/api/admin_assistant.py`, `frontend/src/components/LanguageSelector.jsx`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/pages/admin/AdminAssistant.jsx`:
+    - **Persistență reală în PostgreSQL (`saas_app.admin_ui_preferences`) per admin** pentru **limba UI (`ui_language`)** și **sunetul `Auto-read` (`assistant_auto_speak`)** sincronizate automat între toate dispozitivele (Mac ↔ iPhone Chrome/PWA ↔ iPad) prin `GET/PUT /api/admin/assistant/preferences` + inclus direct în `GET /api/admin/assistant/history`.
+    - Reparat salutul vocal pe `?new=1&speak=1` (`Action Button` iPhone): așteaptă încărcarea reală a preferințelor din DB (`prefsLoaded`) și redă salutul o singură dată **exclusiv** când `Auto-read` este `ON` (tace complet când e `OFF`, inclusiv dacă e oprit în timp ce se încarcă); `Auto-read` default `OFF` și side-effect mutat în afara updater-ului `setState`.
+  - `frontend/src/pages/admin/AdminDashboard.jsx`: ascuns bara fixă de navigație mobilă pe `/admin/assistant` și scos padding-ul exterior pe mobil ca asistentul să umple curat 100% din ecran fără suprapuneri.
+- **Fișiere:** `backend/app/api/admin_assistant.py`, `frontend/public/davide_ai_assistant.svg`, `frontend/src/components/LanguageSelector.jsx`, `frontend/src/pages/admin/AdminAssistant.jsx`, `frontend/src/pages/admin/AdminDashboard.jsx`, `frontend/src/i18n/index.js`, `frontend/src/App.jsx`, `frontend/index.html`, `frontend/src/index.css`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2026-12-31 13:02 — Răspuns AI către Clienți în Limba Lor (`FR/NL/EN/DE`) — Vocal/Text în Admin Chat + Notificare 1-Tap pe Telegram
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -14,8 +14,19 @@ export function getSavedUserLanguage() {
     try {
         const explicit = (localStorage.getItem(USER_LANG_KEY) || '').slice(0, 2).toLowerCase()
         if (VALID_LANGS.has(explicit)) return explicit
-        const legacy = (localStorage.getItem('language') || '').slice(0, 2).toLowerCase()
-        if (VALID_LANGS.has(legacy)) return legacy
+    } catch {}
+    return ''
+}
+
+export function getBrowserPreferredLanguage() {
+    try {
+        const langs = Array.isArray(navigator.languages) && navigator.languages.length > 0
+            ? navigator.languages
+            : [navigator.language || '']
+        for (const l of langs) {
+            const base = String(l || '').slice(0, 2).toLowerCase()
+            if (VALID_LANGS.has(base)) return base
+        }
     } catch {}
     return ''
 }
@@ -40,7 +51,7 @@ i18n
             fr: { translation: fr },
             nl: { translation: nl }
         },
-        lng: getSavedUserLanguage() || 'fr',
+        lng: getSavedUserLanguage() || getBrowserPreferredLanguage() || 'fr',
         fallbackLng: 'fr',
         interpolation: { escapeValue: false },
     })

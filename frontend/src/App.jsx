@@ -189,7 +189,8 @@ function App() {
                     if (res.data.name) {
                         document.title = res.data.name;
                     }
-                    if (res.data.default_language && !localStorage.getItem('user_ui_language') && !localStorage.getItem('language')) {
+                    const isAdminRoute = window.location.pathname.startsWith('/admin')
+                    if (!isAdminRoute && res.data.default_language && !localStorage.getItem('user_ui_language')) {
                         i18n.changeLanguage(res.data.default_language)
                     }
                     

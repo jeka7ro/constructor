@@ -2,6 +2,17 @@ import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown } from 'lucide-react'
 import { setPersistentUserLanguage } from '../i18n'
+import api from '../lib/api'
+
+function hasActiveAdminSession() {
+    try {
+        const raw = localStorage.getItem('admin-storage')
+        if (!raw) return false
+        return Boolean(JSON.parse(raw)?.state?.token)
+    } catch {
+        return false
+    }
+}
 
 // Inline SVG flags — no emoji, no external deps
 const FlagRO = () => (
@@ -71,6 +82,9 @@ export default function LanguageSelector({ variant = 'dark', className = '' }) {
     const change = (code) => {
         setPersistentUserLanguage(code)
         setIsOpen(false)
+        if (hasActiveAdminSession()) {
+            api.put('/admin/assistant/preferences', { ui_language: code }).catch(() => {})
+        }
     }
 
     const isDark = variant === 'dark'
