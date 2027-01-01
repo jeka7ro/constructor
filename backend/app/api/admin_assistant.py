@@ -1991,7 +1991,7 @@ async def send_assistant_message(
     quoted_text: Optional[str] = Form(default=""),
     audio: Optional[UploadFile] = File(default=None),
     image: Optional[UploadFile] = File(default=None),
-    images: Optional[List[UploadFile]] = File(default=None),
+    images: List[UploadFile] = File(default=[]),
     document: Optional[UploadFile] = File(default=None),
     db: Session = Depends(get_db),
     current_admin=Depends(get_current_admin),
@@ -2120,6 +2120,7 @@ async def send_assistant_message(
         raw_data["quotedMsg"] = {"body": quoted_text.strip()[:260]}
 
     user_meta: Dict[str, Any] = {"author_name": admin_full}
+    extra_media_images = None
     if has_gps and not clean_text and not audio_bytes and not image_bytes:
         message_type = "location"
         raw_data["location"] = {"latitude": float(latitude), "longitude": float(longitude)}
@@ -2133,6 +2134,18 @@ async def send_assistant_message(
         user_meta["attachment_type"] = "audio"
         media_bytes = audio_bytes
         media_mime = audio_mime
+        if uploaded_images:
+            saved_atts = []
+            for idx_img, (raw_i, im_m, im_fn) in enumerate(uploaded_images, 1):
+                saved_one = _save_assistant_attachment(
+                    db, org_id, active_tid, "image", im_fn or f"photo_{idx_img}.jpg", im_m, raw_i
+                )
+                if saved_one:
+                    saved_atts.append(saved_one)
+            if saved_atts:
+                user_meta["attachment"] = saved_atts[0]
+                user_meta["attachments"] = saved_atts
+            extra_media_images = [(raw_i, im_m) for (raw_i, im_m, _) in uploaded_images]
     elif doc_bytes:
         message_type = "document"
         user_display = clean_text or ""
@@ -2256,7 +2269,7 @@ async def send_assistant_message(
             override_org_id=org_id,
             override_media_bytes=media_bytes,
             override_media_mime=media_mime,
-            override_extra_images=extra_media_images if image_bytes else None,
+            override_extra_images=extra_media_images,
         )
     except Exception as exc:
         logger.error(f"[AdminAssistant] Pipeline error: {exc}", exc_info=True)

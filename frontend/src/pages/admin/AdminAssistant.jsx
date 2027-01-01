@@ -493,6 +493,8 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
     const pendingImagesRef = useRef([])
     pendingImagesRef.current = pendingImages
     const [pendingDoc, setPendingDoc] = useState(null)
+    const pendingDocRef = useRef(null)
+    pendingDocRef.current = pendingDoc
     const [dragOver, setDragOver] = useState(false)
     const [gpsLoading, setGpsLoading] = useState(false)
     const [lightboxImage, setLightboxImage] = useState(null)
@@ -1501,7 +1503,13 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                 audioChunksRef.current = []
                 setRecordSec(0)
                 if (blob.size > 500) {
-                    sendPayload({ textVal: inputText, audioBlob: blob, audioMime: finalMime })
+                    sendPayload({
+                        textVal: inputText,
+                        audioBlob: blob,
+                        audioMime: finalMime,
+                        imageFiles: (pendingImagesRef.current || []).map((it) => it.file),
+                        docFile: pendingDocRef.current,
+                    })
                 }
             }
 
@@ -2748,7 +2756,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                             )}
                                                         </div>
                                                     )}
-                                                    {meta.attachment_type === 'image' && (Array.isArray(meta.attachments) && meta.attachments.length > 1) ? (
+                                                    {(meta.attachment_type === 'image' || meta.attachment?.kind === 'image' || (Array.isArray(meta.attachments) && meta.attachments.length > 0)) && (Array.isArray(meta.attachments) && meta.attachments.length > 1) ? (
                                                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-1.5">
                                                             {meta.attachments.map((att, ai) => (
                                                                 <AssistantInlineImage
@@ -2759,7 +2767,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                                 />
                                                             ))}
                                                         </div>
-                                                    ) : meta.attachment_type === 'image' && (Array.isArray(meta.local_preview_urls) && meta.local_preview_urls.length > 1) ? (
+                                                    ) : (Array.isArray(meta.local_preview_urls) && meta.local_preview_urls.length > 1) ? (
                                                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-1.5">
                                                             {meta.local_preview_urls.map((lu, li) => (
                                                                 <AssistantInlineImage
@@ -2770,7 +2778,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                                 />
                                                             ))}
                                                         </div>
-                                                    ) : meta.attachment_type === 'image' && (meta.attachment?.id || meta.local_preview_url) ? (
+                                                    ) : (meta.attachment_type === 'image' || meta.attachment?.kind === 'image' || meta.local_preview_url) && (meta.attachment?.id || meta.local_preview_url) ? (
                                                         <AssistantInlineImage
                                                             attachment={meta.attachment}
                                                             localUrl={meta.local_preview_url}
@@ -3510,7 +3518,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                         )}
 
                         {pendingImages.length > 0 && (
-                            <div className="flex items-center gap-2 overflow-x-auto py-1 px-0.5">
+                            <div className="flex items-center gap-2.5 overflow-x-auto pt-2.5 pb-1 px-1">
                                 {pendingImages.map((item, idx) => (
                                     <div key={item.id} className="relative shrink-0">
                                         <img
@@ -3590,6 +3598,58 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                             <span className="tabular-nums">
                                                 {t('assistant.send_voice', 'Envoyer')} · {formatDuration(recordSec)}
                                             </span>
+                                        </button>
+                                    </div>
+                                ) : (pendingImages.length > 0 || pendingDoc) ? (
+                                    <div className="flex items-center gap-2.5">
+                                        <button
+                                            type="button"
+                                            disabled={sending}
+                                            onClick={() => {
+                                                stopSpeaking()
+                                                unlockAudioForIOS()
+                                                sendPayload({
+                                                    textVal: inputText,
+                                                    imageFiles: pendingImages.map((it) => it.file),
+                                                    docFile: pendingDoc,
+                                                })
+                                            }}
+                                            style={{
+                                                backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                            }}
+                                            className="flex-1 h-[58px] rounded-full font-black text-[17px] flex items-center justify-center gap-2.5 shadow-lg active:scale-[0.98] transition-transform cursor-pointer touch-manipulation disabled:opacity-55"
+                                        >
+                                            {sending ? (
+                                                <>
+                                                    <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                                                    <span>{t('assistant.thinking_short', 'Se procesează...')}</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Send className="w-5 h-5 shrink-0" />
+                                                    <span>
+                                                        {pendingImages.length > 1
+                                                            ? t('assistant.send_images_count', 'Envoyer ({{count}} photos)', { count: pendingImages.length })
+                                                            : pendingImages.length === 1
+                                                              ? t('assistant.send_one_image', 'Envoyer la photo')
+                                                              : t('assistant.send_file', 'Envoyer le fichier')}
+                                                    </span>
+                                                </>
+                                            )}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={sending}
+                                            onClick={() => {
+                                                stopSpeaking()
+                                                unlockAudioForIOS()
+                                                handleToggleRecording()
+                                            }}
+                                            title={t('assistant.record_voice_with_files', 'Dicter un message avec les fichiers')}
+                                            className="w-[58px] h-[58px] rounded-full bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.1] dark:border-white/[0.14] text-[color:var(--tenant-bg)] flex items-center justify-center shrink-0 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
+                                        >
+                                            <Mic className="w-6 h-6" />
                                         </button>
                                     </div>
                                 ) : (

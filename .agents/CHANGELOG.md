@@ -1,5 +1,16 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2027-01-01 20:03 — Fix buton `Trimite` în Modul Mașină pentru poze/PDF + trimitere voce cu poze atașate
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **UI Modul Mașină (`AdminAssistant.jsx`):** când sunt atașate poze sau fișiere (`pendingImages.length > 0 || pendingDoc`), bara de jos afișează acum butonul principal mare **`Trimite (N poze)` / `Trimite poza` / `Trimite fișierul`** + butonul secundar rotund `Mic` pentru a dicta o instrucțiune odată cu pozele; mărit padding-ul superior (`pt-2.5 pb-1 px-1`) la banda de miniaturi ca badge-urile `×` să nu fie tăiate sus.
+  - **Fix CRITIC Pydantic v2 HTTP 422 (`admin_assistant.py`):** schimbat `images: Optional[List[UploadFile]] = File(default=None)` → `images: List[UploadFile] = File(default=[])` (prins cu `TestClient` real — `Optional[List[UploadFile]]` întorcea `422 list_type` la upload multi-poză!).
+  - **Voce + Poze împreună (`AdminAssistant.jsx`, `admin_assistant.py`):** `mediaRecorder.onstop` include acum `pendingImagesRef.current` și `pendingDocRef.current`; backend-ul salvează toate imaginile atașate și le trimite în `override_extra_images` chiar și când `audio_bytes` este prezent; bula utilizatorului afișează atât transcriptul vocal, cât și pozele atașate.
+  - **i18n (`ro/fr/nl/en/de.json`):** adăugate cheile `send_images_count`, `send_one_image`, `send_file`.
+- **Fișiere:** `frontend/src/pages/admin/AdminAssistant.jsx`, `backend/app/api/admin_assistant.py`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** 4/4 `TestClient` multipart PASS, 5/5 Playwright mobile `390×844` PASS + screenshot-uri inspectate vizual, `npm run build` PASS, `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2027-01-01 16:33 — Blocaj strict anti-duplicat pentru lucrările deja încărcate (unic & lot multi-poză)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
