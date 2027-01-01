@@ -2826,7 +2826,11 @@ async def handle_voice_quote_group_message(
             return {"status": "ignored", "reason": "empty_message"}
 
         is_explicit_wappy_upload = bool(
-            re.search(r"\b(screen\s+wappy|capture\s+wappy|wappy[\s-]+screenshot)\b", str(body or ""), flags=re.IGNORECASE)
+            re.search(
+                r"(?:^\s*wappy\s*(?:→|->)|\b(?:screen\s+wappy|capture\s+wappy|wappy[\s-]+screenshot)\b)",
+                str(body or ""),
+                flags=re.IGNORECASE,
+            )
         )
         existing_for_merge = (
             None

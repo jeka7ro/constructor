@@ -148,12 +148,12 @@ function AssistantInlineImage({ attachment, localUrl, onZoom }) {
         <button
             type="button"
             onClick={() => onZoom?.({ url: srcUrl, filename: attachment?.filename || 'photo.jpg' })}
-            className="block rounded-xl overflow-hidden border border-black/15 dark:border-white/15 mb-1.5 cursor-zoom-in hover:opacity-95 transition-opacity max-w-[320px]"
+            className="no-pill block rounded-xl overflow-hidden border border-black/15 dark:border-white/15 bg-black/5 dark:bg-black/25 mb-1.5 cursor-zoom-in hover:opacity-95 transition-opacity max-w-[280px] sm:max-w-[320px]"
         >
             <img
                 src={srcUrl}
                 alt={attachment?.filename || 'Photo'}
-                className="w-full max-h-[320px] object-cover block"
+                className="w-auto max-w-full max-h-[360px] object-contain block"
             />
         </button>
     )
@@ -699,13 +699,32 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
             if (res?.data) {
                 const list = Array.isArray(res.data.threads) ? res.data.threads : []
                 setThreads(list)
-                if (isNewLaunch) {
+                const initialMsgs = Array.isArray(res.data.messages) ? res.data.messages : []
+                const activeId = res.data.active_thread_id || null
+                const activeThreadMeta = activeId ? list.find((th) => th.id === activeId) : null
+                const lastActivityRaw =
+                    (initialMsgs.length > 0 ? initialMsgs[initialMsgs.length - 1]?.created_at : null) ||
+                    activeThreadMeta?.updated_at ||
+                    activeThreadMeta?.created_at ||
+                    null
+                let isSameDayAsToday = false
+                if (lastActivityRaw) {
+                    const lastDt = new Date(lastActivityRaw)
+                    if (!Number.isNaN(lastDt.getTime())) {
+                        const nowDt = new Date()
+                        isSameDayAsToday =
+                            lastDt.getFullYear() === nowDt.getFullYear() &&
+                            lastDt.getMonth() === nowDt.getMonth() &&
+                            lastDt.getDate() === nowDt.getDate()
+                    }
+                }
+                if (isNewLaunch || (activeId && !isSameDayAsToday)) {
                     setActiveThreadId(null)
                     setMessages([])
                     setSidebarOpenMobile(false)
                 } else {
-                    setActiveThreadId(res.data.active_thread_id || null)
-                    setMessages(Array.isArray(res.data.messages) ? res.data.messages : [])
+                    setActiveThreadId(activeId)
+                    setMessages(initialMsgs)
                 }
                 const serverPrefs = res.data.preferences || {}
                 if (!userToggledAutoSpeakRef.current && typeof serverPrefs.assistant_auto_speak === 'boolean') {
@@ -1270,7 +1289,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
 
         setMessages((prev) => [...prev, optimisticUser])
         setInputText('')
-        if (textareaRef.current) textareaRef.current.style.height = '44px'
+        if (textareaRef.current) textareaRef.current.style.height = 'auto'
         const usedQuote = quotedMsg
         setQuotedMsg(null)
         if (pendingImageUrl) {
@@ -1485,7 +1504,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         if (!file || sending) return
         const isImg = String(file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(file.name || '')
         sendPayload({
-            textVal: t('assistant.wappy_auto_prompt', 'Capture Wappy → Devis en attente (BV ISOFLEX)'),
+            textVal: t('assistant.wappy_auto_prompt', 'Wappy → Devis en attente (BV ISOFLEX)'),
             imageFile: isImg ? file : null,
             docFile: isImg ? null : file,
         })
@@ -2104,8 +2123,8 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                 compact
                     ? 'relative flex h-full w-full bg-[#FFFFFF] dark:bg-[#1C1C1E] overflow-hidden'
                     : carMode || isFullScreen
-                      ? 'fixed inset-0 z-[9994] flex h-[100dvh] w-screen bg-[#FFFFFF] dark:bg-[#141416] overflow-hidden'
-                      : 'relative flex h-[calc(100dvh-48px-env(safe-area-inset-top,0px))] md:h-[calc(100dvh-96px-env(safe-area-inset-top,0px))] min-h-[380px] w-full bg-[#FFFFFF] dark:bg-[#1C1C1E] rounded-none md:rounded-2xl border-0 md:border border-black/[0.08] dark:border-white/[0.09] shadow-none md:shadow-sm overflow-hidden'
+                      ? 'pwa-fullscreen-root fixed inset-0 z-[9994] flex h-[100dvh] w-screen bg-[#FFFFFF] dark:bg-[#141416] overflow-hidden'
+                      : 'relative flex flex-1 h-full min-h-0 w-full bg-[#FFFFFF] dark:bg-[#1C1C1E] rounded-none md:rounded-2xl border-0 md:border border-black/[0.08] dark:border-white/[0.09] shadow-none md:shadow-sm overflow-hidden'
             } ${dragOver ? 'ring-2 ring-[color:var(--tenant-bg)]' : ''}`}
         >
             {/* ── Desktop Conversations Sidebar ── */}
@@ -2134,7 +2153,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                 <div
                     className={`shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 border-b border-black/[0.075] dark:border-white/[0.085] bg-white dark:bg-[#1C1C1E] ${
                         carMode || isFullScreen
-                            ? 'pt-[calc(env(safe-area-inset-top,0px)+10px)] pb-2.5'
+                            ? 'pwa-fullscreen-topbar pt-[calc(env(safe-area-inset-top,0px)+10px)] pb-2.5'
                             : 'py-2.5'
                     }`}
                 >
@@ -2364,11 +2383,11 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                 type="button"
                                                 disabled={sending}
                                                 onClick={() => wappyFileInputRef.current?.click()}
-                                                title={t('assistant.wappy_btn_title', 'Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)')}
+                                                title={t('assistant.wappy_btn_title', 'Importer depuis Wappy directement dans Devis en attente (client BV ISOFLEX)')}
                                                 className="w-full h-11 px-4 rounded-full text-[13.5px] font-bold inline-flex items-center justify-center gap-2 bg-[color:var(--tenant-accent-subtle)] border border-[color:var(--tenant-accent-border)] text-[color:var(--tenant-bg)] active:scale-[0.98] transition-all cursor-pointer touch-manipulation disabled:opacity-45"
                                             >
                                                 <ImagePlus className="w-4 h-4 shrink-0" />
-                                                <span className="truncate">{t('assistant.wappy_btn', 'Capture Wappy → Devis en attente')}</span>
+                                                <span className="truncate">{t('assistant.wappy_btn', 'Ajouter Wappy → Devis')}</span>
                                             </button>
                                         </div>
 
@@ -2477,11 +2496,11 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                 type="button"
                                                 disabled={sending}
                                                 onClick={() => wappyFileInputRef.current?.click()}
-                                                title={t('assistant.wappy_btn_title', 'Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)')}
+                                                title={t('assistant.wappy_btn_title', 'Importer depuis Wappy directement dans Devis en attente (client BV ISOFLEX)')}
                                                 className="w-full sm:w-auto h-9 px-4 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-[color:var(--tenant-accent-subtle)] border border-[color:var(--tenant-accent-border)] text-[color:var(--tenant-bg)] hover:border-[color:var(--tenant-bg)] cursor-pointer touch-manipulation whitespace-nowrap disabled:opacity-45"
                                             >
                                                 <ImagePlus className="w-3.5 h-3.5 shrink-0" />
-                                                <span>{t('assistant.wappy_btn', 'Capture Wappy → Devis en attente')}</span>
+                                                <span>{t('assistant.wappy_btn', 'Ajouter Wappy → Devis')}</span>
                                             </button>
                                         </div>
                                     </div>
@@ -3445,11 +3464,11 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     type="button"
                                     disabled={sending}
                                     onClick={() => wappyFileInputRef.current?.click()}
-                                    title={t('assistant.wappy_btn_title', 'Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)')}
+                                    title={t('assistant.wappy_btn_title', 'Importer depuis Wappy directement dans Devis en attente (client BV ISOFLEX)')}
                                     className="w-full h-11 rounded-full bg-[color:var(--tenant-accent-subtle)] border border-[color:var(--tenant-accent-border)] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
                                 >
                                     <ImagePlus className="w-4 h-4 text-[color:var(--tenant-bg)] shrink-0" />
-                                    <span className="truncate">{t('assistant.wappy_btn', 'Capture Wappy → Devis en attente')}</span>
+                                    <span className="truncate">{t('assistant.wappy_btn', 'Ajouter Wappy → Devis')}</span>
                                 </button>
                             </div>
                         ) : isRecording ? (
@@ -3485,50 +3504,8 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                         ) : (
                             <form
                                 onSubmit={handleFormSubmit}
-                                className="flex items-end gap-1 sm:gap-2 p-1.5 rounded-2xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] focus-within:ring-2 focus-within:ring-[color:var(--tenant-bg)] transition-shadow"
+                                className="flex flex-col gap-2 px-3 pt-2.5 pb-2 rounded-2xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.1] focus-within:ring-2 focus-within:ring-[color:var(--tenant-bg)] transition-shadow"
                             >
-                                {carMode && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setCarKeyboardOpen(false)}
-                                        title={t('assistant.car_mode_btn', 'Mode Voiture')}
-                                        className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[color:var(--tenant-bg)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer touch-manipulation shrink-0"
-                                    >
-                                        <Car className="w-5 h-5" />
-                                    </button>
-                                )}
-
-                                <button
-                                    type="button"
-                                    disabled={sending}
-                                    onClick={() => fileInputRef.current?.click()}
-                                    title={t('assistant.attach_image', 'Joindre une photo, PDF ou document (ou Ctrl/Cmd+V)')}
-                                    className="min-w-[42px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
-                                >
-                                    <Paperclip className="w-5 h-5" />
-                                </button>
-
-                                <button
-                                    type="button"
-                                    disabled={sending || gpsLoading}
-                                    onClick={handleShareGps}
-                                    title={t('assistant.send_gps', 'Envoyer ma position GPS actuelle')}
-                                    className="min-w-[42px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
-                                >
-                                    {gpsLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <MapPin className="w-5 h-5" />}
-                                </button>
-
-                                <button
-                                    type="button"
-                                    disabled={sending}
-                                    onClick={() => wappyFileInputRef.current?.click()}
-                                    title={t('assistant.wappy_btn_title', 'Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)')}
-                                    className="h-9 self-center px-2.5 sm:px-3 rounded-full bg-white dark:bg-[#1C1C1E] border border-[color:var(--tenant-accent-border)] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] text-[12px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer touch-manipulation disabled:opacity-40"
-                                >
-                                    <ImagePlus className="w-3.5 h-3.5 text-[color:var(--tenant-bg)] shrink-0" />
-                                    <span>{t('assistant.wappy_short', 'Capture Wappy')}</span>
-                                </button>
-
                                 <textarea
                                     ref={textareaRef}
                                     rows={1}
@@ -3540,58 +3517,105 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     onKeyDown={handleKeyDown}
                                     onPaste={handleClipboardPaste}
                                     placeholder={t('assistant.placeholder', 'Écrivez ou dictez une commande...')}
-                                    className="flex-1 min-w-0 bg-transparent border-0 resize-none py-2.5 px-1 text-[16px] sm:text-[14.5px] leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#8E8E93] focus:outline-none max-h-[140px]"
+                                    className="w-full min-w-0 bg-transparent border-0 resize-none py-0.5 px-0.5 text-[16px] sm:text-[14.5px] leading-snug text-[#1D1D1F] dark:text-[#F5F5F7] placeholder:text-[#8E8E93] focus:outline-none max-h-[140px]"
                                 />
 
-                                {/* Mobile WhatsApp pattern: single primary Mic button when empty, swaps to Send when text/file is ready; Desktop shows both */}
-                                {(!inputText.trim() && !pendingImage && !pendingDoc) ? (
-                                    <button
-                                        type="button"
-                                        disabled={sending}
-                                        onClick={() => {
-                                            stopSpeaking()
-                                            unlockAudioForIOS()
-                                            handleToggleRecording()
-                                        }}
-                                        title={t('assistant.record_voice', 'Dicter un message vocal')}
-                                        style={{
-                                            backgroundColor: 'var(--tenant-bg, #18181B)',
-                                            color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                        }}
-                                        className="min-w-[46px] min-h-[46px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
-                                    >
-                                        {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Mic className="w-5 h-5" />}
-                                    </button>
-                                ) : (
-                                    <>
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        {carMode && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setCarKeyboardOpen(false)}
+                                                title={t('assistant.car_mode_btn', 'Mode Voiture')}
+                                                className="w-9 h-9 rounded-full flex items-center justify-center text-[color:var(--tenant-bg)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer touch-manipulation shrink-0"
+                                            >
+                                                <Car className="w-4.5 h-4.5" />
+                                            </button>
+                                        )}
+
                                         <button
                                             type="button"
                                             disabled={sending}
-                                            onClick={() => {
-                                                stopSpeaking()
-                                                unlockAudioForIOS()
-                                                handleToggleRecording()
-                                            }}
-                                            title={t('assistant.record_voice', 'Dicter un message vocal')}
-                                            className="hidden sm:flex min-w-[44px] min-h-[44px] rounded-xl items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                            onClick={() => fileInputRef.current?.click()}
+                                            title={t('assistant.attach_image', 'Joindre une photo, PDF ou document (ou Ctrl/Cmd+V)')}
+                                            className="w-9 h-9 rounded-full flex items-center justify-center bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] text-[#48484A] dark:text-[#AEAEB2] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
                                         >
-                                            <Mic className="w-5 h-5" />
+                                            <Paperclip className="w-4 h-4" />
                                         </button>
 
                                         <button
-                                            type="submit"
-                                            disabled={sending}
-                                            title={t('assistant.send', 'Envoyer')}
-                                            style={{
-                                                backgroundColor: 'var(--tenant-bg, #18181B)',
-                                                color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                            }}
-                                            className="min-w-[46px] min-h-[46px] sm:min-w-[44px] sm:min-h-[44px] rounded-xl flex items-center justify-center shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation shrink-0 disabled:opacity-35"
+                                            type="button"
+                                            disabled={sending || gpsLoading}
+                                            onClick={handleShareGps}
+                                            title={t('assistant.send_gps', 'Envoyer ma position GPS actuelle')}
+                                            className="w-9 h-9 rounded-full flex items-center justify-center bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] text-[#48484A] dark:text-[#AEAEB2] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
                                         >
-                                            {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-4.5 h-4.5" />}
+                                            {gpsLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4" />}
                                         </button>
-                                    </>
-                                )}
+
+                                        <button
+                                            type="button"
+                                            disabled={sending}
+                                            onClick={() => wappyFileInputRef.current?.click()}
+                                            title={t('assistant.wappy_btn_title', 'Importer depuis Wappy directement dans Devis en attente (client BV ISOFLEX)')}
+                                            className="h-9 px-3 rounded-full bg-white dark:bg-[#1C1C1E] border border-[color:var(--tenant-accent-border)] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] text-[12.5px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer touch-manipulation disabled:opacity-40"
+                                        >
+                                            <ImagePlus className="w-3.5 h-3.5 text-[color:var(--tenant-bg)] shrink-0" />
+                                            <span>{t('assistant.wappy_short', 'Wappy')}</span>
+                                        </button>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                        {(!inputText.trim() && !pendingImage && !pendingDoc) ? (
+                                            <button
+                                                type="button"
+                                                disabled={sending}
+                                                onClick={() => {
+                                                    stopSpeaking()
+                                                    unlockAudioForIOS()
+                                                    handleToggleRecording()
+                                                }}
+                                                title={t('assistant.record_voice', 'Dicter un message vocal')}
+                                                style={{
+                                                    backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                    color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                }}
+                                                className="w-10 h-10 rounded-full flex items-center justify-center shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                            >
+                                                {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Mic className="w-5 h-5" />}
+                                            </button>
+                                        ) : (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    disabled={sending}
+                                                    onClick={() => {
+                                                        stopSpeaking()
+                                                        unlockAudioForIOS()
+                                                        handleToggleRecording()
+                                                    }}
+                                                    title={t('assistant.record_voice', 'Dicter un message vocal')}
+                                                    className="hidden sm:flex w-10 h-10 rounded-full items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
+                                                >
+                                                    <Mic className="w-4.5 h-4.5" />
+                                                </button>
+
+                                                <button
+                                                    type="submit"
+                                                    disabled={sending}
+                                                    title={t('assistant.send', 'Envoyer')}
+                                                    style={{
+                                                        backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                        color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                    }}
+                                                    className="w-10 h-10 rounded-full flex items-center justify-center shadow-xs hover:opacity-90 transition-opacity cursor-pointer touch-manipulation shrink-0 disabled:opacity-35"
+                                                >
+                                                    {sending ? <Loader2 className="w-4.5 h-4.5 animate-spin" /> : <Send className="w-4.5 h-4.5" />}
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
                             </form>
                         )}
                     </div>

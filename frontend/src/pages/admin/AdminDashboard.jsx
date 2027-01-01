@@ -1384,7 +1384,7 @@ export default function AdminDashboard() {
 
 
             {/* Layout below header */}
-            <div className="flex-1 flex min-h-0 relative">
+            <div className={`flex-1 flex min-h-0 relative ${darkMode ? 'bg-[#0C0C0E]' : 'bg-[color:var(--ui-canvas)]'}`}>
             {/* Mobile Sidebar Overlay */}
             {sidebarOpen && (
                 <div 
@@ -1528,14 +1528,17 @@ export default function AdminDashboard() {
                     ref={mainWorkspaceRef}
                     onScroll={handleWorkspaceScroll}
                     className={`tps-main-workspace flex-1 overflow-x-hidden relative custom-scrollbar transition-colors ${
-                        location.pathname.startsWith('/admin/chats') || location.pathname.startsWith('/admin/assistant')
-                            ? 'overflow-y-auto md:overflow-hidden'
-                            : 'overflow-y-auto'
+                        location.pathname.startsWith('/admin/assistant')
+                            ? 'overflow-hidden flex flex-col'
+                            : location.pathname.startsWith('/admin/chats')
+                              ? 'overflow-y-auto md:overflow-hidden'
+                              : 'overflow-y-auto'
                     } ${darkMode ? 'bg-slate-950' : 'bg-slate-50'}`}
                 >
                     {/* Page Content with smooth fade transition */}
                     <div
                         key={location.pathname}
+                        className={location.pathname.startsWith('/admin/assistant') ? 'flex-1 flex flex-col min-h-0 h-full' : ''}
                         style={{
                             animation: 'pageFade 0.2s ease both'
                         }}
@@ -1543,7 +1546,7 @@ export default function AdminDashboard() {
                         <div
                             className={`tps-main-inner w-full ${
                                 location.pathname.startsWith('/admin/assistant')
-                                    ? 'p-0 md:px-4 md:pt-0 md:pb-3'
+                                    ? 'flex-1 flex flex-col min-h-0 h-full p-0 md:px-4 md:pt-0 md:pb-3'
                                     : location.pathname.startsWith('/admin/chats')
                                       ? 'px-2.5 pt-2 pb-2 md:px-4 md:pt-0 md:pb-3'
                                       : 'px-2.5 pt-2 pb-20 md:p-4 md:pt-0 md:pb-24'

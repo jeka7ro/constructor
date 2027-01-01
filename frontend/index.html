@@ -4,11 +4,25 @@
 <head>
   <meta charset="UTF-8" />
   <link rel="icon" type="image/png" href="https://ltxbghtnygnguoegtgfo.supabase.co/storage/v1/object/public/uploads/logos/2ae150ba-bac0-47ad-803e-7ff0a9c69dd1.png" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Davide Chape" />
+  <script>
+    (function () {
+      try {
+        var isStandalone =
+          window.navigator.standalone === true ||
+          (window.matchMedia &&
+            (window.matchMedia('(display-mode: standalone)').matches ||
+              window.matchMedia('(display-mode: fullscreen)').matches));
+        if (isStandalone) {
+          document.documentElement.classList.add('ios-pwa-standalone');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function(registrations) {

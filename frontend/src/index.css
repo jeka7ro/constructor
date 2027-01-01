@@ -874,7 +874,7 @@ html:not(.dark) .tahoe-btn-secondary {
 }
 
 /* Global macOS Tahoe Capsule Buttons & Pill Controls across the application */
-button:not(.aspect-square):not([class*="flex-col"]):not([class*="text-left"]):not([class*="rounded-2xl"]):not([class*="rounded-3xl"]):not([role="switch"]),
+button:not(.aspect-square):not([class*="flex-col"]):not([class*="text-left"]):not([class*="rounded-2xl"]):not([class*="rounded-3xl"]):not([role="switch"]):not(:has(> img)):not(.no-pill),
 a[class*="px-"][class*="py-"][class*="rounded-lg"],
 a[class*="px-"][class*="py-"][class*="rounded-xl"],
 select[class*="rounded-lg"],
@@ -1209,40 +1209,87 @@ a:focus-visible,
    8. iOS 26 / iPhone 17, 17 Pro Max & iPhone Duo Standalone PWA Safe-Area Hardening
    Eliminates iOS translucent status-bar blur over header & top toolbars on ALL iPhones
    ═══════════════════════════════════════════════════════════════════════════ */
-@media (display-mode: standalone) {
+/* Standalone PWA (iOS 26 Add to Home Screen): pin shell with inset:0 (no bottom chin gap) & zero artificial top bloat */
+html.ios-pwa-standalone,
+html.ios-pwa-standalone body {
+  overscroll-behavior: none;
+  height: 100% !important;
+  background-color: var(--tenant-accent, #068bb7) !important;
+}
+
+.dark html.ios-pwa-standalone,
+.dark html.ios-pwa-standalone body,
+html.ios-pwa-standalone[data-theme="dark"],
+html.ios-pwa-standalone[data-theme="dark"] body {
+  background-color: #1C1C1E !important;
+}
+
+html.ios-pwa-standalone .pwa-safe-root,
+html.ios-pwa-standalone .pwa-fullscreen-root {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  padding-top: env(safe-area-inset-top, 0px) !important;
+}
+
+html.ios-pwa-standalone .pwa-safe-header {
+  background-color: var(--tenant-accent, #068bb7) !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+.dark html.ios-pwa-standalone .pwa-safe-header,
+html.ios-pwa-standalone[data-theme="dark"] .pwa-safe-header {
+  background-color: #1C1C1E !important;
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen) {
   html,
   body {
     overscroll-behavior: none;
-    background-color: var(--tenant-accent, #068bb7);
+    height: 100% !important;
+    background-color: var(--tenant-accent, #068bb7) !important;
   }
 
+  .dark html,
   .dark body,
+  html[data-theme="dark"],
   html[data-theme="dark"] body {
-    background-color: #1C1C1E;
+    background-color: #1C1C1E !important;
   }
 
-  /* Push entire app root cleanly BELOW the Dynamic Island / status bar on ALL widths (normal, Pro Max, Duo folded & unfolded) */
-  .pwa-safe-root {
-    padding-top: env(safe-area-inset-top, 0px);
-    background-color: var(--tenant-accent, #068bb7);
-  }
-
-  .dark .pwa-safe-root,
-  html[data-theme="dark"] .pwa-safe-root {
-    background-color: #1C1C1E;
+  .pwa-safe-root,
+  .pwa-fullscreen-root {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    padding-top: env(safe-area-inset-top, 0px) !important;
   }
 
   .pwa-safe-header {
-    padding-top: 0 !important;
+    background-color: var(--tenant-accent, #068bb7) !important;
     background-image: none !important;
     box-shadow: none !important;
+  }
+
+  .dark .pwa-safe-header,
+  html[data-theme="dark"] .pwa-safe-header {
+    background-color: #1C1C1E !important;
   }
 }
 
 /* Crisp mobile header — zero blurry drop-shadow bleeding over top toolbars on iOS Chrome/Safari */
 @media (max-width: 767px) {
   .pwa-safe-header {
+    background-color: var(--tenant-accent, #068bb7) !important;
     background-image: none !important;
     box-shadow: none !important;
+  }
+
+  .dark .pwa-safe-header,
+  html[data-theme="dark"] .pwa-safe-header {
+    background-color: #1C1C1E !important;
   }
 }
