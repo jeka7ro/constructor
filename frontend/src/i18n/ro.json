@@ -4512,6 +4512,10 @@
         "thinking_short": "Se procesează...",
         "car_stop_and_speak": "Oprește și vorbește",
         "attach_short": "Poză / PDF",
+        "wappy_btn": "Adaugă screen din Wappy → Devize",
+        "wappy_short": "Screen Wappy",
+        "wappy_btn_title": "Adaugă printscreen din Wappy direct în Devize în așteptare (client BV ISOFLEX)",
+        "wappy_auto_prompt": "Screen Wappy → Devize în așteptare (BV ISOFLEX)",
         "type_short": "Scrie",
         "qw_title": "Creează deviz nou",
         "qw_subtitle": "Client existent sau nou · GPS · Chape / PUR / EPS",
@@ -4546,6 +4550,7 @@
         "send_live_track_title": "Trimite link Live Tracking (Uber)",
         "wo_chat_btn": "Chat client pe acest deviz",
         "wo_chat_placeholder": "Scrie mesaj pentru {{client}} (tradus automat în {{lang}})...",
-        "wo_chat_sent": "Mesaj trimis în chatul devizului!"
+        "wo_chat_sent": "Mesaj trimis în chatul devizului!",
+        "open_google_maps": "Deschide adresa în Google Maps"
     }
 }

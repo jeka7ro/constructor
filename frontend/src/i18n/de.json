@@ -4352,6 +4352,10 @@
         "thinking_short": "Wird verarbeitet...",
         "car_stop_and_speak": "Stoppen & sprechen",
         "attach_short": "Foto / PDF",
+        "wappy_btn": "Wappy-Screenshot → Angebote",
+        "wappy_short": "Wappy",
+        "wappy_btn_title": "Wappy-Screenshot direkt zu offenen Angeboten hinzufügen (Kunde BV ISOFLEX)",
+        "wappy_auto_prompt": "Wappy-Screenshot → Offene Angebote (BV ISOFLEX)",
         "type_short": "Schreiben",
         "qw_title": "Neues Angebot erstellen",
         "qw_subtitle": "Bestehender oder neuer Kunde · GPS · Estrich / PUR / EPS",
@@ -4386,6 +4390,7 @@
         "send_live_track_title": "Live-Tracking-Link senden",
         "wo_chat_btn": "Kundenchat für dieses Angebot",
         "wo_chat_placeholder": "Nachricht an {{client}} (auto-übersetzt in {{lang}})...",
-        "wo_chat_sent": "Nachricht im Angebots-Chat gesendet!"
+        "wo_chat_sent": "Nachricht im Angebots-Chat gesendet!",
+        "open_google_maps": "Adresse in Google Maps öffnen"
     }
 }

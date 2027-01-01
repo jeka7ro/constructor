@@ -3,15 +3,97 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy import desc, text
-from app.database import get_db
+from app.database import get_db, SessionLocal
 from app.models import WorkOrder, WorkOrderMessage
+import asyncio
 import logging
 import re
 import os
+import threading
+import time
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# UltraMsg webhook deduplication & per-group FIFO lock (prevents timeout retry storms & DB races)
+_ULTRAMSG_SEEN_IDS: dict = {}
+_ULTRAMSG_DEDUP_LOCK = threading.Lock()
+_ULTRAMSG_GROUP_LOCKS: dict = {}
+_ULTRAMSG_BG_TASKS: set = set()
+
+
+def _is_duplicate_ultramsg_id(msg_id: str, ttl_sec: float = 900.0) -> bool:
+    """Thread-safe TTL deduplication for UltraMsg webhook message IDs."""
+    if not msg_id:
+        return False
+    now = time.monotonic()
+    with _ULTRAMSG_DEDUP_LOCK:
+        expired = [k for k, ts in _ULTRAMSG_SEEN_IDS.items() if (now - ts) > ttl_sec]
+        for k in expired:
+            del _ULTRAMSG_SEEN_IDS[k]
+        if msg_id in _ULTRAMSG_SEEN_IDS:
+            return True
+        _ULTRAMSG_SEEN_IDS[msg_id] = now
+        return False
+
+
+async def _process_ultramsg_group_bg(
+    group_id: str,
+    sender_phone: str,
+    sender_name: str,
+    body: str,
+    media_url: str,
+    message_type: str,
+    raw_data: dict,
+) -> None:
+    """Processes incoming @g.us messages strictly FIFO per group in background so UltraMsg receives instant 200 OK."""
+    lock = _ULTRAMSG_GROUP_LOCKS.setdefault(group_id, asyncio.Lock())
+    async with lock:
+        db_bg = SessionLocal()
+        try:
+            try:
+                from app.services.voice_quote_service import handle_voice_quote_group_message
+                vq_res = await handle_voice_quote_group_message(
+                    db=db_bg,
+                    group_id=group_id,
+                    sender_phone=sender_phone,
+                    sender_name=sender_name,
+                    body=body,
+                    media_url=media_url,
+                    message_type=message_type,
+                    raw_data=raw_data,
+                )
+                if vq_res is not None:
+                    return
+            except Exception as vq_err:
+                logger.error(f"Voice quote WhatsApp group handler error: {vq_err}", exc_info=True)
+                try:
+                    db_bg.rollback()
+                except Exception:
+                    pass
+
+            try:
+                from app.services.site_logistics_service import handle_team_whatsapp_group_message
+                await handle_team_whatsapp_group_message(
+                    db=db_bg,
+                    group_id=group_id,
+                    sender_name=sender_name,
+                    body=body,
+                    media_url=media_url,
+                    message_type=message_type,
+                )
+            except Exception as grp_err:
+                logger.error(f"Team WhatsApp group handler error: {grp_err}", exc_info=True)
+                try:
+                    db_bg.rollback()
+                except Exception:
+                    pass
+        finally:
+            try:
+                db_bg.close()
+            except Exception:
+                pass
 
 
 def _find_best_work_order_for_phone(db: Session, phone_suffix: str):
@@ -347,16 +429,18 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
     if data.get("from_me") is True or data.get("fromMe") is True:
         return {"status": "ignored", "message": "Self message ignored"}
 
-    # Handle registered WhatsApp groups (@g.us):
-    # 1) Dedicated Voice/Text Quick-Quote admin group (preview -> OK/ACCEPT -> PDF -> TRIMITE)
-    # 2) Registered Team WhatsApp groups (morning measurements & Bremat photos)
+    msg_id = str(data.get("id") or "").strip()
+    if msg_id and _is_duplicate_ultramsg_id(msg_id):
+        logger.info(f"UltraMsg webhook duplicate ignored: {msg_id}")
+        return {"status": "duplicate_ignored", "msg_id": msg_id}
+
+    # Handle registered WhatsApp groups (@g.us) asynchronously with per-group FIFO lock
+    # so UltraMsg gets HTTP 200 OK in <10ms and NEVER retries slow AI calls in parallel!
     if "@g.us" in str(sender):
         sender_name = str(data.get("pushname") or data.get("author") or "Echipă")
         sender_phone = str(data.get("author") or "")
-        try:
-            from app.services.voice_quote_service import handle_voice_quote_group_message
-            vq_res = await handle_voice_quote_group_message(
-                db=db,
+        task = asyncio.create_task(
+            _process_ultramsg_group_bg(
                 group_id=str(sender),
                 sender_phone=sender_phone,
                 sender_name=sender_name,
@@ -365,25 +449,10 @@ async def ultramsg_webhook(request: Request, db: Session = Depends(get_db)):
                 message_type=str(data.get("type") or "chat"),
                 raw_data=data,
             )
-            if vq_res is not None:
-                return vq_res
-        except Exception as vq_err:
-            logger.error(f"Voice quote WhatsApp group handler error: {vq_err}")
-
-        try:
-            from app.services.site_logistics_service import handle_team_whatsapp_group_message
-            res = await handle_team_whatsapp_group_message(
-                db=db,
-                group_id=str(sender),
-                sender_name=sender_name,
-                body=str(data.get("body") or ""),
-                media_url=str(data.get("media") or ""),
-                message_type=str(data.get("type") or "chat"),
-            )
-            return res
-        except Exception as grp_err:
-            logger.error(f"Team WhatsApp group handler error: {grp_err}")
-            return {"status": "ignored", "message": "Group handler error"}
+        )
+        _ULTRAMSG_BG_TASKS.add(task)
+        task.add_done_callback(_ULTRAMSG_BG_TASKS.discard)
+        return {"status": "accepted_async", "msg_id": msg_id}
 
     message_type = data.get("type", "chat")
     body = data.get("body", "")

@@ -4539,6 +4539,10 @@
         "thinking_short": "Traitement en cours...",
         "car_stop_and_speak": "Arrêter et parler",
         "attach_short": "Photo / PDF",
+        "wappy_btn": "Capture Wappy → Devis en attente",
+        "wappy_short": "Capture Wappy",
+        "wappy_btn_title": "Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)",
+        "wappy_auto_prompt": "Capture Wappy → Devis en attente (BV ISOFLEX)",
         "type_short": "Écrire",
         "qw_title": "Créer un nouveau devis",
         "qw_subtitle": "Client existant ou nouveau · GPS · Chape / PUR / EPS",
@@ -4573,6 +4577,7 @@
         "send_live_track_title": "Envoyer le lien de suivi en direct",
         "wo_chat_btn": "Chat client du devis",
         "wo_chat_placeholder": "Message pour {{client}} (traduit auto en {{lang}})...",
-        "wo_chat_sent": "Message envoyé dans le chat du devis !"
+        "wo_chat_sent": "Message envoyé dans le chat du devis !",
+        "open_google_maps": "Ouvrir l’adresse dans Google Maps"
     }
 }

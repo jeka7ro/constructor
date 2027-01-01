@@ -4409,6 +4409,10 @@
         "thinking_short": "Bezig met verwerken...",
         "car_stop_and_speak": "Stop en spreek",
         "attach_short": "Foto / PDF",
+        "wappy_btn": "Wappy-screenshot → Offertes",
+        "wappy_short": "Wappy",
+        "wappy_btn_title": "Wappy-screenshot direct toevoegen aan Offertes in afwachting (klant BV ISOFLEX)",
+        "wappy_auto_prompt": "Wappy-screenshot → Offertes in afwachting (BV ISOFLEX)",
         "type_short": "Typen",
         "qw_title": "Nieuwe offerte maken",
         "qw_subtitle": "Bestaande of nieuwe klant · GPS · Chape / PUR / EPS",
@@ -4443,6 +4447,7 @@
         "send_live_track_title": "Live tracking link sturen",
         "wo_chat_btn": "Klantchat van deze offerte",
         "wo_chat_placeholder": "Bericht voor {{client}} (auto-vertaald naar {{lang}})...",
-        "wo_chat_sent": "Bericht verzonden in de offertechat!"
+        "wo_chat_sent": "Bericht verzonden in de offertechat!",
+        "open_google_maps": "Adres openen in Google Maps"
     }
 }

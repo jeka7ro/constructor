@@ -738,14 +738,18 @@ def _extract_web_actions(
         actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "danger"})
         return actions
 
+    is_no_outreach = "isoflex" in s_low
+
     if "Verifică PDF-ul" in s or ("TRIMITE WHATSAPP" in s and "TRIMITE EMAIL" in s):
-        actions.append({"label": "Envoyer WhatsApp + Email", "cmd": "TRIMITE", "icon": "send", "variant": "primary"})
-        actions.append({"label": "WhatsApp", "cmd": "TRIMITE WHATSAPP", "icon": "message", "variant": "secondary"})
-        actions.append({"label": "Email", "cmd": "TRIMITE EMAIL", "icon": "mail", "variant": "secondary"})
+        if not is_no_outreach:
+            actions.append({"label": "Envoyer WhatsApp + Email", "cmd": "TRIMITE", "icon": "send", "variant": "primary"})
+            actions.append({"label": "WhatsApp", "cmd": "TRIMITE WHATSAPP", "icon": "message", "variant": "secondary"})
+            actions.append({"label": "Email", "cmd": "TRIMITE EMAIL", "icon": "mail", "variant": "secondary"})
         return actions
 
     if "Confirmi să-l trimit clientului" in s:
-        actions.append({"label": "Confirmer l'envoi", "cmd": "OK", "icon": "check", "variant": "primary"})
+        if not is_no_outreach:
+            actions.append({"label": "Confirmer l'envoi", "cmd": "OK", "icon": "check", "variant": "primary"})
         actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "danger"})
         return actions
 
@@ -754,26 +758,27 @@ def _extract_web_actions(
         actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "secondary"})
         return actions
 
-    # Internal modification (date/team/time/discount changed, not yet sent to client) -> 1-tap notify client!
+    # Internal modification (date/team/time/discount changed, not yet sent to client) -> 1-tap notify client (never for ISOFLEX)!
     if first_qno and ("Modificare internă" in s or "NU s-a trimis niciun email" in s):
-        actions.append({
-            "label": "Envoyer WhatsApp + Email",
-            "cmd": f"Trimite {first_qno} clientului pe WhatsApp și Email",
-            "icon": "send",
-            "variant": "primary",
-        })
-        actions.append({
-            "label": "WhatsApp",
-            "cmd": f"Trimite {first_qno} clientului pe WhatsApp",
-            "icon": "message",
-            "variant": "secondary",
-        })
-        actions.append({
-            "label": "Email",
-            "cmd": f"Trimite {first_qno} clientului pe Email",
-            "icon": "mail",
-            "variant": "secondary",
-        })
+        if not is_no_outreach:
+            actions.append({
+                "label": "Envoyer WhatsApp + Email",
+                "cmd": f"Trimite {first_qno} clientului pe WhatsApp și Email",
+                "icon": "send",
+                "variant": "primary",
+            })
+            actions.append({
+                "label": "WhatsApp",
+                "cmd": f"Trimite {first_qno} clientului pe WhatsApp",
+                "icon": "message",
+                "variant": "secondary",
+            })
+            actions.append({
+                "label": "Email",
+                "cmd": f"Trimite {first_qno} clientului pe Email",
+                "icon": "mail",
+                "variant": "secondary",
+            })
         actions.append({
             "label": "Voir PDF",
             "cmd": f"Trimite-mi PDF-ul de la {first_qno}",
@@ -866,7 +871,7 @@ def _extract_web_actions(
         actions.append({"label": "Săptămâna viitoare", "cmd": "Ce avem săptămâna viitoare?", "icon": "calendar", "variant": "secondary"})
         return actions
 
-    # Single work order status / details -> PDF + Notify Client
+    # Single work order status / details -> PDF + Notify Client (never for ISOFLEX)
     if first_qno and ("status" in s_low or "fișa" in s_low or "stadiu" in s_low or "devizul" in s_low):
         actions.append({
             "label": "Voir PDF",
@@ -874,36 +879,38 @@ def _extract_web_actions(
             "icon": "file",
             "variant": "primary",
         })
-        actions.append({
-            "label": "Envoyer WhatsApp + Email",
-            "cmd": f"Trimite {first_qno} clientului pe WhatsApp și Email",
-            "icon": "send",
-            "variant": "secondary",
-        })
-        actions.append({
-            "label": "WhatsApp",
-            "cmd": f"Trimite {first_qno} clientului pe WhatsApp",
-            "icon": "message",
-            "variant": "secondary",
-        })
-        actions.append({
-            "label": "Email",
-            "cmd": f"Trimite {first_qno} clientului pe Email",
-            "icon": "mail",
-            "variant": "secondary",
-        })
+        if not is_no_outreach:
+            actions.append({
+                "label": "Envoyer WhatsApp + Email",
+                "cmd": f"Trimite {first_qno} clientului pe WhatsApp și Email",
+                "icon": "send",
+                "variant": "secondary",
+            })
+            actions.append({
+                "label": "WhatsApp",
+                "cmd": f"Trimite {first_qno} clientului pe WhatsApp",
+                "icon": "message",
+                "variant": "secondary",
+            })
+            actions.append({
+                "label": "Email",
+                "cmd": f"Trimite {first_qno} clientului pe Email",
+                "icon": "mail",
+                "variant": "secondary",
+            })
         return actions
 
-    # Specific client card -> 1-tap prefill message + Clients page
+    # Specific client card -> 1-tap prefill message (never for ISOFLEX) + Clients page
     m_cl = re.search(r"Fișa clientului \*([^*]+)\*", s)
     if m_cl:
         cl_name = m_cl.group(1).strip()
-        actions.append({
-            "label": "Envoyer un message",
-            "prefill": f"Trimite un mesaj lui {cl_name} pe WhatsApp și Email: ",
-            "icon": "message",
-            "variant": "primary",
-        })
+        if not is_no_outreach and "isoflex" not in cl_name.lower():
+            actions.append({
+                "label": "Envoyer un message",
+                "prefill": f"Trimite un mesaj lui {cl_name} pe WhatsApp și Email: ",
+                "icon": "message",
+                "variant": "primary",
+            })
         actions.append({"label": "Clients", "href": "/admin/clients", "icon": "external-link", "variant": "secondary"})
         return actions
 
@@ -1040,8 +1047,12 @@ def _build_wo_quick_controls(
                 "id": str(w.id),
                 "quote_number": str(w.quote_number),
                 "client_name": cname,
+                "no_outreach": ("isoflex" in cname.lower()),
                 "token": str(w.token or ""),
                 "client_language": (str(w.client_language or "fr").lower().split("-")[0].strip() or "fr"),
+                "site_address": str(w.site_address or "").strip(),
+                "site_latitude": float(w.site_latitude) if w.site_latitude is not None else None,
+                "site_longitude": float(w.site_longitude) if w.site_longitude is not None else None,
                 "start_date": w.start_date.isoformat() if w.start_date else "",
                 "start_date_display": w.start_date.strftime("%d.%m.%Y") if w.start_date else "",
                 "team_name": cur_tm,
@@ -1125,8 +1136,12 @@ def _enrich_messages_wo_controls(db: Session, org_id: str, messages_out: List[di
                     "id": str(w.id),
                     "quote_number": str(w.quote_number),
                     "client_name": cname,
+                    "no_outreach": ("isoflex" in cname.lower()),
                     "token": str(w.token or ""),
                     "client_language": (str(w.client_language or "fr").lower().split("-")[0].strip() or "fr"),
+                    "site_address": str(w.site_address or "").strip(),
+                    "site_latitude": float(w.site_latitude) if w.site_latitude is not None else None,
+                    "site_longitude": float(w.site_longitude) if w.site_longitude is not None else None,
                     "start_date": w.start_date.isoformat() if w.start_date else "",
                     "start_date_display": w.start_date.strftime("%d.%m.%Y") if w.start_date else "",
                     "team_name": cur_tm,
@@ -2092,7 +2107,17 @@ async def send_assistant_message(
     )
 
     if not captured:
-        if transport_state.get("rate_limited"):
+        if transport_state.get("ai_error_code") == 402:
+            captured.append({
+                "kind": "text",
+                "content": "Creditele Google AI Studio sunt epuizate (HTTP 402). Reîncarcă proiectul în https://aistudio.google.com/spend ca să revină comenzile vocale și pozele — butoanele rapide din aplicație funcționează în continuare fără Gemini.",
+            })
+        elif transport_state.get("ai_error_code") in (401, 403):
+            captured.append({
+                "kind": "text",
+                "content": f"Cheia Google Gemini API a fost respinsă (HTTP {transport_state.get('ai_error_code')}). Verifică variabila GEMINI_API_KEY în Railway.",
+            })
+        elif transport_state.get("rate_limited"):
             captured.append({
                 "kind": "text",
                 "content": "Google Gemini este momentan suprasolicitat (limită temporară de cereri / 429). Încearcă din nou în 15–30 de secunde — butoanele rapide de Planning, Briefing, Devize, Echipă și Calendar funcționează instant și fără Gemini.",

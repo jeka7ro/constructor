@@ -4438,6 +4438,10 @@
         "thinking_short": "Processing...",
         "car_stop_and_speak": "Stop & speak",
         "attach_short": "Photo / PDF",
+        "wappy_btn": "Add Wappy screen → Quotes",
+        "wappy_short": "Wappy screen",
+        "wappy_btn_title": "Add a Wappy screenshot directly to Pending Quotes (client BV ISOFLEX)",
+        "wappy_auto_prompt": "Wappy screenshot → Pending quotes (BV ISOFLEX)",
         "type_short": "Type",
         "qw_title": "Create new quote",
         "qw_subtitle": "Existing or new client · GPS · Screed / PUR / EPS",
@@ -4472,6 +4476,7 @@
         "send_live_track_title": "Send live tracking link",
         "wo_chat_btn": "Quote client chat",
         "wo_chat_placeholder": "Message for {{client}} (auto-translated to {{lang}})...",
-        "wo_chat_sent": "Message sent to the quote chat!"
+        "wo_chat_sent": "Message sent to the quote chat!",
+        "open_google_maps": "Open address in Google Maps"
     }
 }

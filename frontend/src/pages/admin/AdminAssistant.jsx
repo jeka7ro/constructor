@@ -53,6 +53,7 @@ import {
     Cloud,
     Euro,
     Navigation,
+    Radio,
     Package,
     ArrowRight,
 } from 'lucide-react'
@@ -681,6 +682,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
     const messagesViewportRef = useRef(null)
     const textareaRef = useRef(null)
     const fileInputRef = useRef(null)
+    const wappyFileInputRef = useRef(null)
 
     const scrollToBottom = useCallback((smooth = true) => {
         requestAnimationFrame(() => {
@@ -1475,6 +1477,18 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         const file = e.target.files?.[0]
         e.target.value = ''
         if (file) attachFile(file)
+    }
+
+    const handleWappyFileSelect = (e) => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (!file || sending) return
+        const isImg = String(file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(file.name || '')
+        sendPayload({
+            textVal: t('assistant.wappy_auto_prompt', 'Capture Wappy → Devis en attente (BV ISOFLEX)'),
+            imageFile: isImg ? file : null,
+            docFile: isImg ? null : file,
+        })
     }
 
     const handleClipboardPaste = useCallback((e) => {
@@ -2287,7 +2301,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                 {/* Messages Scroll Viewport */}
                 <div
                     ref={messagesViewportRef}
-                    className="flex-1 overflow-y-auto px-3 sm:px-6 py-5 space-y-4 bg-[#F6F6F8]/60 dark:bg-[#141416]"
+                    className="flex-1 overflow-y-auto px-2 sm:px-6 py-4 sm:py-5 space-y-4 bg-[#F6F6F8]/60 dark:bg-[#141416]"
                     style={{ overscrollBehavior: 'contain' }}
                 >
                     {loadingInit || loadingThread ? (
@@ -2346,6 +2360,16 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                     <span>{t('assistant.qw_new_client', 'Nouveau client')}</span>
                                                 </button>
                                             </div>
+                                            <button
+                                                type="button"
+                                                disabled={sending}
+                                                onClick={() => wappyFileInputRef.current?.click()}
+                                                title={t('assistant.wappy_btn_title', 'Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)')}
+                                                className="w-full h-11 px-4 rounded-full text-[13.5px] font-bold inline-flex items-center justify-center gap-2 bg-[color:var(--tenant-accent-subtle)] border border-[color:var(--tenant-accent-border)] text-[color:var(--tenant-bg)] active:scale-[0.98] transition-all cursor-pointer touch-manipulation disabled:opacity-45"
+                                            >
+                                                <ImagePlus className="w-4 h-4 shrink-0" />
+                                                <span className="truncate">{t('assistant.wappy_btn', 'Capture Wappy → Devis en attente')}</span>
+                                            </button>
                                         </div>
 
                                         <div className="w-full grid grid-cols-2 gap-2.5">
@@ -2431,7 +2455,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                 </div>
                                             </div>
                                         </div>
-                                        <div className="flex items-center gap-2 shrink-0">
+                                        <div className="flex flex-wrap items-center gap-2 shrink-0">
                                             <button
                                                 type="button"
                                                 onClick={() => openQuoteWizard('existing')}
@@ -2448,6 +2472,16 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                             >
                                                 <Plus className="w-3.5 h-3.5 shrink-0" />
                                                 <span>{t('assistant.qw_new_client', 'Nouveau client')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={sending}
+                                                onClick={() => wappyFileInputRef.current?.click()}
+                                                title={t('assistant.wappy_btn_title', 'Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)')}
+                                                className="w-full sm:w-auto h-9 px-4 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 bg-[color:var(--tenant-accent-subtle)] border border-[color:var(--tenant-accent-border)] text-[color:var(--tenant-bg)] hover:border-[color:var(--tenant-bg)] cursor-pointer touch-manipulation whitespace-nowrap disabled:opacity-45"
+                                            >
+                                                <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                                                <span>{t('assistant.wappy_btn', 'Capture Wappy → Devis en attente')}</span>
                                             </button>
                                         </div>
                                     </div>
@@ -2616,17 +2650,17 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 }
 
                                 return (
-                                    <div key={msg.id} className="flex items-start gap-2.5 sm:gap-3">
-                                        <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.12] shrink-0 mt-0.5 shadow-2xs">
+                                    <div key={msg.id} className="flex items-start gap-0 sm:gap-3">
+                                        <div className="hidden sm:block w-8 h-8 rounded-full overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.12] shrink-0 mt-0.5 shadow-2xs">
                                             <img
                                                 src="/davide_ai_assistant.svg"
                                                 alt="Davide Chape AI"
                                                 className="w-full h-full object-cover block"
                                             />
                                         </div>
-                                        <div className="min-w-0 flex-1 max-w-[90%] sm:max-w-[84%] space-y-1.5">
-                                            <div className="flex items-end gap-2">
-                                                <div className="min-w-0 flex-1 px-4 py-3 rounded-2xl rounded-tl-md bg-white dark:bg-[#1C1C1E] border border-black/[0.075] dark:border-white/[0.09] shadow-2xs space-y-2.5">
+                                        <div className="min-w-0 flex-1 w-full max-w-full sm:max-w-[86%] space-y-1.5">
+                                            <div className="flex items-end gap-0 sm:gap-2">
+                                                <div className="min-w-0 flex-1 w-full px-2.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl sm:rounded-tl-md bg-white dark:bg-[#1C1C1E] border border-black/[0.075] dark:border-white/[0.09] shadow-2xs space-y-2.5">
                                                     {meta.attachment?.kind === 'image' && meta.attachment?.id && (
                                                         <div className="space-y-1.5">
                                                             <AssistantInlineImage
@@ -2733,24 +2767,24 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                                 return (
                                                                     <div
                                                                         key={woCtrl.id}
-                                                                        className="rounded-2xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.06] dark:border-white/[0.08] px-3 py-2.5 space-y-2"
+                                                                        className="rounded-2xl bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.06] dark:border-white/[0.08] px-2 py-2 sm:px-3 sm:py-2.5 space-y-2"
                                                                     >
-                                                                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                                                                            <div className="min-w-0 flex items-center gap-1.5">
+                                                                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2">
+                                                                            <div className="min-w-0 flex-1 flex items-center gap-1.5 overflow-hidden">
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => navigate(`/admin/work-orders/${woCtrl.id}`)}
                                                                                     style={{ color: 'var(--tenant-bg, #007BA7)' }}
-                                                                                    className="text-[12px] font-extrabold hover:underline cursor-pointer shrink-0 tabular-nums"
+                                                                                    className="text-[12px] font-extrabold hover:underline cursor-pointer shrink-0 tabular-nums whitespace-nowrap"
                                                                                 >
                                                                                     {woCtrl.quote_number}
                                                                                 </button>
-                                                                                <span className="text-[11px] text-[#8E8E93]">·</span>
-                                                                                <span className="text-[12px] font-semibold text-[#48484A] dark:text-[#D1D1D6] truncate max-w-[165px] sm:max-w-[220px]">
+                                                                                <span className="text-[11px] text-[#8E8E93] shrink-0">·</span>
+                                                                                <span className="text-[12px] font-semibold text-[#48484A] dark:text-[#D1D1D6] truncate min-w-0">
                                                                                     {woCtrl.client_name}
                                                                                 </span>
                                                                             </div>
-                                                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                                            <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
                                                                                 <button
                                                                                     type="button"
                                                                                     disabled={sending}
@@ -2758,6 +2792,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                                                         if (isPickerOpen) {
                                                                                             setOpenDatePickerKey(null)
                                                                                         } else {
+                                                                                            setOpenChatCardKey(null)
                                                                                             setOpenDatePickerKey(dpKey)
                                                                                             setDatePickerVal(
                                                                                                 woCtrl.start_date ||
@@ -2766,6 +2801,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                                                         }
                                                                                     }}
                                                                                     title={t('assistant.change_date', 'Changer la date')}
+                                                                                    aria-label={t('assistant.change_date', 'Changer la date')}
                                                                                     style={
                                                                                         isPickerOpen
                                                                                             ? {
@@ -2774,83 +2810,96 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                                                               }
                                                                                             : undefined
                                                                                     }
-                                                                                    className={`inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-full text-[12px] font-bold transition-all cursor-pointer touch-manipulation tabular-nums whitespace-nowrap ${
+                                                                                    className={`inline-flex items-center justify-center ${
+                                                                                        woCtrl.start_date_display
+                                                                                            ? 'gap-1.5 h-8 px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] font-bold tabular-nums whitespace-nowrap'
+                                                                                            : 'w-8 h-8'
+                                                                                    } rounded-full transition-all cursor-pointer touch-manipulation shrink-0 ${
                                                                                         isPickerOpen
                                                                                             ? 'shadow-2xs'
-                                                                                            : 'bg-white dark:bg-[#1C1C1E] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)]'
+                                                                                            : 'bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
                                                                                     }`}
                                                                                 >
                                                                                     <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-                                                                                    <span>
-                                                                                        {woCtrl.start_date_display ||
-                                                                                            t('assistant.pick_date', 'Date')}
-                                                                                    </span>
+                                                                                    {woCtrl.start_date_display ? (
+                                                                                        <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">{woCtrl.start_date_display}</span>
+                                                                                    ) : null}
                                                                                 </button>
-                                                                                <button
-                                                                                    type="button"
-                                                                                    disabled={sendingTrackWoId === woCtrl.id}
-                                                                                    onClick={() => handleSendLiveTrackCard(woCtrl)}
-                                                                                    title={t('assistant.send_live_track_title', 'Envoyer le lien de suivi en direct')}
-                                                                                    aria-label={t('assistant.send_live_track_title', 'Envoyer le lien de suivi en direct')}
-                                                                                    className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation disabled:opacity-50 shrink-0"
-                                                                                >
-                                                                                    {sendingTrackWoId === woCtrl.id ? (
-                                                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                                                    ) : (
-                                                                                        <Navigation className="w-3.5 h-3.5" />
+                                                                                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                                                                                    {(woCtrl.site_address ||
+                                                                                        (woCtrl.site_latitude != null &&
+                                                                                            woCtrl.site_longitude != null)) && (
+                                                                                        <a
+                                                                                            href={
+                                                                                                woCtrl.site_address
+                                                                                                    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(woCtrl.site_address)}`
+                                                                                                    : `https://www.google.com/maps/search/?api=1&query=${woCtrl.site_latitude},${woCtrl.site_longitude}`
+                                                                                            }
+                                                                                            target="_blank"
+                                                                                            rel="noopener noreferrer"
+                                                                                            title={t('assistant.open_google_maps', 'Ouvrir dans Google Maps')}
+                                                                                            aria-label={t('assistant.open_google_maps', 'Ouvrir dans Google Maps')}
+                                                                                            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation shrink-0"
+                                                                                        >
+                                                                                            <MapPin className="w-3.5 h-3.5" />
+                                                                                        </a>
                                                                                     )}
-                                                                                </button>
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => {
-                                                                                        if (isChatOpen) {
-                                                                                            setOpenChatCardKey(null)
-                                                                                        } else {
-                                                                                            setOpenDatePickerKey(null)
-                                                                                            setOpenChatCardKey(dpKey)
-                                                                                            setCardChatText('')
-                                                                                        }
-                                                                                    }}
-                                                                                    title={t('assistant.wo_chat_btn', 'Chat client du devis')}
-                                                                                    aria-label={t('assistant.wo_chat_btn', 'Chat client du devis')}
-                                                                                    style={
-                                                                                        isChatOpen
-                                                                                            ? {
-                                                                                                  backgroundColor: 'var(--tenant-bg, #18181B)',
-                                                                                                  color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                                                                              }
-                                                                                            : undefined
-                                                                                    }
-                                                                                    className={`inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer touch-manipulation shrink-0 ${
-                                                                                        isChatOpen
-                                                                                            ? 'shadow-2xs'
-                                                                                            : 'bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)]'
-                                                                                    }`}
-                                                                                >
-                                                                                    <MessageCircle className="w-3.5 h-3.5" />
-                                                                                </button>
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => navigate(`/admin/work-orders/${woCtrl.id}`)}
-                                                                                    title={t('assistant.open_quote', 'Ouvrir la fiche')}
-                                                                                    className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7] cursor-pointer touch-manipulation shrink-0"
-                                                                                >
-                                                                                    <ExternalLink className="w-3.5 h-3.5" />
-                                                                                </button>
-                                                                                <button
-                                                                                    type="button"
-                                                                                    disabled={deletingWoId === woCtrl.id}
-                                                                                    onClick={() => handleDeleteWorkOrderCard(woCtrl)}
-                                                                                    title={t('assistant.delete_wo_title', 'Supprimer le devis')}
-                                                                                    aria-label={t('assistant.delete_wo_title', 'Supprimer le devis')}
-                                                                                    className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:bg-rose-500/12 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500/30 transition-colors cursor-pointer touch-manipulation disabled:opacity-50 shrink-0"
-                                                                                >
-                                                                                    {deletingWoId === woCtrl.id ? (
-                                                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                                                    ) : (
-                                                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                                                    {!woCtrl.no_outreach && (
+                                                                                        <>
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                disabled={sendingTrackWoId === woCtrl.id}
+                                                                                                onClick={() => handleSendLiveTrackCard(woCtrl)}
+                                                                                                title={t('assistant.send_live_track_title', 'Envoyer le lien de suivi en direct')}
+                                                                                                aria-label={t('assistant.send_live_track_title', 'Envoyer le lien de suivi en direct')}
+                                                                                                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] transition-colors cursor-pointer touch-manipulation disabled:opacity-50 shrink-0"
+                                                                                            >
+                                                                                                {sendingTrackWoId === woCtrl.id ? (
+                                                                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                                                                ) : (
+                                                                                                    <Radio className="w-3.5 h-3.5" />
+                                                                                                )}
+                                                                                            </button>
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                onClick={() => {
+                                                                                                    if (isChatOpen) {
+                                                                                                        setOpenChatCardKey(null)
+                                                                                                    } else {
+                                                                                                        setOpenDatePickerKey(null)
+                                                                                                        setOpenChatCardKey(dpKey)
+                                                                                                        setCardChatText('')
+                                                                                                    }
+                                                                                                }}
+                                                                                                title={t('assistant.wo_chat_btn', 'Chat client du devis')}
+                                                                                                aria-label={t('assistant.wo_chat_btn', 'Chat client du devis')}
+                                                                                                style={
+                                                                                                    isChatOpen
+                                                                                                        ? {
+                                                                                                              backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                                                                              color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                                                                          }
+                                                                                                        : undefined
+                                                                                                }
+                                                                                                className={`inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors cursor-pointer touch-manipulation shrink-0 ${
+                                                                                                    isChatOpen
+                                                                                                        ? 'shadow-2xs'
+                                                                                                        : 'bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)]'
+                                                                                                }`}
+                                                                                            >
+                                                                                                <MessageCircle className="w-3.5 h-3.5" />
+                                                                                            </button>
+                                                                                        </>
                                                                                     )}
-                                                                                </button>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => navigate(`/admin/work-orders/${woCtrl.id}`)}
+                                                                                        title={t('assistant.open_quote', 'Ouvrir la fiche')}
+                                                                                        className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#1C1C1E] text-[#636366] dark:text-[#AEAEB2] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7] cursor-pointer touch-manipulation shrink-0"
+                                                                                    >
+                                                                                        <ExternalLink className="w-3.5 h-3.5" />
+                                                                                    </button>
+                                                                                </div>
                                                                             </div>
                                                                         </div>
 
@@ -2952,61 +3001,76 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                                                     : teamList.length === 3
                                                                                       ? 'grid-cols-3'
                                                                                       : teamList.length === 4
-                                                                                        ? 'grid-cols-2 sm:grid-cols-4'
-                                                                                        : 'grid-cols-3 sm:grid-cols-5'
+                                                                                        ? 'grid-cols-4'
+                                                                                        : teamList.length === 5
+                                                                                          ? 'grid-cols-5'
+                                                                                          : 'grid-cols-3 sm:grid-cols-6'
                                                                             return (
-                                                                                <div className={`grid ${gridColsCls} gap-1.5`}>
-                                                                                    {teamList.map((tmItem) => {
-                                                                                        const tmLabel = String(tmItem.name || '').trim()
-                                                                                        const tmColor = tmItem.color || ''
-                                                                                        const isActiveTeam =
-                                                                                            Boolean(curTeamLower) &&
-                                                                                            curTeamLower === tmLabel.toLowerCase()
-                                                                                        return (
-                                                                                            <button
-                                                                                                key={tmLabel}
-                                                                                                type="button"
-                                                                                                disabled={sending}
-                                                                                                onClick={() =>
-                                                                                                    sendPayload({
-                                                                                                        textVal: `Pune ${woCtrl.quote_number} la Echipa ${tmLabel}`,
-                                                                                                    })
-                                                                                                }
-                                                                                                style={
-                                                                                                    isActiveTeam
-                                                                                                        ? {
-                                                                                                              backgroundColor:
-                                                                                                                  'var(--tenant-bg, #18181B)',
-                                                                                                              color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                                                                                          }
-                                                                                                        : undefined
-                                                                                                }
-                                                                                                className={`w-full min-w-0 inline-flex items-center justify-center gap-1.5 h-8 px-2 rounded-full text-[12px] font-bold transition-all cursor-pointer touch-manipulation disabled:opacity-50 ${
-                                                                                                    isActiveTeam
-                                                                                                        ? 'shadow-2xs'
-                                                                                                        : 'bg-white dark:bg-[#1C1C1E] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)]'
-                                                                                                }`}
-                                                                                            >
-                                                                                                {tmColor ? (
-                                                                                                    <span
-                                                                                                        aria-hidden="true"
-                                                                                                        style={{ backgroundColor: tmColor }}
-                                                                                                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                                                                                                            isActiveTeam
-                                                                                                                ? 'ring-2 ring-white/85'
-                                                                                                                : 'ring-1 ring-black/15 dark:ring-white/20'
-                                                                                                        }`}
-                                                                                                    />
-                                                                                                ) : (
-                                                                                                    <Truck className="w-3 h-3 shrink-0 opacity-65" />
-                                                                                                )}
-                                                                                                <span className="truncate">{tmLabel}</span>
-                                                                                                {isActiveTeam && (
-                                                                                                    <Check className="w-3 h-3 shrink-0 opacity-90" />
-                                                                                                )}
-                                                                                            </button>
-                                                                                        )
-                                                                                    })}
+                                                                                <div className="flex items-center gap-1.5">
+                                                                                    <div className={`flex-1 min-w-0 grid ${gridColsCls} gap-1 sm:gap-1.5`}>
+                                                                                        {teamList.map((tmItem) => {
+                                                                                            const tmLabel = String(tmItem.name || '').trim()
+                                                                                            const tmColor = tmItem.color || ''
+                                                                                            const isActiveTeam =
+                                                                                                Boolean(curTeamLower) &&
+                                                                                                curTeamLower === tmLabel.toLowerCase()
+                                                                                            return (
+                                                                                                <button
+                                                                                                    key={tmLabel}
+                                                                                                    type="button"
+                                                                                                    disabled={sending}
+                                                                                                    onClick={() =>
+                                                                                                        sendPayload({
+                                                                                                            textVal: `Pune ${woCtrl.quote_number} la Echipa ${tmLabel}`,
+                                                                                                        })
+                                                                                                    }
+                                                                                                    style={
+                                                                                                        isActiveTeam
+                                                                                                            ? {
+                                                                                                                  backgroundColor:
+                                                                                                                      'var(--tenant-bg, #18181B)',
+                                                                                                                  color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                                                                              }
+                                                                                                            : undefined
+                                                                                                    }
+                                                                                                    className={`w-full min-w-0 inline-flex items-center justify-center gap-1 sm:gap-1.5 h-8 px-1 sm:px-2 rounded-full text-[10.5px] sm:text-[12px] font-bold whitespace-nowrap transition-all cursor-pointer touch-manipulation disabled:opacity-50 ${
+                                                                                                        isActiveTeam
+                                                                                                            ? 'shadow-2xs'
+                                                                                                            : 'bg-white dark:bg-[#1C1C1E] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)]'
+                                                                                                    }`}
+                                                                                                >
+                                                                                                    {tmColor ? (
+                                                                                                        <span
+                                                                                                            aria-hidden="true"
+                                                                                                            style={{ backgroundColor: tmColor }}
+                                                                                                            className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 ${
+                                                                                                                isActiveTeam
+                                                                                                                    ? 'ring-2 ring-white/90'
+                                                                                                                    : 'ring-1 ring-black/15 dark:ring-white/20'
+                                                                                                            }`}
+                                                                                                        />
+                                                                                                    ) : (
+                                                                                                        <Truck className="w-3 h-3 shrink-0 opacity-65" />
+                                                                                                    )}
+                                                                                                    <span className="truncate">{tmLabel}</span>
+                                                                                                </button>
+                                                                                            )
+                                                                                        })}
+                                                                                    </div>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        disabled={deletingWoId === woCtrl.id}
+                                                                                        onClick={() => handleDeleteWorkOrderCard(woCtrl)}
+                                                                                        title={t('assistant.delete_wo_title', 'Supprimer le devis')}
+                                                                                        aria-label={t('assistant.delete_wo_title', 'Supprimer le devis')}
+                                                                                        className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-rose-50/70 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/60 hover:bg-rose-500/20 hover:border-rose-500 transition-colors cursor-pointer touch-manipulation disabled:opacity-50 shrink-0"
+                                                                                    >
+                                                                                        {deletingWoId === woCtrl.id ? (
+                                                                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                                                        ) : (
+                                                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                                                        )}
+                                                                                    </button>
                                                                                 </div>
                                                                             )
                                                                         })()}
@@ -3105,7 +3169,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                               }
                                                             : undefined
                                                     }
-                                                    className={`inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation shrink-0 ${
+                                                    className={`hidden sm:inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-bold transition-all cursor-pointer touch-manipulation shrink-0 ${
                                                         speakingMsgId === msg.id || loadingTtsId === msg.id
                                                             ? 'shadow-xs'
                                                             : 'bg-white dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.11] text-[#48484A] dark:text-[#E5E5EA] hover:border-[color:var(--tenant-bg)] hover:text-[color:var(--tenant-bg)] shadow-2xs'
@@ -3118,7 +3182,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                     ) : (
                                                         <Volume2 className="w-4 h-4 shrink-0" />
                                                     )}
-                                                    <span className="hidden sm:inline">
+                                                    <span>
                                                         {speakingMsgId === msg.id
                                                             ? t('assistant.stop_audio', 'Arrêter')
                                                             : t('assistant.listen', 'Écouter')}
@@ -3128,6 +3192,31 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
 
                                             <div className="flex flex-wrap items-center gap-3 px-1 text-[11px] text-[#8E8E93]">
                                                 <span className="tabular-nums">{formatMsgTime(msg.created_at)}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        unlockAudioForIOS()
+                                                        speakMessage(msg)
+                                                    }}
+                                                    className={`sm:hidden inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer touch-manipulation ${
+                                                        speakingMsgId === msg.id || loadingTtsId === msg.id
+                                                            ? 'text-[color:var(--tenant-bg)]'
+                                                            : 'hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
+                                                    }`}
+                                                >
+                                                    {loadingTtsId === msg.id ? (
+                                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                                    ) : speakingMsgId === msg.id ? (
+                                                        <Square className="w-2.5 h-2.5 fill-current" />
+                                                    ) : (
+                                                        <Volume2 className="w-3 h-3" />
+                                                    )}
+                                                    <span>
+                                                        {speakingMsgId === msg.id
+                                                            ? t('assistant.stop_audio', 'Arrêter')
+                                                            : t('assistant.listen', 'Écouter')}
+                                                    </span>
+                                                </button>
                                                 {meta.model_used && (
                                                     <span className="font-medium opacity-75 hidden sm:inline">{meta.model_used}</span>
                                                 )}
@@ -3195,6 +3284,13 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                         type="file"
                         accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                         onChange={handleImageSelect}
+                        className="hidden"
+                    />
+                    <input
+                        ref={wappyFileInputRef}
+                        type="file"
+                        accept="image/*,application/pdf,.pdf"
+                        onChange={handleWappyFileSelect}
                         className="hidden"
                     />
                     <div className="max-w-3xl mx-auto space-y-2">
@@ -3265,14 +3361,14 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                         <button
                                             type="button"
                                             onClick={handleCancelRecording}
-                                            className="h-[64px] w-[64px] rounded-full bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-extrabold text-[15px] flex items-center justify-center shrink-0 cursor-pointer touch-manipulation active:scale-[0.98]"
+                                            className="h-[58px] w-[58px] rounded-full bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-extrabold text-[15px] flex items-center justify-center shrink-0 cursor-pointer touch-manipulation active:scale-[0.98]"
                                         >
                                             <X className="w-6 h-6" />
                                         </button>
                                         <button
                                             type="button"
                                             onClick={handleToggleRecording}
-                                            className="flex-1 h-[64px] rounded-full bg-rose-600 text-white font-black text-[18px] flex items-center justify-center gap-3 shadow-lg shadow-rose-600/30 animate-pulse cursor-pointer touch-manipulation active:scale-[0.99]"
+                                            className="flex-1 h-[58px] rounded-full bg-rose-600 text-white font-black text-[18px] flex items-center justify-center gap-3 shadow-lg shadow-rose-600/30 animate-pulse cursor-pointer touch-manipulation active:scale-[0.99]"
                                         >
                                             <Square className="w-5 h-5 fill-current shrink-0" />
                                             <span className="tabular-nums">
@@ -3293,7 +3389,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                             backgroundColor: 'var(--tenant-bg, #18181B)',
                                             color: 'var(--tenant-accent-fg, #FFFFFF)',
                                         }}
-                                        className="w-full h-[64px] rounded-full font-black text-[18px] flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] transition-transform cursor-pointer touch-manipulation disabled:opacity-55"
+                                        className="w-full h-[58px] rounded-full font-black text-[18px] flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] transition-transform cursor-pointer touch-manipulation disabled:opacity-55"
                                     >
                                         {sending ? (
                                             <>
@@ -3345,6 +3441,16 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                         <span>{t('assistant.type_short', 'Scrie')}</span>
                                     </button>
                                 </div>
+                                <button
+                                    type="button"
+                                    disabled={sending}
+                                    onClick={() => wappyFileInputRef.current?.click()}
+                                    title={t('assistant.wappy_btn_title', 'Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)')}
+                                    className="w-full h-11 rounded-full bg-[color:var(--tenant-accent-subtle)] border border-[color:var(--tenant-accent-border)] text-[#1D1D1F] dark:text-[#F5F5F7] text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer touch-manipulation active:scale-[0.98] disabled:opacity-45"
+                                >
+                                    <ImagePlus className="w-4 h-4 text-[color:var(--tenant-bg)] shrink-0" />
+                                    <span className="truncate">{t('assistant.wappy_btn', 'Capture Wappy → Devis en attente')}</span>
+                                </button>
                             </div>
                         ) : isRecording ? (
                             <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30">
@@ -3410,6 +3516,17 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     className="min-w-[42px] min-h-[44px] rounded-xl flex items-center justify-center text-[#48484A] dark:text-[#AEAEB2] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation shrink-0 disabled:opacity-40"
                                 >
                                     {gpsLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <MapPin className="w-5 h-5" />}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    disabled={sending}
+                                    onClick={() => wappyFileInputRef.current?.click()}
+                                    title={t('assistant.wappy_btn_title', 'Importer une capture Wappy directement dans Devis en attente (client BV ISOFLEX)')}
+                                    className="h-9 self-center px-2.5 sm:px-3 rounded-full bg-white dark:bg-[#1C1C1E] border border-[color:var(--tenant-accent-border)] text-[#1D1D1F] dark:text-[#F5F5F7] hover:border-[color:var(--tenant-bg)] text-[12px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer touch-manipulation disabled:opacity-40"
+                                >
+                                    <ImagePlus className="w-3.5 h-3.5 text-[color:var(--tenant-bg)] shrink-0" />
+                                    <span>{t('assistant.wappy_short', 'Capture Wappy')}</span>
                                 </button>
 
                                 <textarea
