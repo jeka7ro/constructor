@@ -24,7 +24,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import text as sqlt
 from sqlalchemy.orm import Session
@@ -749,9 +749,10 @@ def _extract_web_actions(
         actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "danger"})
         return actions
 
-    if "VERIFICĂ DEVIZUL" in s or "VERIFICĂ COMANDA" in s:
-        is_quote_preview = ("VERIFICĂ DEVIZUL" in s) or ("wappy" in s_low) or ("isoflex" in s_low)
-        if draft_id:
+    if "VERIFICĂ DEVIZUL" in s or "VERIFICĂ COMANDA" in s or "VERIFICĂ LOTUL DE" in s:
+        is_batch_preview = "VERIFICĂ LOTUL DE" in s
+        is_quote_preview = is_batch_preview or ("VERIFICĂ DEVIZUL" in s) or ("wappy" in s_low) or ("isoflex" in s_low)
+        if draft_id and not is_batch_preview:
             actions.append({
                 "label": "Voir PDF",
                 "preview_draft_id": str(draft_id),
@@ -796,6 +797,14 @@ def _extract_web_actions(
         return actions
 
     is_no_outreach = "isoflex" in s_low
+    m_dt = re.search(r"\b(\d{2}\.\d{2}\.\d{4})\b", s)
+    date_full = m_dt.group(1) if m_dt else None
+    date_short = date_full[:5] if date_full else None
+    date_iso = None
+    if date_full:
+        _dp = date_full.split(".")
+        if len(_dp) == 3:
+            date_iso = f"{_dp[2]}-{_dp[1]}-{_dp[0]}"
 
     if first_qno and ("Deviz creat:" in s or "Comandă + Deviz creat:" in s):
         if not is_no_outreach:
@@ -823,6 +832,19 @@ def _extract_web_actions(
             "icon": "file",
             "variant": "secondary",
         })
+        if date_iso and date_full and "Direct în Planning" in s:
+            actions.append({
+                "label": f"Ordine {date_short}",
+                "reorder_date": date_iso,
+                "icon": "list-ordered",
+                "variant": "secondary",
+            })
+            actions.append({
+                "label": f"Optimizează ruta {date_short}",
+                "cmd": f"Care ar fi ordinea optimă a lucrărilor pe {date_full}?",
+                "icon": "truck",
+                "variant": "secondary",
+            })
         return actions
 
     if "Verifică PDF-ul" in s or ("TRIMITE WHATSAPP" in s and "TRIMITE EMAIL" in s):
@@ -835,6 +857,11 @@ def _extract_web_actions(
     if "Confirmi să-l trimit clientului" in s:
         if not is_no_outreach:
             actions.append({"label": "Confirmer l'envoi", "cmd": "OK", "icon": "check", "variant": "primary"})
+        actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "danger"})
+        return actions
+
+    if "VERIFICĂ MODIFICAREA" in s or "Confirmi modificarea" in s:
+        actions.append({"label": "Confirmer", "cmd": "OK", "icon": "check", "variant": "primary"})
         actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "danger"})
         return actions
 
@@ -883,9 +910,21 @@ def _extract_web_actions(
         return actions
 
     # Contextual smart follow-up chips (zero extra LLM cost — deterministic next best actions)
-    m_dt = re.search(r"\b(\d{2}\.\d{2}\.\d{4})\b", s)
-    date_full = m_dt.group(1) if m_dt else None
-    date_short = date_full[:5] if date_full else None
+    if ("Am aranjat în Planning" in s or ("Am creat *" in s and "Direct în Planning" in s)) and date_iso and date_short:
+        actions.append({
+            "label": f"Ordine {date_short}",
+            "reorder_date": date_iso,
+            "icon": "list-ordered",
+            "variant": "secondary",
+        })
+        if "Am creat *" in s and date_full:
+            actions.append({
+                "label": f"Optimizează ruta {date_short}",
+                "cmd": f"Care ar fi ordinea optimă a lucrărilor pe {date_full}?",
+                "icon": "truck",
+                "variant": "secondary",
+            })
+        return actions
 
     if "Briefing operațional" in s:
         if date_full and "0 lucrări" not in s and "Zi liberă" not in s:
@@ -895,6 +934,13 @@ def _extract_web_actions(
                 "icon": "truck",
                 "variant": "secondary",
             })
+            if date_iso:
+                actions.append({
+                    "label": f"Ordine {date_short}",
+                    "reorder_date": date_iso,
+                    "icon": "list-ordered",
+                    "variant": "secondary",
+                })
         if date_full:
             actions.append({
                 "label": f"Meteo {date_short}",
@@ -926,6 +972,13 @@ def _extract_web_actions(
                 "icon": "truck",
                 "variant": "secondary",
             })
+            if date_iso:
+                actions.append({
+                    "label": f"Ordine {date_short}",
+                    "reorder_date": date_iso,
+                    "icon": "list-ordered",
+                    "variant": "secondary",
+                })
         actions.append({
             "label": f"Meteo {date_short}",
             "cmd": f"Care este vremea pe șantiere pe {date_full}?",
@@ -1053,7 +1106,7 @@ def _build_wo_quick_controls(
     if not s and not work_order_id:
         return []
     # Skip unconfirmed draft previews (not saved WorkOrders yet — they already have their dedicated buttons)
-    if any(marker in s for marker in ("VERIFICĂ DEVIZUL", "VERIFICĂ COMANDA", "VERIFICĂ MESAJUL CĂTRE CLIENT")):
+    if any(marker in s for marker in ("VERIFICĂ DEVIZUL", "VERIFICĂ COMANDA", "VERIFICĂ LOTUL DE", "VERIFICĂ MESAJUL CĂTRE CLIENT")):
         return []
 
     found_qnos: List[str] = []
@@ -1164,7 +1217,7 @@ def _enrich_messages_wo_controls(db: Session, org_id: str, messages_out: List[di
         if m.get("role") != "assistant":
             continue
         txt = str(m.get("content") or "")
-        if "VERIFICĂ DEVIZUL" in txt or "VERIFICĂ COMANDA" in txt:
+        if "VERIFICĂ DEVIZUL" in txt or "VERIFICĂ COMANDA" in txt or "VERIFICĂ LOTUL DE" in txt:
             draft_action_idxs.append(idx)
             continue
         if "VERIFICĂ MESAJUL CĂTRE CLIENT" in txt:
@@ -1938,6 +1991,7 @@ async def send_assistant_message(
     quoted_text: Optional[str] = Form(default=""),
     audio: Optional[UploadFile] = File(default=None),
     image: Optional[UploadFile] = File(default=None),
+    images: Optional[List[UploadFile]] = File(default=None),
     document: Optional[UploadFile] = File(default=None),
     db: Session = Depends(get_db),
     current_admin=Depends(get_current_admin),
@@ -1987,17 +2041,30 @@ async def send_assistant_message(
             else:
                 audio_mime = "audio/ogg"
 
-    if image is not None:
-        raw_i = await image.read()
-        if raw_i:
-            image_bytes = raw_i
-            ct = (image.content_type or "").lower()
-            if "png" in ct:
-                image_mime = "image/png"
-            elif "webp" in ct:
-                image_mime = "image/webp"
-            else:
-                image_mime = "image/jpeg"
+    uploaded_images: List[tuple] = []
+    raw_img_uploads: List[UploadFile] = []
+    if images:
+        raw_img_uploads = [u for u in images if u is not None]
+    elif image is not None:
+        raw_img_uploads = [image]
+
+    for img_up in raw_img_uploads[:10]:
+        raw_i = await img_up.read()
+        if not raw_i:
+            continue
+        ct = (img_up.content_type or "").lower()
+        if "png" in ct:
+            im_m = "image/png"
+        elif "webp" in ct:
+            im_m = "image/webp"
+        else:
+            im_m = "image/jpeg"
+        im_fn = getattr(img_up, "filename", None) or "photo.jpg"
+        uploaded_images.append((raw_i, im_m, im_fn))
+
+    if uploaded_images:
+        image_bytes = uploaded_images[0][0]
+        image_mime = uploaded_images[0][1]
 
     if document is not None:
         raw_d = await document.read()
@@ -2089,19 +2156,25 @@ async def send_assistant_message(
         message_type = "image"
         user_display = clean_text or ""
         user_meta["attachment_type"] = "image"
-        img_fn = getattr(image, "filename", None) or "photo.jpg"
-        saved_img_att = _save_assistant_attachment(
-            db, org_id, active_tid, "image", img_fn, image_mime, image_bytes
-        )
-        if saved_img_att:
-            user_meta["attachment"] = saved_img_att
+        saved_atts = []
+        for idx_img, (raw_i, im_m, im_fn) in enumerate(uploaded_images, 1):
+            saved_one = _save_assistant_attachment(
+                db, org_id, active_tid, "image", im_fn or f"photo_{idx_img}.jpg", im_m, raw_i
+            )
+            if saved_one:
+                saved_atts.append(saved_one)
+        if saved_atts:
+            user_meta["attachment"] = saved_atts[0]
+            user_meta["attachments"] = saved_atts
         media_bytes = image_bytes
         media_mime = image_mime
+        extra_media_images = [(raw_i, im_m) for (raw_i, im_m, _) in uploaded_images[1:]]
     else:
         message_type = "chat"
         user_display = clean_text
         media_bytes = None
         media_mime = None
+        extra_media_images = None
 
     captured: List[dict] = []
     transport_state: Dict[str, Any] = {
@@ -2155,7 +2228,14 @@ async def send_assistant_message(
     transport_state["send_vcard"] = _cap_vcard
 
     effective_ai_body = clean_text
-    if (doc_bytes or image_bytes) and not effective_ai_body:
+    if len(uploaded_images) > 1 and not effective_ai_body:
+        effective_ai_body = (
+            f"Am atașat {len(uploaded_images)} poze/printscreen-uri. "
+            "Dacă sunt lucrări separate (ex. Wappy) și/sau un printscreen cu ordinea lor, "
+            "extrage fiecare lucrare separat în ordinea din listă și arată-mi previzualizarea înainte de a crea ceva. "
+            "Dacă e o listă de ordine pentru lucrări existente, propune ordinea pentru confirmare."
+        )
+    elif (doc_bytes or image_bytes) and not effective_ai_body:
         effective_ai_body = (
             "Analizează planul / documentul / imaginea atașată, extrage toate suprafețele (m²), "
             "grosimile (cm), datele clientului și adresa din Belgia, și pregătește devizul."
@@ -2176,6 +2256,7 @@ async def send_assistant_message(
             override_org_id=org_id,
             override_media_bytes=media_bytes,
             override_media_mime=media_mime,
+            override_extra_images=extra_media_images if image_bytes else None,
         )
     except Exception as exc:
         logger.error(f"[AdminAssistant] Pipeline error: {exc}", exc_info=True)
@@ -2616,6 +2697,160 @@ def send_admin_reply_to_client_chat(
         "email_sent": email_ok,
         "message": clean_msg,
     }
+
+
+class DayOrderGroupInput(BaseModel):
+    team_id: Optional[str] = None
+    work_order_ids: List[str] = []
+
+
+class DayOrderSavePayload(BaseModel):
+    date: str
+    groups: List[DayOrderGroupInput] = []
+
+
+@router.get("/day-order")
+def api_get_day_order(
+    date_str: str = Query(..., alias="date"),
+    db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
+):
+    """Returns active (non-completed, non-invoiced) jobs for a given date grouped by team for manual ▲/▼ ordering."""
+    org_id = str(getattr(current_admin, "organization_id", "") or "")
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context missing")
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(date_str or "")):
+        raise HTTPException(status_code=400, detail="Invalid date format (expected YYYY-MM-DD)")
+
+    from datetime import date as _date
+    from sqlalchemy import or_
+    from app.models import WorkOrder, Team
+    from app.services.voice_assistant_skills import get_local_today
+
+    target_d = _date.fromisoformat(date_str)
+    is_past = target_d < get_local_today()
+
+    teams_all = db.query(Team).filter(
+        Team.organization_id == org_id,
+        Team.is_active == True,
+    ).order_by(Team.name.asc()).all()
+    team_by_id = {str(t.id): t for t in teams_all}
+    ordered_t_ids: List[str] = []
+    named_ids: List[str] = []
+    num_ids: List[str] = []
+    for t in teams_all:
+        short_t = re.sub(r"^echip[aă]\s+", "", (t.name or "").strip(), flags=re.IGNORECASE).strip() or (t.name or "")
+        if short_t.isdigit():
+            num_ids.append(str(t.id))
+        else:
+            named_ids.append(str(t.id))
+    ordered_t_ids = named_ids + num_ids
+
+    wos = db.query(WorkOrder).filter(
+        WorkOrder.organization_id == org_id,
+        WorkOrder.start_date == target_d,
+        WorkOrder.status.notin_(["cancelled", "deleted", "completed"]),
+        or_(WorkOrder.is_invoiced.is_(None), WorkOrder.is_invoiced == False),
+    ).all()
+
+    by_team: Dict[str, List[WorkOrder]] = {}
+    for w in wos:
+        key = str(w.assigned_team_id) if w.assigned_team_id else "__none__"
+        by_team.setdefault(key, []).append(w)
+
+    groups_out: List[dict] = []
+    for tid in ordered_t_ids + [k for k in by_team.keys() if k != "__none__" and k not in ordered_t_ids] + (["__none__"] if "__none__" in by_team else []):
+        items = by_team.get(tid) or []
+        if not items:
+            continue
+        items.sort(key=lambda w: (str(w.start_time or "99:99"), str(w.quote_number or ""), str(w.id)))
+        t_obj = team_by_id.get(tid)
+        jobs_out = []
+        for w in items:
+            m2 = 0.0
+            if isinstance(w.volumes, list):
+                for v in w.volumes:
+                    if isinstance(v, dict):
+                        try:
+                            m2 += float(v.get("quantity") or 0)
+                        except (TypeError, ValueError):
+                            pass
+            cname = (w.client_name if w.client_name and w.client_name != "None" else (w.title or "Client")).strip()
+            addr = re.sub(r",\s*(Belgi[eë]|Belgique|Belgium)\s*$", "", str(w.site_address or ""), flags=re.IGNORECASE).strip()
+            jobs_out.append({
+                "id": str(w.id),
+                "quote_number": str(w.quote_number or ""),
+                "client_name": cname,
+                "site_address": addr,
+                "start_time": str(w.start_time or ""),
+                "m2": round(m2, 1),
+            })
+        groups_out.append({
+            "team_id": None if tid == "__none__" else tid,
+            "team_name": (t_obj.name if t_obj else "Neatribuită"),
+            "team_color": (str(getattr(t_obj, "color", None) or "").strip() or "#8E8E93") if t_obj else "#8E8E93",
+            "jobs": jobs_out,
+        })
+
+    return {
+        "date": target_d.isoformat(),
+        "date_display": target_d.strftime("%d.%m.%Y"),
+        "is_past": is_past,
+        "groups": groups_out,
+    }
+
+
+@router.post("/day-order")
+def api_save_day_order(
+    payload: DayOrderSavePayload,
+    db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
+):
+    """Saves manual ▲/▼ job order per team consecutively from 07:00 (07:00, 08:00, 09:00...). Blocks past dates & completed/invoiced WOs."""
+    org_id = str(getattr(current_admin, "organization_id", "") or "")
+    if not org_id:
+        raise HTTPException(status_code=400, detail="Organization context missing")
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(payload.date or "")):
+        raise HTTPException(status_code=400, detail="Invalid date format (expected YYYY-MM-DD)")
+
+    from datetime import date as _date
+    from app.models import WorkOrder
+    from app.services.voice_assistant_skills import get_local_today
+
+    target_d = _date.fromisoformat(payload.date)
+    if target_d < get_local_today():
+        raise HTTPException(status_code=400, detail="Cannot reorder past-date work orders from assistant")
+
+    all_ids = [wid for grp in payload.groups for wid in (grp.work_order_ids or []) if wid]
+    if not all_ids:
+        return {"ok": True, "updated_count": 0}
+
+    wos = db.query(WorkOrder).filter(
+        WorkOrder.organization_id == org_id,
+        WorkOrder.start_date == target_d,
+        WorkOrder.id.in_(all_ids),
+    ).all()
+    wo_map = {str(w.id): w for w in wos}
+
+    updated_cnt = 0
+    for grp in payload.groups:
+        hour = 7
+        for wid in (grp.work_order_ids or []):
+            w = wo_map.get(str(wid))
+            if not w:
+                continue
+            if str(w.status or "").lower() in ("cancelled", "deleted", "completed") or bool(getattr(w, "is_invoiced", False)):
+                continue
+            w.start_time = f"{min(hour, 18):02d}:00"
+            if grp.team_id:
+                w.assigned_team_id = grp.team_id
+            if w.status in ("draft", "pending", "confirmed"):
+                w.status = "planning"
+            hour += 1
+            updated_cnt += 1
+
+    db.commit()
+    return {"ok": True, "updated_count": updated_cnt, "date": target_d.isoformat()}
 
 
 @router.post("/draft-client-reply")

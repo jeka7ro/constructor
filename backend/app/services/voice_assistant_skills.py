@@ -10,7 +10,7 @@ Every number comes from the Single Source of Truth (PostgreSQL + pricing_engine.
 import itertools
 import math
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional, Dict, Any, List, Tuple
 
 from sqlalchemy.orm import Session
@@ -919,10 +919,12 @@ def compute_optimal_day_route(
     except ValueError:
         return None
 
+    from sqlalchemy import or_
     base_q = db.query(WorkOrder).filter(
         WorkOrder.organization_id == org_id,
         WorkOrder.start_date == target_d,
-        WorkOrder.status.notin_(["cancelled", "deleted"]),
+        WorkOrder.status.notin_(["cancelled", "deleted", "completed"]),
+        or_(WorkOrder.is_invoiced.is_(None), WorkOrder.is_invoiced == False),
     )
     if assign_all_to_team:
         orders = base_q.all()
@@ -1054,6 +1056,454 @@ def compute_optimal_day_route(
         "groups": groups_out,
         "updates": updates_out,
     }
+
+
+def build_route_plan_from_screenshot_order(
+    db: Session,
+    org_id: str,
+    target_date_str: str,
+    ordered_jobs: List[dict],
+    assign_team: Optional[Team] = None,
+    start_hour: int = 7,
+) -> Optional[dict]:
+    """
+    Matches an ordered list of jobs extracted from a screenshot (e.g. Wappy day list) against
+    active WorkOrders on `target_date_str` (plus pending unscheduled quotes), preserving the
+    EXACT visual order from the screenshot and stacking consecutive hourly slots (07:00, 08:00, 09:00...).
+    """
+    if not target_date_str or not re.match(r"^\d{4}-\d{2}-\d{2}$", str(target_date_str)):
+        return None
+    try:
+        target_d = date.fromisoformat(str(target_date_str))
+    except ValueError:
+        return None
+
+    import unicodedata
+    from sqlalchemy import or_
+
+    _STOP = {
+        "rue", "straat", "avenue", "laan", "steenweg", "chaussee", "chaussée",
+        "belgium", "belgique", "belgie", "chape", "flex", "plus", "srl", "bv",
+        "nv", "sprl", "bvba", "de", "la", "du", "des", "van", "het", "een", "les",
+        "der", "den", "sur", "team",
+    }
+
+    def _norm_tok(val: str) -> set:
+        s = unicodedata.normalize("NFKD", str(val or "").lower())
+        s = "".join(c for c in s if not unicodedata.combining(c))
+        toks = re.findall(r"[a-z0-9]{2,}", s)
+        return {t for t in toks if len(t) >= 3 and t not in _STOP}
+
+    def _wo_m2(w: WorkOrder) -> float:
+        vols = w.volumes if isinstance(w.volumes, list) else []
+        m2 = sum(float(v.get("quantity") or 0) for v in vols if isinstance(v, dict))
+        if m2 <= 0 and w.actual_surface_m2:
+            m2 = float(w.actual_surface_m2)
+        return round(m2, 1)
+
+    scheduled_wos = db.query(WorkOrder).filter(
+        WorkOrder.organization_id == org_id,
+        WorkOrder.start_date == target_d,
+        WorkOrder.status.notin_(["cancelled", "deleted", "completed"]),
+        or_(WorkOrder.is_invoiced.is_(None), WorkOrder.is_invoiced == False),
+    ).all()
+
+    pending_wos = db.query(WorkOrder).filter(
+        WorkOrder.organization_id == org_id,
+        WorkOrder.start_date.is_(None),
+        WorkOrder.status.in_(["draft", "pending", "confirmed"]),
+        or_(WorkOrder.is_invoiced.is_(None), WorkOrder.is_invoiced == False),
+    ).order_by(
+        (WorkOrder.approximate_date == target_d.isoformat()).desc(),
+        WorkOrder.created_at.desc(),
+    ).limit(60).all()
+
+    candidates = list(scheduled_wos) + list(pending_wos)
+    used_ids = set()
+    matched_wos: List[WorkOrder] = []
+    unmatched_items: List[dict] = []
+
+    for idx, raw_item in enumerate(ordered_jobs or [], 1):
+        if not isinstance(raw_item, dict):
+            continue
+        blob_all = " ".join([
+            str(raw_item.get("ref_code") or ""),
+            str(raw_item.get("quote_number") or ""),
+            str(raw_item.get("client_name") or ""),
+            str(raw_item.get("address") or ""),
+            str(raw_item.get("postal_code") or ""),
+            str(raw_item.get("city") or ""),
+            str(raw_item.get("notes") or ""),
+        ])
+        m_ref = re.search(r"\b(P2\d{5})\b", blob_all, flags=re.IGNORECASE)
+        ref_code = m_ref.group(1).upper() if m_ref else ""
+        m_qno = re.search(r"\b(DEV\d{4}-\d{3,5})\b", blob_all, flags=re.IGNORECASE)
+        qno_item = m_qno.group(1).upper() if m_qno else ""
+        m_pc = re.search(r"\b([1-9]\d{3})\b", f"{raw_item.get('postal_code') or ''} {raw_item.get('address') or ''}")
+        postal_code = m_pc.group(1) if m_pc else ""
+
+        addr_toks = _norm_tok(f"{raw_item.get('address') or ''} {raw_item.get('city') or ''}")
+        client_toks = _norm_tok(raw_item.get("client_name") or "")
+        try:
+            surf_val = float(raw_item.get("surface_m2") or 0)
+        except (TypeError, ValueError):
+            surf_val = 0.0
+
+        best_wo = None
+        best_score = 0
+        for wo in candidates:
+            if wo.id in used_ids:
+                continue
+            score = 0
+            wo_text_meta = " ".join([
+                str(wo.access_notes or ""),
+                str(getattr(wo, "notes", "") or ""),
+                str(wo.title or ""),
+                str(wo.site_address or ""),
+            ])
+            wo_addr_s = str(wo.site_address or "")
+            wo_addr_toks = _norm_tok(wo_addr_s)
+            wo_cl_toks = _norm_tok(f"{wo.client_name or ''} {wo.access_notes or ''} {getattr(wo, 'notes', '') or ''} {wo.title or ''}")
+
+            if ref_code and ref_code.lower() in wo_text_meta.lower():
+                score += 100
+            if qno_item and str(wo.quote_number or "").upper() == qno_item:
+                score += 100
+            if postal_code and re.search(rf"\b{postal_code}\b", wo_addr_s):
+                score += 35
+            addr_overlap = len(addr_toks & wo_addr_toks)
+            if addr_overlap:
+                score += min(60, addr_overlap * 15)
+            cl_overlap = len(client_toks & wo_cl_toks)
+            if cl_overlap:
+                score += min(30, cl_overlap * 15)
+            if surf_val > 0:
+                wm2 = _wo_m2(wo)
+                if wm2 > 0 and abs(wm2 - surf_val) <= max(3.0, 0.08 * surf_val):
+                    score += 15
+            if wo.start_date == target_d or str(wo.approximate_date or "") == target_d.isoformat():
+                score += 10
+
+            if score > best_score:
+                best_score = score
+                best_wo = wo
+
+        if best_wo and best_score >= 25:
+            used_ids.add(best_wo.id)
+            matched_wos.append(best_wo)
+        else:
+            lbl = (
+                str(raw_item.get("address") or "").strip()
+                or str(raw_item.get("city") or "").strip()
+                or str(raw_item.get("client_name") or "").strip()
+                or ref_code
+                or f"Lucrarea #{idx}"
+            )
+            unmatched_items.append({
+                "pos": idx,
+                "label": lbl,
+                "ref_code": ref_code or None,
+                "surface_m2": surf_val if surf_val > 0 else None,
+            })
+
+    if not matched_wos:
+        return {
+            "date": target_d.isoformat(),
+            "date_display": target_d.strftime("%d.%m.%Y"),
+            "weekday_ro": WEEKDAYS_RO[target_d.weekday()],
+            "assigned_team_name": assign_team.name if assign_team else None,
+            "groups": [],
+            "updates": [],
+            "unmatched_items": unmatched_items,
+            "source": "screenshot",
+        }
+
+    team_ids = list({w.assigned_team_id for w in (matched_wos + scheduled_wos) if w.assigned_team_id})
+    teams_map = {}
+    if team_ids:
+        for t in db.query(Team).filter(Team.id.in_(team_ids)).all():
+            teams_map[t.id] = t.name
+
+    # Preserve exact screenshot order per team (or all under `assign_team`)
+    by_team: Dict[str, List[Tuple[WorkOrder, bool]]] = {}
+    touched_team_ids = set()
+    if assign_team:
+        by_team[assign_team.name] = [(w, False) for w in matched_wos]
+    else:
+        for w in matched_wos:
+            t_lbl = teams_map.get(w.assigned_team_id) or "Neatribuite"
+            if w.assigned_team_id:
+                touched_team_ids.add(w.assigned_team_id)
+            by_team.setdefault(t_lbl, []).append((w, False))
+
+    # Append remaining already-scheduled jobs on target_d for the same team(s) so none are dropped
+    for w_ex in scheduled_wos:
+        if w_ex.id in used_ids:
+            continue
+        if assign_team:
+            by_team[assign_team.name].append((w_ex, True))
+        elif w_ex.assigned_team_id in touched_team_ids:
+            t_lbl = teams_map.get(w_ex.assigned_team_id) or "Neatribuite"
+            by_team.setdefault(t_lbl, []).append((w_ex, True))
+
+    groups_out = []
+    updates_out = []
+    for team_lbl, wo_pairs in sorted(by_team.items()):
+        next_slot_hour = max(6, min(18, int(start_hour or 7)))
+        group_items = []
+        for pos, (w, is_extra) in enumerate(wo_pairs, 1):
+            hh = min(20, next_slot_hour)
+            suggested_time = f"{hh:02d}:00"
+            next_slot_hour += 1
+            addr_short = re.sub(
+                r",\s*(Belgi[eë]|Belgique|Belgium)\s*$", "", str(w.site_address or ""), flags=re.IGNORECASE
+            ).strip() or "—"
+            group_items.append({
+                "pos": pos,
+                "id": w.id,
+                "quote_number": w.quote_number,
+                "client_name": (w.client_name if w.client_name and w.client_name != "None" else (w.title or "Client")),
+                "address": addr_short,
+                "m2": _wo_m2(w),
+                "leg_km": None,
+                "old_time": w.start_time or "—",
+                "suggested_time": suggested_time,
+                "extra_existing": is_extra,
+                "from_pending": w.start_date is None,
+            })
+            upd_entry: dict = {"work_order_id": w.id, "start_time": suggested_time}
+            if assign_team:
+                upd_entry["assigned_team_id"] = assign_team.id
+                upd_entry["assigned_team_name"] = assign_team.name
+            if w.start_date is None:
+                upd_entry["start_date"] = target_d.isoformat()
+            updates_out.append(upd_entry)
+        groups_out.append({"team_name": team_lbl, "items": group_items})
+
+    return {
+        "date": target_d.isoformat(),
+        "date_display": target_d.strftime("%d.%m.%Y"),
+        "weekday_ro": WEEKDAYS_RO[target_d.weekday()],
+        "assigned_team_name": assign_team.name if assign_team else None,
+        "groups": groups_out,
+        "updates": updates_out,
+        "unmatched_items": unmatched_items,
+        "source": "screenshot",
+    }
+
+
+def find_duplicate_work_order(
+    db: Session,
+    org_id: str,
+    item_data: dict,
+) -> Optional[dict]:
+    """
+    Strictly detects if a work-sheet / quote upload (single or batch) matches an ALREADY EXISTING
+    non-deleted, non-cancelled WorkOrder in Planning or Devize în așteptare.
+    - Rule 1 (100% deterministic): identical Wappy reference code (P2xxxxx)
+    - Rule 2 (strict anti-false-positive): same date (or recent 14d if undated) + same surface m² (±5% / ±2 m²)
+      + same address (<=150m GPS OR same Belgian postal code + street/house-number overlap OR >=0.72 address similarity).
+    """
+    if not isinstance(item_data, dict):
+        return None
+
+    import unicodedata
+    from difflib import SequenceMatcher
+
+    def _norm_addr(val: str) -> str:
+        s = unicodedata.normalize("NFKD", str(val or "").lower())
+        s = "".join(c for c in s if not unicodedata.combining(c))
+        s = re.sub(r",\s*(belgie|belgique|belgium)\s*$", "", s, flags=re.IGNORECASE)
+        s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+        return s
+
+    _ADDR_STOP = {
+        "rue", "straat", "avenue", "laan", "steenweg", "chaussee", "boulevard",
+        "place", "plein", "weg", "route", "belgium", "belgique", "belgie",
+        "de", "la", "du", "des", "van", "het", "een", "les", "der", "den", "sur",
+    }
+
+    def _addr_tokens(val: str) -> set:
+        return {t for t in _norm_addr(val).split() if len(t) >= 3 and not t.isdigit() and t not in _ADDR_STOP}
+
+    def _house_numbers(val: str) -> set:
+        norm = _norm_addr(val)
+        nums = set()
+        for tok in norm.split():
+            if re.match(r"^\d{1,4}[a-z]?$", tok):
+                # Ignore 4-digit Belgian postal codes (1000..9999) when matching house numbers
+                if re.match(r"^[1-9]\d{3}$", tok):
+                    continue
+                nums.add(tok)
+        return nums
+
+    def _wo_m2(w: WorkOrder) -> float:
+        vols = w.volumes if isinstance(w.volumes, list) else []
+        m2 = sum(float(v.get("quantity") or 0) for v in vols if isinstance(v, dict))
+        if m2 <= 0 and w.actual_surface_m2:
+            m2 = float(w.actual_surface_m2)
+        return round(m2, 1)
+
+    ref_blob = " ".join([
+        str(item_data.get("ref_code") or ""),
+        str(item_data.get("notes") or ""),
+        str(item_data.get("site_address") or ""),
+        str(item_data.get("resolved_address") or ""),
+    ])
+    m_ref = re.search(r"\b(P2\d{5})\b", ref_blob, flags=re.IGNORECASE)
+    ref_code = m_ref.group(1).upper() if m_ref else ""
+
+    addr_str = str(item_data.get("resolved_address") or item_data.get("site_address") or "").strip()
+    item_lat = item_data.get("site_latitude")
+    item_lng = item_data.get("site_longitude")
+    try:
+        item_lat_f = float(item_lat) if item_lat is not None else None
+        item_lng_f = float(item_lng) if item_lng is not None else None
+    except (TypeError, ValueError):
+        item_lat_f, item_lng_f = None, None
+
+    raw_date = str(item_data.get("approximate_date") or item_data.get("start_date") or "").strip()
+    target_date_str = raw_date if re.match(r"^\d{4}-\d{2}-\d{2}$", raw_date) else ""
+
+    item_m2 = (
+        sum(float(s.get("surface") or 0) for s in (item_data.get("surfaces") or []) if isinstance(s, dict))
+        + sum(float(i.get("surface") or 0) for i in (item_data.get("isolations") or []) if isinstance(i, dict))
+    )
+
+    if not ref_code and (not addr_str or item_m2 <= 0):
+        return None
+
+    item_norm_addr = _norm_addr(addr_str)
+    item_pc_m = re.search(r"\b([1-9]\d{3})\b", addr_str)
+    item_pc = item_pc_m.group(1) if item_pc_m else ""
+    item_addr_toks = _addr_tokens(addr_str)
+    item_house_nums = _house_numbers(addr_str)
+    today_d = get_local_today()
+    recent_cutoff = datetime.utcnow() - timedelta(days=14)
+
+    candidates = db.query(WorkOrder).filter(
+        WorkOrder.organization_id == org_id,
+        WorkOrder.status.notin_(["cancelled", "deleted"]),
+    ).order_by(WorkOrder.created_at.desc()).limit(250).all()
+
+    matched_wo = None
+    reason = ""
+
+    for wo in candidates:
+        wo_meta_blob = " ".join([
+            str(wo.access_notes or ""),
+            str(getattr(wo, "notes", "") or ""),
+            str(wo.title or ""),
+            str(wo.site_address or ""),
+        ])
+        # Rule 1: Exact Wappy reference code (P2xxxxx)
+        if ref_code and ref_code.lower() in wo_meta_blob.lower():
+            matched_wo = wo
+            reason = f"referință Wappy identică ({ref_code})"
+            break
+
+        # Rule 2: Same date + same surface m² + same address
+        if not addr_str or item_m2 <= 0:
+            continue
+
+        wo_m2 = _wo_m2(wo)
+        if wo_m2 <= 0 or abs(wo_m2 - item_m2) > max(2.0, 0.05 * item_m2):
+            continue
+
+        if target_date_str:
+            wo_sd = wo.start_date.isoformat() if wo.start_date else ""
+            wo_ad = str(wo.approximate_date or "").strip()
+            same_date = (wo_sd == target_date_str) or (wo_ad == target_date_str)
+        else:
+            wo_created = getattr(wo, "created_at", None)
+            if wo_created is not None:
+                wc_naive = wo_created.replace(tzinfo=None) if getattr(wo_created, "tzinfo", None) else wo_created
+                same_date = (wc_naive >= recent_cutoff) or bool(wo.start_date and wo.start_date >= today_d)
+            else:
+                same_date = bool(wo.start_date and wo.start_date >= today_d)
+        if not same_date:
+            continue
+
+        wo_addr_s = str(wo.site_address or "").strip()
+        if not wo_addr_s:
+            continue
+        wo_norm_addr = _norm_addr(wo_addr_s)
+        wo_pc_m = re.search(r"\b([1-9]\d{3})\b", wo_addr_s)
+        wo_pc = wo_pc_m.group(1) if wo_pc_m else ""
+        wo_addr_toks = _addr_tokens(wo_addr_s)
+        wo_house_nums = _house_numbers(wo_addr_s)
+
+        same_address = False
+        # Guard against matching two different houses on the same street (e.g. 63B vs 67)
+        house_conflict = bool(item_house_nums and wo_house_nums and not (item_house_nums & wo_house_nums))
+        if item_lat_f is not None and item_lng_f is not None and wo.site_latitude is not None and wo.site_longitude is not None:
+            try:
+                dist_km = _haversine_km(item_lat_f, item_lng_f, float(wo.site_latitude), float(wo.site_longitude))
+                if dist_km <= 0.15 and not house_conflict:
+                    same_address = True
+            except (TypeError, ValueError):
+                pass
+        if not same_address and not house_conflict:
+            tok_overlap = len(item_addr_toks & wo_addr_toks)
+            if item_pc and wo_pc and item_pc == wo_pc and tok_overlap >= 1:
+                if (item_house_nums & wo_house_nums) or tok_overlap >= 2:
+                    same_address = True
+            if not same_address and tok_overlap >= 2:
+                sim = SequenceMatcher(None, item_norm_addr, wo_norm_addr).ratio()
+                if sim >= 0.72:
+                    same_address = True
+
+        if same_address:
+            matched_wo = wo
+            reason = "aceeași adresă, dată și suprafață"
+            break
+
+    if not matched_wo:
+        return None
+
+    team_name = None
+    if matched_wo.assigned_team_id:
+        tm_obj = db.query(Team).filter(Team.id == matched_wo.assigned_team_id).first()
+        if tm_obj and tm_obj.name:
+            team_name = tm_obj.name
+
+    st_low = str(matched_wo.status or "").lower()
+    if st_low == "completed":
+        where_lbl = "finalizată (Completed)"
+    elif st_low == "planning" or matched_wo.start_date is not None:
+        where_lbl = "în Planning"
+    else:
+        where_lbl = "în Devize în așteptare"
+
+    addr_short = re.sub(
+        r",\s*(Belgi[eë]|Belgique|Belgium)\s*$", "", str(matched_wo.site_address or ""), flags=re.IGNORECASE
+    ).strip() or "—"
+
+    return {
+        "wo": matched_wo,
+        "work_order_id": matched_wo.id,
+        "quote_number": matched_wo.quote_number or str(matched_wo.id)[:8],
+        "client_name": matched_wo.client_name or "Client",
+        "status": matched_wo.status,
+        "where_lbl": where_lbl,
+        "date_display": matched_wo.start_date.strftime("%d.%m.%Y") if matched_wo.start_date else (matched_wo.approximate_date or "fără dată"),
+        "start_time": matched_wo.start_time,
+        "team_name": team_name,
+        "address": addr_short,
+        "m2": _wo_m2(matched_wo),
+        "reason": reason,
+    }
+
+
+def format_duplicate_wo_line(dup: dict) -> str:
+    """Formats a concise 1-line summary of an already-existing WorkOrder for duplicate alerts."""
+    tm_part = f" · 👷 {dup['team_name']}" if dup.get("team_name") else ""
+    hr_part = f" ({dup['start_time']})" if dup.get("start_time") else ""
+    dt_tm_str = f" pe *{dup['date_display']}*{hr_part}{tm_part}" if dup.get("date_display") else tm_part
+    return (
+        f"*{dup['quote_number']}* ({dup['client_name']}) — deja *{dup['where_lbl']}*{dt_tm_str} · "
+        f"{dup['m2']:g} m² · {dup['address']}"
+    )
 
 
 def format_optimal_route_ro(route_plan: dict, admin_name: str) -> str:

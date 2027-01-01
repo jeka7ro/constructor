@@ -56,6 +56,9 @@ import {
     Radio,
     Package,
     ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    ListOrdered,
 } from 'lucide-react'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
@@ -73,6 +76,7 @@ const ACTION_ICONS = {
     mail: Mail,
     check: Check,
     file: FileText,
+    'list-ordered': ListOrdered,
 }
 
 function formatDuration(sec) {
@@ -98,7 +102,7 @@ function formatFileSize(bytes) {
 // Authenticated inline image preview (WhatsApp-style) cached per attachment id
 const _ATTACHMENT_BLOB_CACHE = new Map()
 
-function AssistantInlineImage({ attachment, localUrl, onZoom }) {
+function AssistantInlineImage({ attachment, localUrl, onZoom, compact = false }) {
     const [srcUrl, setSrcUrl] = useState(
         localUrl || (attachment?.id ? _ATTACHMENT_BLOB_CACHE.get(attachment.id) || '' : '')
     )
@@ -137,7 +141,7 @@ function AssistantInlineImage({ attachment, localUrl, onZoom }) {
 
     if (loading) {
         return (
-            <div className="w-52 h-36 rounded-xl bg-black/15 flex items-center justify-center mb-1.5">
+            <div className={`${compact ? 'w-full h-28 sm:h-32' : 'w-52 h-36 mb-1.5'} rounded-xl bg-black/15 flex items-center justify-center`}>
                 <Loader2 className="w-5 h-5 animate-spin opacity-80" />
             </div>
         )
@@ -148,12 +152,14 @@ function AssistantInlineImage({ attachment, localUrl, onZoom }) {
         <button
             type="button"
             onClick={() => onZoom?.({ url: srcUrl, filename: attachment?.filename || 'photo.jpg' })}
-            className="no-pill block rounded-xl overflow-hidden border border-black/15 dark:border-white/15 bg-black/5 dark:bg-black/25 mb-1.5 cursor-zoom-in hover:opacity-95 transition-opacity max-w-[280px] sm:max-w-[320px]"
+            className={`no-pill block rounded-xl overflow-hidden border border-black/15 dark:border-white/15 bg-black/5 dark:bg-black/25 cursor-zoom-in hover:opacity-95 transition-opacity ${
+                compact ? 'w-full h-28 sm:h-32' : 'mb-1.5 max-w-[280px] sm:max-w-[320px]'
+            }`}
         >
             <img
                 src={srcUrl}
                 alt={attachment?.filename || 'Photo'}
-                className="w-auto max-w-full max-h-[360px] object-contain block"
+                className={compact ? 'w-full h-full object-contain block' : 'w-auto max-w-full max-h-[360px] object-contain block'}
             />
         </button>
     )
@@ -483,13 +489,15 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
 
     const [inputText, setInputText] = useState('')
     const [quotedMsg, setQuotedMsg] = useState(null)
-    const [pendingImage, setPendingImage] = useState(null)
-    const [pendingImageUrl, setPendingImageUrl] = useState('')
+    const [pendingImages, setPendingImages] = useState([])
+    const pendingImagesRef = useRef([])
+    pendingImagesRef.current = pendingImages
     const [pendingDoc, setPendingDoc] = useState(null)
     const [dragOver, setDragOver] = useState(false)
     const [gpsLoading, setGpsLoading] = useState(false)
     const [lightboxImage, setLightboxImage] = useState(null)
     const [pdfViewer, setPdfViewer] = useState(null)
+    const [reorderModal, setReorderModal] = useState(null) // { date, dateDisplay, isPast, loading, saving, groups }
     const [loadingDocId, setLoadingDocId] = useState(null)
     const [copiedMsgId, setCopiedMsgId] = useState(null)
     const [openDatePickerKey, setOpenDatePickerKey] = useState(null)
@@ -1024,9 +1032,11 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
             if (mediaStreamRef.current) {
                 mediaStreamRef.current.getTracks().forEach((tr) => tr.stop())
             }
-            if (pendingImageUrl) URL.revokeObjectURL(pendingImageUrl)
+            (pendingImagesRef.current || []).forEach((item) => {
+                if (item?.url) URL.revokeObjectURL(item.url)
+            })
         }
-    }, [pendingImageUrl, stopSpeaking])
+    }, [stopSpeaking])
 
     const selectThread = async (tid) => {
         if (!tid || tid === activeThreadId) {
@@ -1208,6 +1218,82 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         el.style.height = `${Math.min(140, Math.max(44, el.scrollHeight))}px`
     }
 
+    const openDayReorderModal = useCallback(
+        async (isoDate) => {
+            if (!isoDate) return
+            const parts = String(isoDate).split('-')
+            const fallbackDisplay = parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : isoDate
+            setReorderModal({
+                date: isoDate,
+                dateDisplay: fallbackDisplay,
+                isPast: false,
+                loading: true,
+                saving: false,
+                groups: [],
+            })
+            try {
+                const res = await api.get(`/admin/assistant/day-order?date=${encodeURIComponent(isoDate)}`)
+                const d = res?.data || {}
+                setReorderModal({
+                    date: d.date || isoDate,
+                    dateDisplay: d.date_display || fallbackDisplay,
+                    isPast: Boolean(d.is_past),
+                    loading: false,
+                    saving: false,
+                    groups: Array.isArray(d.groups) ? d.groups : [],
+                })
+            } catch (err) {
+                showToast(
+                    err?.response?.data?.detail || t('common.error', 'Erreur'),
+                    'error'
+                )
+                setReorderModal(null)
+            }
+        },
+        [showToast, t]
+    )
+
+    const moveReorderJob = useCallback((groupIdx, jobIdx, delta) => {
+        setReorderModal((prev) => {
+            if (!prev || !Array.isArray(prev.groups)) return prev
+            const nextGroups = prev.groups.map((g, gi) => {
+                if (gi !== groupIdx) return g
+                const nextJobs = [...(g.jobs || [])]
+                const targetIdx = jobIdx + delta
+                if (targetIdx < 0 || targetIdx >= nextJobs.length) return g
+                const tmp = nextJobs[jobIdx]
+                nextJobs[jobIdx] = nextJobs[targetIdx]
+                nextJobs[targetIdx] = tmp
+                return { ...g, jobs: nextJobs }
+            })
+            return { ...prev, groups: nextGroups }
+        })
+    }, [])
+
+    const handleSaveDayOrder = useCallback(async () => {
+        if (!reorderModal || reorderModal.saving || reorderModal.isPast) return
+        setReorderModal((prev) => (prev ? { ...prev, saving: true } : prev))
+        try {
+            await api.post('/admin/assistant/day-order', {
+                date: reorderModal.date,
+                groups: (reorderModal.groups || []).map((g) => ({
+                    team_id: g.team_id || null,
+                    work_order_ids: (g.jobs || []).map((j) => j.id),
+                })),
+            })
+            const dDisp = reorderModal.dateDisplay
+            setReorderModal(null)
+            showToast(`${t('assistant.reorder_saved', 'Ordre enregistré dans le Planning')} (${dDisp})`, 'success')
+            sendPayload({ textVal: `Ce avem pe ${dDisp}?` })
+        } catch (err) {
+            showToast(
+                err?.response?.data?.detail || t('assistant.reorder_past_error', 'Impossible de réorganiser une date passée.'),
+                'error'
+            )
+            setReorderModal((prev) => (prev ? { ...prev, saving: false } : prev))
+        }
+    }, [reorderModal, showToast, t])
+
     const handleOpenOrDownloadAttachment = async (att, { download = false } = {}) => {
         if (!att?.id) return
         try {
@@ -1256,14 +1342,16 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         }
     }
 
-    const sendPayload = async ({ textVal = '', audioBlob = null, audioMime = 'audio/webm', imageFile = null, docFile = null, coords = null } = {}) => {
+    const sendPayload = async ({ textVal = '', audioBlob = null, audioMime = 'audio/webm', imageFiles = null, imageFile = null, docFile = null, coords = null } = {}) => {
         if (sending) return
         const cleanTxt = (textVal || '').trim()
-        if (!cleanTxt && !audioBlob && !imageFile && !docFile && !coords) return
+        const imgs = Array.isArray(imageFiles) ? imageFiles.filter(Boolean) : (imageFile ? [imageFile] : [])
+        if (!cleanTxt && !audioBlob && imgs.length === 0 && !docFile && !coords) return
         if (autoSpeakRef.current) unlockAudioForIOS()
         stopSpeaking()
 
-        const optimisticImgPreview = imageFile ? URL.createObjectURL(imageFile) : ''
+        const optimisticImgPreviews = imgs.map((f) => URL.createObjectURL(f))
+        const optimisticImgPreview = optimisticImgPreviews[0] || ''
         const tempId = `temp-${Date.now()}`
         const optimisticUser = {
             id: tempId,
@@ -1279,8 +1367,9 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                       ? t('assistant.voice_sending', 'Message vocal en cours de transcription...')
                       : ''),
             meta: {
-                attachment_type: coords ? 'location' : audioBlob ? 'audio' : imageFile ? 'image' : docFile ? 'document' : undefined,
+                attachment_type: coords ? 'location' : audioBlob ? 'audio' : imgs.length > 0 ? 'image' : docFile ? 'document' : undefined,
                 local_preview_url: optimisticImgPreview || undefined,
+                local_preview_urls: optimisticImgPreviews.length > 1 ? optimisticImgPreviews : undefined,
                 attachment: docFile ? { kind: 'document', filename: docFile.name, size_bytes: docFile.size } : undefined,
                 optimistic: true,
             },
@@ -1292,11 +1381,10 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         if (textareaRef.current) textareaRef.current.style.height = 'auto'
         const usedQuote = quotedMsg
         setQuotedMsg(null)
-        if (pendingImageUrl) {
-            URL.revokeObjectURL(pendingImageUrl)
-            setPendingImageUrl('')
-        }
-        setPendingImage(null)
+        pendingImagesRef.current.forEach((it) => {
+            if (it?.url) URL.revokeObjectURL(it.url)
+        })
+        setPendingImages([])
         setPendingDoc(null)
         setSending(true)
         scrollToBottom(true)
@@ -1314,8 +1402,8 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                 const ext = audioMime.includes('mp4') ? 'm4a' : audioMime.includes('ogg') ? 'ogg' : 'webm'
                 fd.append('audio', audioBlob, `voice.${ext}`)
             }
-            if (imageFile) {
-                fd.append('image', imageFile, imageFile.name || 'image.jpg')
+            if (imgs.length > 0) {
+                imgs.forEach((f, i) => fd.append('images', f, f.name || `image_${i + 1}.jpg`))
             }
             if (docFile) {
                 fd.append('document', docFile, docFile.name || 'document.pdf')
@@ -1323,7 +1411,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
 
             const res = await api.post('/admin/assistant/message', fd, {
                 headers: { 'Content-Type': 'multipart/form-data' },
-                timeout: 95000,
+                timeout: imgs.length > 1 ? 150000 : 95000,
             })
 
             const data = res?.data || {}
@@ -1363,7 +1451,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
 
     const handleFormSubmit = (e) => {
         e?.preventDefault()
-        sendPayload({ textVal: inputText, imageFile: pendingImage, docFile: pendingDoc })
+        sendPayload({ textVal: inputText, imageFiles: pendingImages.map((it) => it.file), docFile: pendingDoc })
     }
 
     const handleKeyDown = (e) => {
@@ -1474,69 +1562,89 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
         )
     }
 
-    const attachFile = useCallback((file) => {
-        if (!file) return
-        const isImg = String(file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(file.name || '')
-        if (isImg) {
-            if (pendingImageUrl) URL.revokeObjectURL(pendingImageUrl)
+    const attachFiles = useCallback((fileList) => {
+        const arr = Array.from(fileList || []).filter(Boolean)
+        if (arr.length === 0) return
+        const imgs = arr.filter(
+            (f) => String(f.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(f.name || '')
+        )
+        const docs = arr.filter(
+            (f) => !(String(f.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(f.name || ''))
+        )
+        if (imgs.length > 0) {
             setPendingDoc(null)
-            setPendingImage(file)
-            setPendingImageUrl(URL.createObjectURL(file))
-        } else {
-            if (pendingImageUrl) {
-                URL.revokeObjectURL(pendingImageUrl)
-                setPendingImageUrl('')
-            }
-            setPendingImage(null)
-            setPendingDoc(file)
+            setPendingImages((prev) => {
+                const room = Math.max(0, 10 - prev.length)
+                const added = imgs.slice(0, room).map((file, idx) => ({
+                    id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+                    file,
+                    url: URL.createObjectURL(file),
+                }))
+                return [...prev, ...added]
+            })
+        } else if (docs[0]) {
+            pendingImagesRef.current.forEach((it) => {
+                if (it?.url) URL.revokeObjectURL(it.url)
+            })
+            setPendingImages([])
+            setPendingDoc(docs[0])
         }
-    }, [pendingImageUrl])
+    }, [])
 
     const handleImageSelect = (e) => {
-        const file = e.target.files?.[0]
+        const files = Array.from(e.target.files || [])
         e.target.value = ''
-        if (file) attachFile(file)
+        if (files.length > 0) attachFiles(files)
     }
 
     const handleWappyFileSelect = (e) => {
-        const file = e.target.files?.[0]
+        const files = Array.from(e.target.files || [])
         e.target.value = ''
-        if (!file || sending) return
-        const isImg = String(file.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(file.name || '')
-        sendPayload({
-            textVal: t('assistant.wappy_auto_prompt', 'Wappy → Devis en attente (BV ISOFLEX)'),
-            imageFile: isImg ? file : null,
-            docFile: isImg ? null : file,
-        })
+        if (files.length === 0 || sending) return
+        const imgs = files.filter(
+            (f) => String(f.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(f.name || '')
+        )
+        if (imgs.length > 0) {
+            sendPayload({
+                textVal:
+                    imgs.length > 1
+                        ? t('assistant.wappy_multi_prompt', `Wappy → ${imgs.length} fiches / ordre en attente (BV ISOFLEX)`)
+                        : t('assistant.wappy_auto_prompt', 'Wappy → Devis en attente (BV ISOFLEX)'),
+                imageFiles: imgs.slice(0, 10),
+            })
+        } else {
+            sendPayload({
+                textVal: t('assistant.wappy_auto_prompt', 'Wappy → Devis en attente (BV ISOFLEX)'),
+                docFile: files[0],
+            })
+        }
     }
 
     const handleClipboardPaste = useCallback((e) => {
         const cd = e.clipboardData
         if (!cd) return
-        // 1. Direct pasted files (e.g. Finder Cmd+C on PDF or image -> Cmd+V)
         if (cd.files && cd.files.length > 0) {
-            const f = cd.files[0]
-            if (f) {
-                e.preventDefault()
-                attachFile(f)
-                return
-            }
+            e.preventDefault()
+            attachFiles(cd.files)
+            return
         }
-        // 2. Clipboard items (e.g. macOS screenshot Cmd+Ctrl+Shift+4 or right-click Copy Image)
         if (cd.items && cd.items.length > 0) {
+            const pasted = []
             for (const item of cd.items) {
                 if (item.kind === 'file') {
                     const f = item.getAsFile()
                     if (f) {
-                        e.preventDefault()
-                        const named = f.name ? f : new File([f], `clipboard_${Date.now()}.png`, { type: f.type || 'image/png' })
-                        attachFile(named)
-                        return
+                        pasted.push(f.name ? f : new File([f], `clipboard_${Date.now()}_${pasted.length}.png`, { type: f.type || 'image/png' }))
                     }
                 }
             }
+            if (pasted.length > 0) {
+                e.preventDefault()
+                attachFiles(pasted)
+                return
+            }
         }
-    }, [attachFile])
+    }, [attachFiles])
 
     const quickPrompts = [
         {
@@ -2543,7 +2651,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 const isLatestAssistantMsg = !messages.slice(msgIdx + 1).some((m2) => m2.role === 'assistant')
                                 const isExpiredConfirmation =
                                     !isLatestAssistantMsg &&
-                                    /VERIFICĂ DEVIZUL|VERIFICĂ COMANDA|VERIFICĂ MESAJUL CĂTRE CLIENT|Confirmi să-l trimit clientului|Aranjează-le așa/i.test(
+                                    /VERIFICĂ DEVIZUL|VERIFICĂ COMANDA|VERIFICĂ LOTUL|VERIFICĂ MESAJUL CĂTRE CLIENT|VERIFICĂ MODIFICAREA|Confirmi modificarea|Confirmi să-l trimit clientului|Aranjează-le așa/i.test(
                                         String(msg.content || '')
                                     )
                                 const actions = rawActions.filter(
@@ -2640,7 +2748,29 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                             )}
                                                         </div>
                                                     )}
-                                                    {meta.attachment_type === 'image' && (meta.attachment?.id || meta.local_preview_url) ? (
+                                                    {meta.attachment_type === 'image' && (Array.isArray(meta.attachments) && meta.attachments.length > 1) ? (
+                                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-1.5">
+                                                            {meta.attachments.map((att, ai) => (
+                                                                <AssistantInlineImage
+                                                                    key={att.id || ai}
+                                                                    attachment={att}
+                                                                    compact
+                                                                    onZoom={(imgObj) => setLightboxImage(imgObj)}
+                                                                />
+                                                            ))}
+                                                        </div>
+                                                    ) : meta.attachment_type === 'image' && (Array.isArray(meta.local_preview_urls) && meta.local_preview_urls.length > 1) ? (
+                                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-1.5">
+                                                            {meta.local_preview_urls.map((lu, li) => (
+                                                                <AssistantInlineImage
+                                                                    key={li}
+                                                                    localUrl={lu}
+                                                                    compact
+                                                                    onZoom={(imgObj) => setLightboxImage(imgObj)}
+                                                                />
+                                                            ))}
+                                                        </div>
+                                                    ) : meta.attachment_type === 'image' && (meta.attachment?.id || meta.local_preview_url) ? (
                                                         <AssistantInlineImage
                                                             attachment={meta.attachment}
                                                             localUrl={meta.local_preview_url}
@@ -3150,6 +3280,8 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                                                     onClick={() => {
                                                                                         if (act.preview_draft_id) {
                                                                                             handlePreviewDraftPdf(act.preview_draft_id)
+                                                                                        } else if (act.reorder_date) {
+                                                                                            openDayReorderModal(act.reorder_date)
                                                                                         } else if (act.prefill) {
                                                                                             setInputText(act.prefill)
                                                                                             setTimeout(() => {
@@ -3350,6 +3482,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                     <input
                         ref={fileInputRef}
                         type="file"
+                        multiple
                         accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                         onChange={handleImageSelect}
                         className="hidden"
@@ -3357,6 +3490,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                     <input
                         ref={wappyFileInputRef}
                         type="file"
+                        multiple
                         accept="image/*,application/pdf,.pdf"
                         onChange={handleWappyFileSelect}
                         className="hidden"
@@ -3375,27 +3509,41 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                             </div>
                         )}
 
-                        {pendingImageUrl && (
-                            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[#F6F6F8] dark:bg-[#262629] w-fit">
-                                <img
-                                    src={pendingImageUrl}
-                                    alt="Preview"
-                                    className="w-12 h-12 rounded-lg object-cover border border-black/10 dark:border-white/10"
-                                />
-                                <div className="text-[12px] text-[#48484A] dark:text-[#AEAEB2] max-w-[160px] truncate">
-                                    {pendingImage?.name}
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        URL.revokeObjectURL(pendingImageUrl)
-                                        setPendingImageUrl('')
-                                        setPendingImage(null)
-                                    }}
-                                    className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
-                                >
-                                    <X className="w-3.5 h-3.5" />
-                                </button>
+                        {pendingImages.length > 0 && (
+                            <div className="flex items-center gap-2 overflow-x-auto py-1 px-0.5">
+                                {pendingImages.map((item, idx) => (
+                                    <div key={item.id} className="relative shrink-0">
+                                        <img
+                                            src={item.url}
+                                            alt={`Preview ${idx + 1}`}
+                                            className="w-14 h-14 rounded-xl object-cover border border-black/10 dark:border-white/15 bg-black/5"
+                                        />
+                                        <span className="absolute bottom-1 left-1 min-w-[16px] h-4 px-1 rounded-full bg-black/65 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                                            {idx + 1}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                URL.revokeObjectURL(item.url)
+                                                setPendingImages((prev) => prev.filter((p) => p.id !== item.id))
+                                            }}
+                                            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F] flex items-center justify-center shadow-xs cursor-pointer"
+                                        >
+                                            <X className="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                ))}
+                                {pendingImages.length < 10 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => fileInputRef.current?.click()}
+                                        title={t('assistant.add_more_images', 'Ajouter des photos')}
+                                        className="no-pill w-14 h-14 rounded-xl border border-dashed border-black/20 dark:border-white/25 bg-[#F6F6F8] dark:bg-[#262629] text-[#636366] dark:text-[#AEAEB2] flex flex-col items-center justify-center shrink-0 cursor-pointer hover:border-[color:var(--tenant-bg)]"
+                                    >
+                                        <Plus className="w-4 h-4" />
+                                        <span className="text-[9.5px] font-bold tabular-nums">{pendingImages.length}/10</span>
+                                    </button>
+                                )}
                             </div>
                         )}
 
@@ -3615,7 +3763,7 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                     </div>
 
                                     <div className="flex items-center gap-1.5 shrink-0">
-                                        {(!inputText.trim() && !pendingImage && !pendingDoc) ? (
+                                        {(!inputText.trim() && pendingImages.length === 0 && !pendingDoc) ? (
                                             <button
                                                 type="button"
                                                 disabled={sending}
@@ -3767,6 +3915,161 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                 title={pdfViewer.filename}
                                 className="flex-1 w-full h-full border-0 bg-[#F2F2F4] dark:bg-[#141416]"
                             />
+                        </div>
+                    </div>,
+                    document.body
+                )}
+
+            {/* ── Manual Day Job Reorder Sheet (▲ / ▼ per team, saves from 07:00) ── */}
+            {reorderModal &&
+                createPortal(
+                    <div
+                        className="fixed inset-0 z-[99999] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+                        style={{ overscrollBehavior: 'contain' }}
+                        onClick={() => !reorderModal.saving && setReorderModal(null)}
+                    >
+                        <div
+                            className="w-full sm:max-w-lg max-h-[86vh] bg-[#F2F2F4] dark:bg-[#1C1C1E] rounded-t-3xl sm:rounded-3xl border border-black/[0.08] dark:border-white/[0.12] shadow-2xl flex flex-col overflow-hidden"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex items-center justify-between gap-3 px-4 py-3.5 bg-white dark:bg-[#1C1C1E] border-b border-black/[0.07] dark:border-white/[0.09] shrink-0">
+                                <div className="min-w-0">
+                                    <h3 className="text-[15px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7] flex items-center gap-2">
+                                        <ListOrdered className="w-4.5 h-4.5 text-[color:var(--tenant-bg)] shrink-0" />
+                                        <span className="truncate">
+                                            {t('assistant.reorder_title', 'Ordre des chantiers')} · {reorderModal.dateDisplay}
+                                        </span>
+                                    </h3>
+                                    <p className="text-[11.5px] text-[#636366] dark:text-[#AEAEB2] mt-0.5">
+                                        {t('assistant.reorder_sub', 'Déplacez avec les flèches — horaires dès 07:00')}
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={reorderModal.saving}
+                                    onClick={() => setReorderModal(null)}
+                                    className="w-9 h-9 rounded-full bg-[#F6F6F8] dark:bg-[#262629] flex items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] shrink-0 cursor-pointer touch-manipulation"
+                                >
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
+
+                            <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3" style={{ overscrollBehavior: 'contain' }}>
+                                {reorderModal.loading ? (
+                                    <div className="py-10 flex items-center justify-center">
+                                        <Loader2 className="w-6 h-6 animate-spin text-[color:var(--tenant-bg)]" />
+                                    </div>
+                                ) : reorderModal.isPast ? (
+                                    <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-[13px] font-semibold text-rose-700 dark:text-rose-400">
+                                        {t('assistant.reorder_past_error', 'Impossible de réorganiser une date passée.')}
+                                    </div>
+                                ) : (reorderModal.groups || []).length === 0 ? (
+                                    <div className="py-8 text-center text-[13px] text-[#636366] dark:text-[#AEAEB2]">
+                                        {t('assistant.reorder_empty', 'Aucun chantier actif à réorganiser ce jour.')}
+                                    </div>
+                                ) : (
+                                    reorderModal.groups.map((grp, gIdx) => (
+                                        <div key={grp.team_id || `none-${gIdx}`} className="space-y-1.5">
+                                            <div className="flex items-center gap-2 px-1">
+                                                <span
+                                                    aria-hidden="true"
+                                                    style={{ backgroundColor: grp.team_color || '#8E8E93' }}
+                                                    className="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15 dark:ring-white/20"
+                                                />
+                                                <span className="text-[12.5px] font-extrabold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                                    {grp.team_name}
+                                                </span>
+                                                <span className="text-[11px] font-semibold text-[#8E8E93] tabular-nums">
+                                                    ({(grp.jobs || []).length})
+                                                </span>
+                                            </div>
+                                            <div className="rounded-2xl bg-white dark:bg-[#262629] border border-black/[0.07] dark:border-white/[0.1] divide-y divide-black/[0.06] dark:divide-white/[0.08] overflow-hidden">
+                                                {(grp.jobs || []).map((job, jIdx) => {
+                                                    const slotHour = `${String(Math.min(7 + jIdx, 18)).padStart(2, '0')}:00`
+                                                    return (
+                                                        <div key={job.id} className="flex items-center gap-2 px-3 py-2.5">
+                                                            <span
+                                                                style={{
+                                                                    backgroundColor: 'var(--tenant-accent-subtle)',
+                                                                    color: 'var(--tenant-bg)',
+                                                                }}
+                                                                className="px-2 py-0.5 rounded-full text-[11.5px] font-extrabold tabular-nums shrink-0"
+                                                            >
+                                                                {slotHour}
+                                                            </span>
+                                                            <div className="flex-1 min-w-0">
+                                                                <div className="text-[13px] font-bold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                                                                    {job.client_name}
+                                                                    {job.quote_number ? (
+                                                                        <span className="text-[11px] font-semibold text-[#8E8E93] ml-1.5 tabular-nums">
+                                                                            {job.quote_number}
+                                                                        </span>
+                                                                    ) : null}
+                                                                </div>
+                                                                <div className="text-[11.5px] text-[#636366] dark:text-[#AEAEB2] truncate tabular-nums">
+                                                                    {job.site_address || '—'}
+                                                                    {job.m2 > 0 ? ` · ${job.m2} m²` : ''}
+                                                                </div>
+                                                            </div>
+                                                            <div className="flex items-center gap-1 shrink-0">
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={jIdx === 0 || reorderModal.saving}
+                                                                    onClick={() => moveReorderJob(gIdx, jIdx, -1)}
+                                                                    className="w-8 h-8 rounded-full bg-[#F6F6F8] dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] flex items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] disabled:opacity-30 cursor-pointer touch-manipulation"
+                                                                    aria-label="Up"
+                                                                >
+                                                                    <ArrowUp className="w-4 h-4" />
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={jIdx === grp.jobs.length - 1 || reorderModal.saving}
+                                                                    onClick={() => moveReorderJob(gIdx, jIdx, 1)}
+                                                                    className="w-8 h-8 rounded-full bg-[#F6F6F8] dark:bg-[#1C1C1E] border border-black/[0.08] dark:border-white/[0.12] flex items-center justify-center text-[#1D1D1F] dark:text-[#F5F5F7] disabled:opacity-30 cursor-pointer touch-manipulation"
+                                                                    aria-label="Down"
+                                                                >
+                                                                    <ArrowDown className="w-4 h-4" />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    )
+                                                })}
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+
+                            {!reorderModal.loading && !reorderModal.isPast && (reorderModal.groups || []).length > 0 && (
+                                <div className="flex items-center gap-2 px-4 py-3 pb-[max(env(safe-area-inset-bottom),12px)] bg-white dark:bg-[#1C1C1E] border-t border-black/[0.07] dark:border-white/[0.09] shrink-0">
+                                    <button
+                                        type="button"
+                                        disabled={reorderModal.saving}
+                                        onClick={() => {
+                                            const dDisp = reorderModal.dateDisplay
+                                            setReorderModal(null)
+                                            sendPayload({ textVal: `Care ar fi ordinea optimă a lucrărilor pe ${dDisp}?` })
+                                        }}
+                                        className="flex-1 h-10 px-3 rounded-full bg-[#F6F6F8] dark:bg-[#262629] border border-black/[0.08] dark:border-white/[0.12] text-[#1D1D1F] dark:text-[#F5F5F7] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation disabled:opacity-45 whitespace-nowrap"
+                                    >
+                                        <Truck className="w-4 h-4 shrink-0" />
+                                        <span className="truncate">{t('assistant.reorder_auto_btn', 'Optimiser automatiquement')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={reorderModal.saving}
+                                        onClick={handleSaveDayOrder}
+                                        style={{
+                                            backgroundColor: 'var(--tenant-bg, #18181B)',
+                                            color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                        }}
+                                        className="flex-1 h-10 px-4 rounded-full text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer touch-manipulation disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                        {reorderModal.saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4 shrink-0" />}
+                                        <span>{t('assistant.reorder_save', "Enregistrer l'ordre")}</span>
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </div>,
                     document.body

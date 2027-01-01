@@ -1,5 +1,54 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2027-01-01 16:33 — Blocaj strict anti-duplicat pentru lucrările deja încărcate (unic & lot multi-poză)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat `find_duplicate_work_order` și `format_duplicate_wo_line` în `backend/app/services/voice_assistant_skills.py`:
+    - **Regula 1 (100% exactă):** referință Wappy identică (`P2xxxxx`).
+    - **Regula 2 (fără fals pozitive):** aceeași dată (sau ultimele 14 zile dacă lipsește data) + aceeași suprafață `m²` (`±5%` / `±2 m²`) + aceeași adresă (`<=150 m` GPS, sau același cod poștal + stradă/număr casă, sau similaritate `>=0.72`), cu protecție explicită împotriva numerelor diferite pe aceeași stradă (ex. `63B` vs `67`).
+  - Integrat blocaj dublu (la **preview** ȘI din nou la **confirmare/creare**) atât pentru încărcări individuale (`pending_confirm`), cât și pentru loturi multi-poză (`batch_create_quotes` / `pending_batch_confirm`). Dacă lucrarea există deja în Planning sau în Devize în așteptare, asistentul afișează avertisment clar `ATENȚIE — ACEASTĂ LUCRARE DEJA EXISTĂ ...` cu `DEV`, echipă, oră, dată, `m²`, adresă și link, fără să creeze duplicat.
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `py_compile`, 6 cazuri izolate `find_duplicate_work_order`, `run_prepush_audit.py`.
+
+### 2027-01-01 16:22 — Poze multiple (până la 10) + ordonare Planning din screenshot + lot devize Wappy (`batch_create_quotes`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Potrivire deterministă din screenshot (`voice_assistant_skills.py`):** adăugat `build_route_plan_from_screenshot_order` (potrivire după referință `P2xxxxx`, număr `DEV`, cod poștal, tokeni adresă/client și suprafață `m²`, cu sloturi consecutive `07:00, 08:00, 09:00...` și listare clară a elementelor nepotrivite).
+  - **Vision multi-imagine & fluxuri noi cu confirmare obligatorie (`voice_quote_service.py`):**
+    - `extract_quote_from_message` și `handle_voice_quote_group_message` acceptă acum până la **10 imagini** într-un singur apel multimodal Gemini (`IMAGINE 1 din N`, `timeout=75s`).
+    - **`order_from_screenshot`:** citește lista/ordinea lucrărilor dintr-un screenshot, blochează datele din trecut, propune **`CONFIRMARE PLANNING DIN SCREENSHOT`** și salvează `pending_route_plan` fără niciun `commit()` până la **`OK`**.
+    - **`batch_create_quotes`:** când trimiți mai multe fișe separate (ex. Wappy) + opțional poza cu ordinea lor, generează un singur preview **`VERIFICĂ LOTUL DE N LUCRĂRI`** în ordinea exactă (`pending_batch_confirm`) și creează devizele abia după ce alegi **`ÎN AȘTEPTARE`** sau **`PLANNING` / echipă** (`07:00, 08:00, 09:00...`), păstrând regula `BV ISOFLEX` și zero PDF/email/WhatsApp nesolicitat.
+  - **Endpoint multi-fișier & butoane (`admin_assistant.py`):** `POST /admin/assistant/message` acceptă acum `images: List[UploadFile]` (păstrând compatibilitatea `image`), salvează toate atașamentele (`meta.attachments`) și emite butoanele **`En attente`**, **`Direct Planning`**, **`Annuler`** + toate cele **5 echipe colorate** pe `VERIFICĂ LOTUL DE` (inclusiv în istoric) + **`Ordine DD.MM` / `Optimizează ruta DD.MM`** după creare în Planning.
+  - **UI Multi-Poză (`AdminAssistant.jsx`):** `multiple` pe ambele input-uri (atașare normală & `Wappy`), bandă de previzualizare orizontală cu numere `1, 2, 3...`, ștergere individuală și buton `+ (N/10)`, plus grilă dreptunghiulară `no-pill` (`grid-cols-2 sm:grid-cols-3`) în bula trimisă și expirare automată `VERIFICĂ LOTUL`.
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_assistant.py`, `frontend/src/pages/admin/AdminAssistant.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `py_compile`, teste izolate `build_route_plan_from_screenshot_order` + `_extract_web_actions` + semnătură endpoint `images`, `npm run build`, `run_prepush_audit.py`.
+
+### 2027-01-01 16:12 — Confirmare obligatorie pentru orice modificare din Asistentul AI
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Zero modificări neconfirmate (`voice_quote_service.py`):** extras helperul comun `async _apply_work_order_modification(...)` cu blocaj permanent pe lucrările `completed`, `is_invoiced` și datele din trecut (`< azi`, inclusiv mutare spre trecut).
+  - **`modify_existing_order`:** orice comandă vocală, WhatsApp sau text liber care modifică data, ora, echipa, clientul sau reducerea unui deviz existent salvează acum o propunere **`pending_modify`** (`🔎 *VERIFICĂ MODIFICAREA — ...*`) și așteaptă confirmare explicită (`OK` / `ANULEAZĂ`). Singurele comenzi instant rămân butoanele 1-tap deterministe de pe cardul lucrării (`Pune DEVxxxx-xxxx la Echipa ...` / `Mută DEVxxxx-xxxx pe DD.MM.YYYY`).
+  - **GPS / adresă pe `created_draft` & protecție `pending_modify`:** ambele fluxuri (pin GPS și adresă text pe un deviz proaspăt creat) cer acum confirmare `pending_modify` înainte de a suprascrie adresa și recalcula prețul; eliminată mutația tăcută din `updated_created_draft`; adăugat expirare 30 min pe `pending_modify` în `_get_latest_active_draft` și prioritate `pending_modify` înaintea `pending_route_plan`.
+  - **UI Web (`admin_assistant.py`, `AdminAssistant.jsx`):** adăugate butoanele `Confirmer` (`OK`) / `Annuler` (`ANULEAZĂ`) pentru mesajele `VERIFICĂ MODIFICAREA` / `Confirmi modificarea` și incluse în `isExpiredConfirmation` ca să dispară automat după răspuns.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_assistant.py`, `frontend/src/pages/admin/AdminAssistant.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `py_compile`, teste read-only `pending_modify` + `_extract_web_actions`, `npm run build`, `run_prepush_audit.py`.
+
+### 2027-01-01 16:05 — Restaurare `04.12.2026` din backup + blocaj absolut trecut/`completed`/`invoiced` + confirmare obligatorie `apply_route_order` + buton manual `Ordine` (▲/▼)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Restaurare exactă DB (aprobată explicit de utilizator):** restaurat toate cele 9 lucrări de pe `2026-12-04` la echipele și orele originale din `backup_20270101_144200.json.gz` (`Vitiok`: 07:00, 08:00; `Badea`: 09:00, 10:00, 11:00, `DEV1095` fără oră; `Petrea`: 12:00, 13:00, 14:00).
+  - **3 blocaje de siguranță permanente (`voice_assistant_skills.py`, `voice_quote_service.py`):**
+    - `compute_optimal_day_route` exclude definitiv lucrările `completed`, `cancelled`, `deleted` și `is_invoiced = TRUE`.
+    - `apply_route_order` **nu mai execută `db.commit()` direct niciodată**: blochează datele din trecut (`< azi`), avertizează dacă numărul menționat (ex. „3 lucrări”) diferă de numărul real de lucrări de pe acea zi, salvează `pending_route_plan` și cere confirmare explicită (`OK` / `ANULEAZĂ`).
+    - `modify_existing_order` și aplicarea `pending_route_plan` blochează lucrările `completed`, `is_invoiced` și datele din trecut (`< azi`).
+  - **Ordonare manuală ▲/▼ pe echipă (`admin_assistant.py`, `AdminAssistant.jsx`, `i18n/*`):** adăugat endpoint-urile `GET / POST /admin/assistant/day-order` (salvează consecutiv de la `07:00`), butonul `Ordine DD.MM` + `Optimizează ruta DD.MM` și sheet-ul Apple Tahoe cu săgeți `▲ / ▼` + buton `Optimizează automat` + `Salvează ordinea`.
+- **Fișiere:** `backend/app/services/voice_assistant_skills.py`, `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_assistant.py`, `frontend/src/pages/admin/AdminAssistant.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** restaurare 9/9 verificată, `py_compile`, teste `2026-12-04` + `_extract_web_actions`, `npm run build` PASS + `run_prepush_audit.py` 🟢 VERDE.
+
 ### 2027-01-01 14:15 — Cost AI redus ~85–90% (`gemini-2.5-flash`), stop instant + alertă reală `HTTP 402` (App + WhatsApp) & fix definitiv schimbare client (`Isoflex`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
