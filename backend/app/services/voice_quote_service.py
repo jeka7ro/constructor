@@ -1042,7 +1042,7 @@ def get_date_planning_summary(db: Session, org_id: str, target_date_str: Optiona
             "quote_number": w.quote_number,
             "client_name": (w.client_name if w.client_name and w.client_name != "None" else (w.title or "Client")),
             "address": addr_short or "—",
-            "start_time": w.start_time or "08:00",
+            "start_time": w.start_time or "07:00",
             "team_name": tname or "Neatribuită",
             "desc": " + ".join(parts_desc) if parts_desc else "—",
             "m2": round(wo_m2, 1),
@@ -1554,8 +1554,9 @@ IMPORTANT TON: {greeting_rule}
   "distance_km": null sau număr km dacă adminul a spus explicit o distanță (ex: 'la 140 km' -> 140),
   "entry_mode": "order" (dacă cere să îl pună DIRECT ÎN PLANNING / comandă programată, ex: „pune direct în planning”, „pune în planning”, „comandă nouă”, „programează”, „planifică”, sau menționează o echipă + o dată, sau client B2B recurent gen Isoflex/Lemmer/Royaux cu dată fixă clară + adresă + suprafață) sau "quote" (dacă cere „pune în devize în așteptare”, „în așteptare”, „lasă-l în așteptare”, sau un deviz estimativ fără programare directă în calendar),
   "is_wappy_order": false (pune true dacă poza/mesajul este un printscreen din aplicația Wappy — ex. cod P2xxxxx, Chape Flex Plus, Team Victor Verbergt, interfață Wappy — sau dacă adminul menționează Wappy),
+  "wappy_team_hint": "dacă e printscreen Wappy (is_wappy_order=true), numele echipei/persoanei din 'Assigned to' / 'Team ...' (ex: 'Team Victor Verbergt'), altfel null",
   "team_name": "numele EXACT al echipei din ECHIPE DISPONIBILE dacă a fost menționată vocal/text (ex. 'Badea' -> 'Echipa Badea', 'Vitioc' -> 'Echipa Vitiok', 'Vasia' -> 'Echipa Vasea', 'Petre' -> 'Echipa Petrea', 'echipa cinci'/'echipa 5' -> 'Echipa 5', 'Ionel' -> 'Grue Ionel') sau null",
-  "start_time": "ora de start HH:MM dacă a fost menționată (ex: 08:00, 11:30) sau null",
+  "start_time": "ora de start HH:MM DOAR dacă adminul a dictat/scris explicit o oră (NU prelua ora End/Finish din fișe Wappy sau poze); altfel null",
   "transcript": "OBLIGATORIU: transcrierea exactă și scurtă în română a ce a dictat adminul în mesajul vocal (ex: 'Aplică discount 20% la devizul 0017' — NICIODATĂ null sau 'Message vocal' când există audio!)",
   "new_client_name": "dacă intent='modify_existing_order' și cere schimbarea clientului de pe lucrarea existentă (ex: 'în loc de SRL KRS CONCEPT pune Isoflex ca client', 'ca client pune-l Isoflex', 'schimbă clientul în Isoflex'): numele NOU al clientului (ex: 'Isoflex'); altfel null",
   "client_name": "Nume Prenume sau Nume Firmă (păstrează ortografia exactă când e scris ca text, corectând doar majuscule evidente gen 'CHiperi'->'Chiperi', sau null)",
@@ -1657,6 +1658,45 @@ def _sanitize_start_time(val: Optional[str]) -> Optional[str]:
     return f"{hh:02d}:{mm:02d}"
 
 
+def _next_free_team_slot_time(
+    db: Session,
+    org_id: str,
+    target_date: Optional[date],
+    team_id: Optional[str] = None,
+    exclude_wo_id: Optional[str] = None,
+) -> str:
+    """
+    Returns the earliest free consecutive full-hour Planning slot starting from 07:00
+    (07:00, 08:00, 09:00, ...) for the given date & team so jobs always stack cleanly
+    top-to-bottom per team.
+    """
+    if not target_date:
+        return "07:00"
+    try:
+        q = db.query(WorkOrder.id, WorkOrder.start_time).filter(
+            WorkOrder.organization_id == org_id,
+            WorkOrder.start_date == target_date,
+            WorkOrder.status.notin_(["deleted", "cancelled"]),
+        )
+        if team_id:
+            q = q.filter(WorkOrder.assigned_team_id == team_id)
+        else:
+            q = q.filter(WorkOrder.assigned_team_id.is_(None))
+        occupied_hours = set()
+        for wid, st in q.all():
+            if exclude_wo_id and str(wid) == str(exclude_wo_id):
+                continue
+            m_h = re.match(r"^(\d{1,2})", str(st or "").strip())
+            if m_h:
+                occupied_hours.add(int(m_h.group(1)))
+        for h in range(7, 19):
+            if h not in occupied_hours:
+                return f"{h:02d}:00"
+        return "18:00"
+    except Exception:
+        return "07:00"
+
+
 def _apply_wappy_isoflex_normalization(extracted: dict, body: str = "") -> dict:
     """
     Deterministically normalizes any Wappy subcontracted work-sheet screenshot/message so it ALWAYS
@@ -1703,6 +1743,34 @@ def _apply_wappy_isoflex_normalization(extracted: dict, body: str = "") -> dict:
     extracted["client_phone"] = None
     extracted["client_email"] = None
     extracted["client_company_vat"] = None
+
+    # Preserve Wappy's suggested team/person name as a display-only hint (NEVER auto-assign a team!)
+    wappy_hint = str(extracted.get("wappy_team_hint") or "").strip()
+    if not wappy_hint:
+        m_wt = re.search(r"(Team\s+[A-ZÀ-ÿ][A-Za-zÀ-ÿ0-9\s-]{1,35})", haystack)
+        if m_wt:
+            wappy_hint = re.sub(r"\s+", " ", m_wt.group(1)).strip(" -|:,.")
+    if not wappy_hint:
+        raw_tn_w = str(extracted.get("team_name") or "").strip()
+        if raw_tn_w and not re.search(r"\b(badea|petrea|vasea|vitiok|echip[aă]\s*5|team\s*5)\b", body_norm):
+            wappy_hint = raw_tn_w
+    extracted["wappy_team_hint"] = wappy_hint or None
+
+    # NEVER let Wappy's "Team Victor Verbergt" match a Davide Chape team (e.g. Vitiok)
+    # unless the admin explicitly named a Davide Chape team in their message.
+    explicit_team_in_body = bool(
+        re.search(r"\b(badea|petrea|vasea|vitiok|echip[aă]\s*5|team\s*5)\b", body_norm)
+    )
+    if not explicit_team_in_body:
+        extracted["team_name"] = None
+
+    # NEVER let Wappy's "End: 18:00" / "End: 10:00" become start_time
+    # unless the admin explicitly typed/dictated a time in their message.
+    explicit_time_in_body = bool(
+        re.search(r"\b\d{1,2}\s*[:h]\s*\d{2}\b|\b(?:ora|la)\s+\d{1,2}\b", body_norm)
+    )
+    if not explicit_time_in_body:
+        extracted["start_time"] = None
 
     wants_direct_planning = bool(
         re.search(r"\b(direct\s+in\s+planning|pune\s+in\s+planning|programeaza|planifica)\b", body_norm)
@@ -2242,6 +2310,8 @@ def format_romanian_preview(
         if draft_data.get("start_time"):
             t_parts.append(f"⏰ Ora: *{draft_data['start_time']}*")
         lines.append(" · ".join(t_parts))
+    elif draft_data.get("wappy_team_hint"):
+        lines.append(f"👷 Sugestie Wappy: *{draft_data['wappy_team_hint']}* _(alege echipa din butoanele de mai jos)_")
     contact_parts = []
     if phone:
         contact_parts.append(f"📞 {phone}")
@@ -2696,12 +2766,6 @@ async def handle_voice_quote_group_message(
                 )
                 db.commit()
                 db.refresh(wo_upd)
-                pdf_upd = None
-                try:
-                    from app.services.pdf_generator import generate_quote_pdf
-                    pdf_upd = await generate_quote_pdf(wo_upd, cl_upd)
-                except Exception as pdf_e:
-                    logger.error(f"[VoiceQuote] Updated PDF failed for {wo_upd.id}: {pdf_e}")
                 qno = wo_upd.quote_number or "Devis"
                 km_s = f" ({dist_km:.0f} km)" if dist_km > 0 else ""
                 cap_upd = (
@@ -2710,9 +2774,7 @@ async def handle_voice_quote_group_message(
                     f"💶 {summary_upd['total_net']:,.2f} € HT ({summary_upd['total_gross']:,.2f} € TTC)\n"
                     f"🔗 https://davidechape.pontaj.app/admin/work-orders/{wo_upd.id}"
                 )
-                sent_doc = bool(pdf_upd and os.path.exists(pdf_upd) and send_whatsapp_group_document(group_id, pdf_upd, f"Devis_{qno}.pdf", cap_upd))
-                if not sent_doc:
-                    send_whatsapp_group_text(group_id, cap_upd)
+                send_whatsapp_group_text(group_id, cap_upd)
                 return {"status": "location_updated_created_wo", "work_order_id": wo_upd.id, "address": fmt_addr}
 
         # No active pending draft yet -> store recent location for 15 min so next voice note uses it automatically!
@@ -3675,24 +3737,31 @@ async def handle_voice_quote_group_message(
 
             # 2) Reversible internal Planning move (ZERO email/WhatsApp to client unless notify_client=True)
             old_date_s = wo_found.start_date.strftime("%d.%m.%Y") if wo_found.start_date else "neprogramat"
+            date_or_team_changed = bool(new_date or new_tm)
             if new_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(new_date)):
                 wo_found.start_date = date.fromisoformat(str(new_date))
                 wo_found.approximate_date = str(new_date)
                 if wo_found.status in ("draft", "pending", "confirmed"):
                     wo_found.status = "planning"
-                if not wo_found.start_time:
-                    wo_found.start_time = "08:00"
-            if new_time:
-                wo_found.start_time = str(new_time)
             if new_tm:
                 wo_found.assigned_team_id = new_tm.id
+            if new_time:
+                wo_found.start_time = str(new_time)
+            elif date_or_team_changed or (wo_found.start_date and not wo_found.start_time):
+                wo_found.start_time = _next_free_team_slot_time(
+                    db,
+                    org_id,
+                    wo_found.start_date,
+                    team_id=(str(wo_found.assigned_team_id) if wo_found.assigned_team_id else None),
+                    exclude_wo_id=str(wo_found.id),
+                )
             db.commit()
             db.refresh(wo_found)
 
             if new_date:
                 dp_mod = get_date_planning_summary(db, org_id, new_date)
                 d_lbl = f"{dp_mod['date_display']} ({dp_mod['weekday_ro']})" if dp_mod else new_date
-                changes.append(f"📅 Mutat de pe {old_date_s} → *{d_lbl}* ({wo_found.start_time or '08:00'})")
+                changes.append(f"📅 Mutat de pe {old_date_s} → *{d_lbl}* ({wo_found.start_time or '07:00'})")
             elif new_time:
                 changes.append(f"⏰ Oră actualizată: *{new_time}*")
             if new_tm:
@@ -3751,9 +3820,9 @@ async def handle_voice_quote_group_message(
                 + notify_footer
             )
 
-            # Automatically attach the freshly regenerated official PDF whenever a discount was changed or return_pdf was requested!
+            # Attach official PDF ONLY when explicitly requested (return_pdf=True)
             sent_with_pdf = False
-            if has_disc_change or extracted.get("return_pdf"):
+            if extracted.get("return_pdf"):
                 try:
                     from app.services.pdf_generator import generate_quote_pdf
                     pdf_new_p = await generate_quote_pdf(wo_found, cl_not)
@@ -3902,17 +3971,24 @@ async def handle_voice_quote_group_message(
         if not wo_mod:
             send_whatsapp_group_text(group_id, f"⚠️ {admin_name}, lucrarea nu mai există în bază.")
             return {"status": "modify_wo_missing"}
+        mod_date_or_team = bool(mdata.get("new_date") or mdata.get("new_team_id"))
         if mdata.get("new_date") and re.match(r"^\d{4}-\d{2}-\d{2}$", str(mdata["new_date"])):
             wo_mod.start_date = date.fromisoformat(str(mdata["new_date"]))
             wo_mod.approximate_date = str(mdata["new_date"])
             if wo_mod.status in ("draft", "pending", "confirmed"):
                 wo_mod.status = "planning"
-            if not wo_mod.start_time:
-                wo_mod.start_time = "08:00"
-        if mdata.get("new_time"):
-            wo_mod.start_time = str(mdata["new_time"])
         if mdata.get("new_team_id"):
             wo_mod.assigned_team_id = mdata["new_team_id"]
+        if mdata.get("new_time"):
+            wo_mod.start_time = str(mdata["new_time"])
+        elif mod_date_or_team or (wo_mod.start_date and not wo_mod.start_time):
+            wo_mod.start_time = _next_free_team_slot_time(
+                db,
+                org_id,
+                wo_mod.start_date,
+                team_id=(str(wo_mod.assigned_team_id) if wo_mod.assigned_team_id else None),
+                exclude_wo_id=str(wo_mod.id),
+            )
         db.execute(
             sqlt("UPDATE saas_app.voice_quote_drafts SET status = 'applied_modify', updated_at = NOW() WHERE id = :id"),
             {"id": active["id"]},
@@ -3920,7 +3996,7 @@ async def handle_voice_quote_group_message(
         db.commit()
         done_mod_msg = (
             f"Gata, {admin_name}! ✅ Am actualizat *{wo_mod.quote_number or ''} ({wo_mod.client_name})* în Planning.\n"
-            f"📅 {wo_mod.start_date.strftime('%d.%m.%Y') if wo_mod.start_date else '—'} ({wo_mod.start_time or '08:00'})"
+            f"📅 {wo_mod.start_date.strftime('%d.%m.%Y') if wo_mod.start_date else '—'} ({wo_mod.start_time or '07:00'})"
             + (f" · 👷 {mdata['new_team_name']}" if mdata.get("new_team_name") else "")
             + "\n🔕 _Nu s-a trimis nimic clientului pe email sau WhatsApp._"
         )
@@ -3931,7 +4007,72 @@ async def handle_voice_quote_group_message(
     # ── Command: ACCEPT (Quote Draft OR Direct Planning + Devize Order) ──
     if cmd in ("accept", "accept_order", "accept_quote"):
         if not active or active["status"] != "pending_confirm":
-            return {"status": "ignored", "reason": "no_pending_draft_to_accept"}
+            if active and active["status"] == "created_draft" and active.get("work_order_id"):
+                wo_ex = db.query(WorkOrder).filter(
+                    WorkOrder.id == active["work_order_id"],
+                    WorkOrder.organization_id == org_id,
+                ).first()
+                if wo_ex:
+                    admin_url_ex = f"https://davidechape.pontaj.app/admin/work-orders/{wo_ex.id}"
+                    if cmd == "accept_order":
+                        tm_ex = match_team_by_name(db, org_id, cmd_arg) if cmd_arg else None
+                        if tm_ex:
+                            wo_ex.assigned_team_id = tm_ex.id
+                        if wo_ex.status in ("draft", "pending", "confirmed"):
+                            wo_ex.status = "planning"
+                        if not wo_ex.start_date and wo_ex.approximate_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(wo_ex.approximate_date)):
+                            try:
+                                wo_ex.start_date = date.fromisoformat(str(wo_ex.approximate_date))
+                            except ValueError:
+                                pass
+                        if not wo_ex.start_time or tm_ex:
+                            wo_ex.start_time = _next_free_team_slot_time(
+                                db,
+                                org_id,
+                                wo_ex.start_date,
+                                team_id=(str(wo_ex.assigned_team_id) if wo_ex.assigned_team_id else None),
+                                exclude_wo_id=str(wo_ex.id),
+                            )
+                        db.commit()
+                        db.refresh(wo_ex)
+                        tm_lbl_ex = f" · 👷 {tm_ex.name}" if tm_ex else ""
+                        dt_lbl_ex = f" {wo_ex.start_date.strftime('%d.%m.%Y')} ({wo_ex.start_time})" if wo_ex.start_date else ""
+                        msg_ex = (
+                            f"✅ *{wo_ex.quote_number or ''}* este în *Planning*{dt_lbl_ex}{tm_lbl_ex}\n"
+                            f"🔗 {admin_url_ex}"
+                        )
+                    elif cmd == "accept_quote":
+                        wo_ex.status = "pending"
+                        wo_ex.start_date = None
+                        wo_ex.start_time = None
+                        wo_ex.assigned_team_id = None
+                        db.commit()
+                        msg_ex = (
+                            f"⏳ Am mutat *{wo_ex.quote_number or ''}* în *Devize în așteptare* (fără echipă).\n"
+                            f"🔗 {admin_url_ex}"
+                        )
+                    else:
+                        msg_ex = (
+                            f"✅ *{wo_ex.quote_number or ''}* este deja salvat! Folosește cardul de mai sus pentru modificări rapide.\n"
+                            f"🔗 {admin_url_ex}"
+                        )
+                    send_whatsapp_group_text(group_id, msg_ex)
+                    _save_chat_memory(db, org_id, group_id, body or cmd, msg_ex, wo=wo_ex, mark_greeted=True)
+                    return {"status": "updated_created_draft", "work_order_id": wo_ex.id}
+
+            if cmd == "accept_order" and not cmd_arg:
+                today_iso = get_local_today().isoformat()
+                dp_today = get_date_planning_summary(db, org_id, today_iso)
+                if dp_today:
+                    msg_today = format_date_schedule_smart_ro(db, org_id, dp_today, admin_name)
+                    send_whatsapp_group_text(group_id, msg_today)
+                    _save_chat_memory(db, org_id, group_id, body or "PLANNING", msg_today, checked_date=dp_today["date"], mark_greeted=True)
+                    return {"status": "checked_date", "date": dp_today["date"], "jobs_count": dp_today["jobs_count"]}
+
+            no_draft_msg = f"ℹ️ {admin_name}, nu mai există o ciornă neconfirmată activă — folosește cardul devizului sau trimite o comandă nouă."
+            send_whatsapp_group_text(group_id, no_draft_msg)
+            _save_chat_memory(db, org_id, group_id, body or cmd, no_draft_msg, mark_greeted=True)
+            return {"status": "no_active_pending_draft"}
 
         ddata = active["extracted_data"]
         has_any_work = bool(
@@ -4012,6 +4153,15 @@ async def handle_voice_quote_group_message(
         from app.services.sequence_service import get_next_quote_number
         quote_num = get_next_quote_number(db, org_id, "DEV")
 
+        scheduled_start_time = None
+        if is_scheduled_order:
+            scheduled_start_time = ddata.get("start_time") or _next_free_team_slot_time(
+                db,
+                org_id,
+                parsed_start_date,
+                team_id=(str(matched_team.id) if matched_team else None),
+            )
+
         wo = WorkOrder(
             organization_id=org_id,
             token=secrets.token_urlsafe(32),
@@ -4023,7 +4173,7 @@ async def handle_voice_quote_group_message(
             work_type=ddata.get("work_type") or "new",
             approximate_date=approx_date_str,
             start_date=parsed_start_date if is_scheduled_order else None,
-            start_time=(ddata.get("start_time") or "08:00") if is_scheduled_order else None,
+            start_time=scheduled_start_time,
             assigned_team_id=matched_team.id if matched_team else None,
             route_sand_kg=round(chape_sand_kg, 1) if chape_sand_kg > 0 else None,
             site_address=ddata.get("resolved_address") or ddata.get("site_address") or "",
@@ -4065,14 +4215,6 @@ async def handle_voice_quote_group_message(
             except Exception:
                 pass
 
-        # Generate official 1:1 PDF and send it right to the WhatsApp group for Iulian to verify
-        pdf_path = None
-        try:
-            from app.services.pdf_generator import generate_quote_pdf
-            pdf_path = await generate_quote_pdf(wo, matched_client)
-        except Exception as pdf_err:
-            logger.error(f"[VoiceQuote] PDF generation failed for {wo.id}: {pdf_err}")
-
         admin_url = f"https://davidechape.pontaj.app/admin/work-orders/{wo.id}"
         if is_scheduled_order:
             plan_line = f"📅 *Direct în Planning + Lista Devize:* {parsed_start_date.strftime('%d.%m.%Y')} ({wo.start_time})"
@@ -4095,16 +4237,10 @@ async def handle_voice_quote_group_message(
                 f"{header_ok}\n"
                 f"👤 {matched_client.name} · {summary_num['total_net']:,.2f} € HT ({summary_num['total_gross']:,.2f} € TTC)\n"
                 f"🔗 {admin_url}\n\n"
-                f"Verifică PDF-ul. Dacă vrei să-l trimiți și clientului, răspunde:\n"
-                f"• *TRIMITE* — WhatsApp + Email către client\n"
-                f"• *TRIMITE WHATSAPP* — doar WhatsApp\n"
-                f"• *TRIMITE EMAIL* — doar Email"
+                f"Dacă vrei PDF-ul sau să-l trimiți clientului, folosește butoanele de mai jos sau scrie *PDF* / *TRIMITE*."
             )
-        sent_pdf_ok = False
-        if pdf_path and os.path.exists(pdf_path):
-            sent_pdf_ok = send_whatsapp_group_document(group_id, pdf_path, f"Devis_{wo.quote_number}.pdf", caption)
-        if not sent_pdf_ok:
-            send_whatsapp_group_text(group_id, caption)
+        # Never attach/send PDF automatically unless explicitly requested
+        send_whatsapp_group_text(group_id, caption)
         # Send 1-tap Contact Card (vCard) back to the group for BRAND-NEW clients so Iulian can save them into iPhone/Android Contacts in 1 tap!
         if was_new_client and matched_client and matched_client.phone:
             send_whatsapp_group_vcard(
@@ -4324,12 +4460,6 @@ async def handle_voice_quote_group_message(
             )
             db.commit()
             db.refresh(wo_upd)
-            pdf_upd = None
-            try:
-                from app.services.pdf_generator import generate_quote_pdf
-                pdf_upd = await generate_quote_pdf(wo_upd, cl_upd)
-            except Exception as pdf_e:
-                logger.error(f"[VoiceQuote] Updated PDF failed for {wo_upd.id}: {pdf_e}")
             qno = wo_upd.quote_number or "Devis"
             km_s = f" ({dist_km:.0f} km)" if dist_km > 0 else ""
             cap_upd = (
@@ -4338,9 +4468,7 @@ async def handle_voice_quote_group_message(
                 f"💶 {summary_upd['total_net']:,.2f} € HT ({summary_upd['total_gross']:,.2f} € TTC)\n"
                 f"🔗 https://davidechape.pontaj.app/admin/work-orders/{wo_upd.id}"
             )
-            sent_doc = bool(pdf_upd and os.path.exists(pdf_upd) and send_whatsapp_group_document(group_id, pdf_upd, f"Devis_{qno}.pdf", cap_upd))
-            if not sent_doc:
-                send_whatsapp_group_text(group_id, cap_upd)
+            send_whatsapp_group_text(group_id, cap_upd)
             return {"status": "address_updated_created_wo", "work_order_id": wo_upd.id}
 
     # Deterministic check: if admin typed "client nou ..." explicitly, always set force_new_client=True
@@ -4369,7 +4497,7 @@ async def handle_voice_quote_group_message(
         extracted["entry_mode"] = "order"
     merged = dict(existing_for_merge) if is_updating_pending else {}
     for k in (
-        "entry_mode", "team_name", "start_time", "use_current_location",
+        "entry_mode", "is_wappy_order", "wappy_team_hint", "team_name", "start_time", "use_current_location",
         "client_name", "client_type", "client_company_vat", "client_phone", "client_email",
         "client_language", "work_type", "site_address", "approximate_date", "surfaces",
         "isolations", "notes", "transcript", "discount_pct", "pur_discount_pct", "eps_discount_pct",

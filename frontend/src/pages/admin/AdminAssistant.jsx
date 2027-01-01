@@ -2536,10 +2536,19 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                         )
                     ) : (
                         <div className="max-w-3xl mx-auto space-y-4">
-                            {messages.map((msg) => {
+                            {messages.map((msg, msgIdx) => {
                                 const isUser = msg.role === 'user'
                                 const meta = msg.meta || {}
-                                const actions = Array.isArray(meta.actions) ? meta.actions : []
+                                const rawActions = Array.isArray(meta.actions) ? meta.actions : []
+                                const isLatestAssistantMsg = !messages.slice(msgIdx + 1).some((m2) => m2.role === 'assistant')
+                                const isExpiredConfirmation =
+                                    !isLatestAssistantMsg &&
+                                    /VERIFICĂ DEVIZUL|VERIFICĂ COMANDA|VERIFICĂ MESAJUL CĂTRE CLIENT|Confirmi să-l trimit clientului|Aranjează-le așa/i.test(
+                                        String(msg.content || '')
+                                    )
+                                const actions = rawActions.filter(
+                                    (a) => !isExpiredConfirmation || a.preview_draft_id || a.href
+                                )
                                 const contact = meta.contact
 
                                 if (isUser) {
@@ -3100,70 +3109,110 @@ export default function AdminAssistant({ compact = false, onClose = null, onExpa
                                                     )}
 
                                                     {actions.length > 0 && (() => {
+                                                        const mainActions = actions.filter((a) => !a.is_team && !a.dot_color)
+                                                        const teamActions = actions.filter((a) => a.is_team || a.dot_color)
                                                         const actGridCls =
-                                                            actions.length === 1
+                                                            mainActions.length === 1
                                                                 ? 'grid-cols-1 sm:grid-cols-2'
-                                                                : actions.length === 2
+                                                                : mainActions.length === 2
                                                                   ? 'grid-cols-2'
-                                                                  : actions.length === 3
+                                                                  : mainActions.length === 3
                                                                     ? 'grid-cols-1 sm:grid-cols-3'
-                                                                    : actions.length === 4
+                                                                    : mainActions.length === 4
                                                                       ? 'grid-cols-2 sm:grid-cols-4'
                                                                       : 'grid-cols-2 sm:grid-cols-3'
+                                                        const teamGridCls =
+                                                            teamActions.length <= 2
+                                                                ? 'grid-cols-2'
+                                                                : teamActions.length === 3
+                                                                  ? 'grid-cols-3'
+                                                                  : teamActions.length === 4
+                                                                    ? 'grid-cols-4'
+                                                                    : teamActions.length === 5
+                                                                      ? 'grid-cols-5'
+                                                                      : 'grid-cols-3 sm:grid-cols-6'
                                                         return (
-                                                            <div className={`grid ${actGridCls} gap-1.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.08]`}>
-                                                                {actions.map((act, aIdx) => {
-                                                                    const AIcon = ACTION_ICONS[act.icon] || Check
-                                                                    const isPrimary = act.variant === 'primary'
-                                                                    const isDanger = act.variant === 'danger'
-                                                                    const isDraftPdfLoading = Boolean(
-                                                                        act.preview_draft_id && loadingDocId === `draft-${act.preview_draft_id}`
-                                                                    )
-                                                                    return (
-                                                                        <button
-                                                                            key={aIdx}
-                                                                            type="button"
-                                                                            disabled={sending || isDraftPdfLoading}
-                                                                            onClick={() => {
-                                                                                if (act.preview_draft_id) {
-                                                                                    handlePreviewDraftPdf(act.preview_draft_id)
-                                                                                } else if (act.prefill) {
-                                                                                    setInputText(act.prefill)
-                                                                                    setTimeout(() => {
-                                                                                        textareaRef.current?.focus()
-                                                                                        autoResizeTextarea()
-                                                                                    }, 30)
-                                                                                } else if (act.href) {
-                                                                                    navigate(act.href)
-                                                                                } else if (act.cmd) {
-                                                                                    sendPayload({ textVal: act.cmd })
-                                                                                }
-                                                                            }}
-                                                                            style={
-                                                                                isPrimary
-                                                                                    ? {
-                                                                                          backgroundColor: 'var(--tenant-bg, #18181B)',
-                                                                                          color: 'var(--tenant-accent-fg, #FFFFFF)',
-                                                                                      }
-                                                                                    : undefined
-                                                                            }
-                                                                            className={`w-full min-w-0 inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-full text-[12px] font-bold whitespace-nowrap transition-all cursor-pointer touch-manipulation disabled:opacity-50 ${
-                                                                                isPrimary
-                                                                                    ? 'shadow-xs hover:opacity-90'
-                                                                                    : isDanger
-                                                                                      ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400 hover:bg-rose-500/20'
-                                                                                      : 'bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.07] dark:border-white/[0.1] hover:border-[color:var(--tenant-bg)]'
-                                                                            }`}
-                                                                        >
-                                                                            {isDraftPdfLoading ? (
-                                                                                <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                                                                            ) : (
-                                                                                <AIcon className="w-3.5 h-3.5 shrink-0" />
-                                                                            )}
-                                                                            <span className="truncate">{translateActionLabel(act)}</span>
-                                                                        </button>
-                                                                    )
-                                                                })}
+                                                            <div className="space-y-1.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
+                                                                {mainActions.length > 0 && (
+                                                                    <div className={`grid ${actGridCls} gap-1.5`}>
+                                                                        {mainActions.map((act, aIdx) => {
+                                                                            const AIcon = ACTION_ICONS[act.icon] || Check
+                                                                            const isPrimary = act.variant === 'primary'
+                                                                            const isDanger = act.variant === 'danger'
+                                                                            const isDraftPdfLoading = Boolean(
+                                                                                act.preview_draft_id && loadingDocId === `draft-${act.preview_draft_id}`
+                                                                            )
+                                                                            return (
+                                                                                <button
+                                                                                    key={aIdx}
+                                                                                    type="button"
+                                                                                    disabled={sending || isDraftPdfLoading}
+                                                                                    onClick={() => {
+                                                                                        if (act.preview_draft_id) {
+                                                                                            handlePreviewDraftPdf(act.preview_draft_id)
+                                                                                        } else if (act.prefill) {
+                                                                                            setInputText(act.prefill)
+                                                                                            setTimeout(() => {
+                                                                                                textareaRef.current?.focus()
+                                                                                                autoResizeTextarea()
+                                                                                            }, 30)
+                                                                                        } else if (act.href) {
+                                                                                            navigate(act.href)
+                                                                                        } else if (act.cmd) {
+                                                                                            sendPayload({ textVal: act.cmd })
+                                                                                        }
+                                                                                    }}
+                                                                                    style={
+                                                                                        isPrimary
+                                                                                            ? {
+                                                                                                  backgroundColor: 'var(--tenant-bg, #18181B)',
+                                                                                                  color: 'var(--tenant-accent-fg, #FFFFFF)',
+                                                                                              }
+                                                                                            : undefined
+                                                                                    }
+                                                                                    className={`w-full min-w-0 inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-full text-[12px] font-bold whitespace-nowrap transition-all cursor-pointer touch-manipulation disabled:opacity-50 ${
+                                                                                        isPrimary
+                                                                                            ? 'shadow-xs hover:opacity-90'
+                                                                                            : isDanger
+                                                                                              ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400 hover:bg-rose-500/20'
+                                                                                              : 'bg-[#F6F6F8] dark:bg-[#262629] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.07] dark:border-white/[0.1] hover:border-[color:var(--tenant-bg)]'
+                                                                                    }`}
+                                                                                >
+                                                                                    {isDraftPdfLoading ? (
+                                                                                        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                                                                                    ) : (
+                                                                                        <AIcon className="w-3.5 h-3.5 shrink-0" />
+                                                                                    )}
+                                                                                    <span className="truncate">{translateActionLabel(act)}</span>
+                                                                                </button>
+                                                                            )
+                                                                        })}
+                                                                    </div>
+                                                                )}
+                                                                {teamActions.length > 0 && (
+                                                                    <div className={`grid ${teamGridCls} gap-1 sm:gap-1.5`}>
+                                                                        {teamActions.map((act, tIdx) => (
+                                                                            <button
+                                                                                key={act.cmd || tIdx}
+                                                                                type="button"
+                                                                                disabled={sending}
+                                                                                onClick={() => act.cmd && sendPayload({ textVal: act.cmd })}
+                                                                                className="w-full min-w-0 inline-flex items-center justify-center gap-1 sm:gap-1.5 h-8 px-1 sm:px-2 rounded-full text-[10.5px] sm:text-[12px] font-bold whitespace-nowrap transition-all cursor-pointer touch-manipulation disabled:opacity-50 bg-white dark:bg-[#1C1C1E] text-[#1D1D1F] dark:text-[#F5F5F7] border border-black/[0.08] dark:border-white/[0.12] hover:border-[color:var(--tenant-bg)]"
+                                                                            >
+                                                                                {act.dot_color ? (
+                                                                                    <span
+                                                                                        aria-hidden="true"
+                                                                                        style={{ backgroundColor: act.dot_color }}
+                                                                                        className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 ring-1 ring-black/15 dark:ring-white/20"
+                                                                                    />
+                                                                                ) : (
+                                                                                    <Truck className="w-3 h-3 shrink-0 opacity-65" />
+                                                                                )}
+                                                                                <span className="truncate">{act.label}</span>
+                                                                            </button>
+                                                                        ))}
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         )
                                                     })()}

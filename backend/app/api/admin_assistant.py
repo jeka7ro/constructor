@@ -684,6 +684,32 @@ def _auto_title_from_text(text: Optional[str]) -> str:
     return s[:45].rstrip(" ,.;:-") + "…"
 
 
+def _get_ordered_team_items(db: Session, org_id: str) -> List[dict]:
+    """Returns up to 6 active non-grue teams ordered named-first, numeric-last with real Team.color hex."""
+    try:
+        from app.models import Team
+
+        teams_all = db.query(Team).filter(
+            Team.organization_id == org_id,
+            Team.is_active == True,
+        ).order_by(Team.name.asc()).all()
+        named_t: List[dict] = []
+        num_t: List[dict] = []
+        for t in teams_all:
+            if not t.name:
+                continue
+            if "grue" in t.name.lower():
+                continue
+            short_t = re.sub(r"^echip[aă]\s+", "", t.name.strip(), flags=re.IGNORECASE).strip() or t.name.strip()
+            t_color = str(getattr(t, "color", None) or "").strip() or "#8E8E93"
+            entry = {"name": short_t, "color": t_color}
+            (num_t if short_t.isdigit() else named_t).append(entry)
+        return (named_t + num_t)[:6]
+    except Exception as e:
+        logger.debug(f"[AdminAssistant] _get_ordered_team_items skipped: {e}")
+        return []
+
+
 def _extract_web_actions(
     text: str,
     team_names: List[str],
@@ -691,6 +717,7 @@ def _extract_web_actions(
     draft_id: Optional[str] = None,
     has_wo_controls: bool = False,
     item_kind: str = "text",
+    team_items: Optional[List[dict]] = None,
 ) -> List[dict]:
     """Builds smart, context-aware UI action buttons tailored to each topic (Lucide icons, zero emoji, zero duplicates)."""
     s = str(text or "")
@@ -723,6 +750,7 @@ def _extract_web_actions(
         return actions
 
     if "VERIFICĂ DEVIZUL" in s or "VERIFICĂ COMANDA" in s:
+        is_quote_preview = ("VERIFICĂ DEVIZUL" in s) or ("wappy" in s_low) or ("isoflex" in s_low)
         if draft_id:
             actions.append({
                 "label": "Voir PDF",
@@ -730,15 +758,72 @@ def _extract_web_actions(
                 "icon": "file",
                 "variant": "secondary",
             })
-        actions.append({"label": "En attente", "cmd": "ÎN AȘTEPTARE", "icon": "clock", "variant": "secondary"})
-        actions.append({"label": "Direct Planning", "cmd": "PLANNING", "icon": "calendar", "variant": "primary"})
-        for tn in [t.strip() for t in (team_names or []) if t and "grue" not in t.lower()][:4]:
-            short_lbl = re.sub(r"^Echipa\s+", "", tn, flags=re.IGNORECASE).strip() or tn
-            actions.append({"label": short_lbl, "cmd": f"PLANNING {short_lbl}", "icon": "truck", "variant": "secondary"})
+        actions.append({
+            "label": "En attente",
+            "cmd": "ÎN AȘTEPTARE",
+            "icon": "clock",
+            "variant": "primary" if is_quote_preview else "secondary",
+        })
+        actions.append({
+            "label": "Direct Planning",
+            "cmd": "PLANNING",
+            "icon": "calendar",
+            "variant": "secondary" if is_quote_preview else "primary",
+        })
         actions.append({"label": "Annuler", "cmd": "ANULEAZĂ", "icon": "x", "variant": "danger"})
+        raw_items: List[dict] = []
+        if team_items:
+            raw_items = [it for it in team_items if isinstance(it, dict) and str(it.get("name") or "").strip()]
+        else:
+            named_fb: List[dict] = []
+            num_fb: List[dict] = []
+            for tn in [t.strip() for t in (team_names or []) if t and "grue" not in t.lower()]:
+                short_lbl = re.sub(r"^echip[aă]\s+", "", tn, flags=re.IGNORECASE).strip() or tn
+                entry = {"name": short_lbl, "color": "#8E8E93"}
+                (num_fb if short_lbl.isdigit() else named_fb).append(entry)
+            raw_items = named_fb + num_fb
+        for it in raw_items[:6]:
+            short_lbl = str(it.get("name") or "").strip()
+            t_color = str(it.get("color") or "").strip() or "#8E8E93"
+            actions.append({
+                "label": short_lbl,
+                "cmd": f"PLANNING {short_lbl}",
+                "icon": "truck",
+                "dot_color": t_color,
+                "is_team": True,
+                "variant": "secondary",
+            })
         return actions
 
     is_no_outreach = "isoflex" in s_low
+
+    if first_qno and ("Deviz creat:" in s or "Comandă + Deviz creat:" in s):
+        if not is_no_outreach:
+            actions.append({
+                "label": "Envoyer WhatsApp + Email",
+                "cmd": f"Trimite {first_qno} clientului pe WhatsApp și Email",
+                "icon": "send",
+                "variant": "primary",
+            })
+            actions.append({
+                "label": "WhatsApp",
+                "cmd": f"Trimite {first_qno} clientului pe WhatsApp",
+                "icon": "message",
+                "variant": "secondary",
+            })
+            actions.append({
+                "label": "Email",
+                "cmd": f"Trimite {first_qno} clientului pe Email",
+                "icon": "mail",
+                "variant": "secondary",
+            })
+        actions.append({
+            "label": "Voir PDF",
+            "cmd": f"Trimite-mi PDF-ul de la {first_qno}",
+            "icon": "file",
+            "variant": "secondary",
+        })
+        return actions
 
     if "Verifică PDF-ul" in s or ("TRIMITE WHATSAPP" in s and "TRIMITE EMAIL" in s):
         if not is_no_outreach:
@@ -1073,12 +1158,16 @@ def _enrich_messages_wo_controls(db: Session, org_id: str, messages_out: List[di
     if not messages_out:
         return
     msg_qnos: Dict[int, List[str]] = {}
+    draft_action_idxs: List[int] = []
     all_qnos: set = set()
     for idx, m in enumerate(messages_out):
         if m.get("role") != "assistant":
             continue
         txt = str(m.get("content") or "")
-        if any(mk in txt for mk in ("VERIFICĂ DEVIZUL", "VERIFICĂ COMANDA", "VERIFICĂ MESAJUL CĂTRE CLIENT")):
+        if "VERIFICĂ DEVIZUL" in txt or "VERIFICĂ COMANDA" in txt:
+            draft_action_idxs.append(idx)
+            continue
+        if "VERIFICĂ MESAJUL CĂTRE CLIENT" in txt:
             continue
         found: List[str] = []
         for match in re.finditer(r"\b(DEV\d{4}-\d{3,5})\b", txt, flags=re.IGNORECASE):
@@ -1090,7 +1179,7 @@ def _enrich_messages_wo_controls(db: Session, org_id: str, messages_out: List[di
         if found:
             msg_qnos[idx] = found
             all_qnos.update(found)
-    if not all_qnos:
+    if not all_qnos and not draft_action_idxs:
         return
     try:
         from app.models import WorkOrder, Team
@@ -1114,6 +1203,28 @@ def _enrich_messages_wo_controls(db: Session, org_id: str, messages_out: List[di
             (num_t if short_t.isdigit() else named_t).append(entry)
         ordered_items = (named_t + num_t)[:6]
         ordered_names = [it["name"] for it in ordered_items]
+
+        # Upgrade draft preview messages (including older history) with ALL 5 teams + real Team.color dots
+        for d_idx in draft_action_idxs:
+            meta_d = messages_out[d_idx].setdefault("meta", {})
+            if not isinstance(meta_d, dict):
+                continue
+            existing_draft_id = None
+            for old_act in (meta_d.get("actions") or []):
+                if isinstance(old_act, dict) and old_act.get("preview_draft_id"):
+                    existing_draft_id = str(old_act["preview_draft_id"])
+                    break
+            msg_txt = str(messages_out[d_idx].get("content") or "")
+            meta_d["actions"] = _extract_web_actions(
+                msg_txt,
+                ordered_names,
+                draft_id=existing_draft_id,
+                item_kind=str(meta_d.get("kind") or "text"),
+                team_items=ordered_items,
+            )
+
+        if not all_qnos:
+            return
 
         wos = db.query(WorkOrder).filter(
             WorkOrder.organization_id == org_id,
@@ -2125,7 +2236,7 @@ async def send_assistant_message(
         else:
             captured.append({
                 "kind": "text",
-                "content": "Nu am identificat o comandă clară. Poți întreba despre planning, clienți, meteo, devize sau să dictezi un deviz nou.",
+                "content": "Nu am găsit o acțiune activă pentru mesajul ăsta — folosește butoanele rapide sau spune-mi numărul DEV / data.",
             })
 
     model_info = get_active_ai_model_info()
@@ -2133,6 +2244,7 @@ async def send_assistant_message(
     wo_id_res = (res_obj or {}).get("work_order_id") if isinstance(res_obj, dict) else None
     draft_id_res = (res_obj or {}).get("draft_id") if isinstance(res_obj, dict) else None
 
+    ordered_team_items = _get_ordered_team_items(db, org_id)
     saved_replies: List[dict] = []
     for item in captured:
         c_text = item.get("content") or ""
@@ -2147,6 +2259,7 @@ async def send_assistant_message(
                 draft_id=draft_id_res,
                 has_wo_controls=bool(wo_controls),
                 item_kind=item.get("kind", "text"),
+                team_items=ordered_team_items,
             ),
         }
         if wo_controls:
