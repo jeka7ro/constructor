@@ -1,3 +1,4 @@
+import re
 import requests
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
@@ -120,25 +121,65 @@ def get_clients(
         clients = db.query(Client).all()
     return clients
 
+def _normalize_client_key(name: Optional[str]) -> str:
+    return re.sub(r"\s+", " ", (name or "").strip()).lower()
+
+
+def _normalize_cui_key(cui: Optional[str]) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", (cui or "")).upper()
+
+
+def _find_duplicate_client(
+    db: Session,
+    org_id: str,
+    name: Optional[str],
+    cui: Optional[str] = None,
+    exclude_id: Optional[str] = None,
+) -> Optional[Client]:
+    """Detects an existing client in the same organization with the same normalized name or VAT/CUI."""
+    n_key = _normalize_client_key(name)
+    c_key = _normalize_cui_key(cui)
+    candidates = db.query(Client).filter(Client.organization_id == org_id).all()
+    for c in candidates:
+        if exclude_id and str(c.id) == str(exclude_id):
+            continue
+        if n_key and _normalize_client_key(c.name) == n_key:
+            return c
+        if len(c_key) >= 6 and _normalize_cui_key(c.cui) == c_key:
+            return c
+    return None
+
+
 @router.post("", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
 def create_client(
     client_in: ClientCreate,
     db: Session = Depends(get_db),
     current_admin: Admin = Depends(get_current_admin)
 ):
-    """Create a new client"""
+    """Create a new client (blocks exact normalized name or VAT duplicates)"""
     if not current_admin.organization_id:
         raise HTTPException(status_code=400, detail="Admin has no organization assigned")
-        
+
+    payload = client_in.dict()
+    if payload.get("name"):
+        payload["name"] = re.sub(r"\s+", " ", payload["name"].strip())
+
+    dup = _find_duplicate_client(db, current_admin.organization_id, payload.get("name"), payload.get("cui"))
+    if dup:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Un client cu acest nume sau TVA există deja: {dup.name}",
+        )
+
     client = Client(
-        **client_in.dict(),
+        **payload,
         organization_id=current_admin.organization_id
     )
-    
+
     db.add(client)
     db.commit()
     db.refresh(client)
-    
+
     return client
 
 
@@ -244,6 +285,21 @@ def update_client(
         raise HTTPException(status_code=404, detail="Client not found")
         
     update_data = client_in.dict(exclude_unset=True)
+    if "name" in update_data and update_data["name"]:
+        update_data["name"] = re.sub(r"\s+", " ", update_data["name"].strip())
+
+    check_name = update_data.get("name") if "name" in update_data else client.name
+    check_cui = update_data.get("cui") if "cui" in update_data else client.cui
+    if "name" in update_data or "cui" in update_data:
+        dup = _find_duplicate_client(
+            db, current_admin.organization_id, check_name, check_cui, exclude_id=client_id
+        )
+        if dup:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Un alt client cu acest nume sau TVA există deja: {dup.name}",
+            )
+
     name_changed = False
     old_name = None
     
@@ -474,7 +530,8 @@ def get_client_details(
     work_orders = db.query(WorkOrder).filter(
         WorkOrder.client_id == client_id,
         WorkOrder.organization_id == current_admin.organization_id,
-        WorkOrder.source_system.in_(["manual", "devis_online", "calculator", "admin"])
+        WorkOrder.source_system.in_(["manual", "devis_online", "calculator", "admin", "whatsapp_voice"]),
+        WorkOrder.status != "deleted",
     ).order_by(WorkOrder.created_at.desc()).all()
     
     wo_ids = [wo.id for wo in work_orders]
@@ -522,6 +579,9 @@ def get_client_details(
         "client": {
             "id": client.id,
             "name": client.name,
+            "client_type": client.client_type or "fizica",
+            "country": client.country or "BE",
+            "preferred_language": client.preferred_language or "fr",
             "cui": client.cui,
             "reg_com": client.reg_com,
             "address": client.address,

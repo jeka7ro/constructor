@@ -770,6 +770,27 @@ def _build_admin_short_wo_url(wo_id, base_url: str = "https://davidechape.pontaj
     return f"{base_url.rstrip('/')}/w/{short_code}"
 
 
+def _build_admin_short_chat_url(wo_id, base_url: str = "https://davidechape.pontaj.app") -> str:
+    wo_str = str(wo_id or "").strip()
+    if not wo_str:
+        return ""
+    short_code = wo_str.split("-")[0] if "-" in wo_str else wo_str[:8]
+    if len(short_code) < 6:
+        return f"{base_url.rstrip('/')}/admin/chats?wo_id={wo_str}"
+    return f"{base_url.rstrip('/')}/m/{short_code}"
+
+
+def _build_short_client_url(token_or_url, lang: str = None, base_url: str = "https://davidechape.pontaj.app") -> str:
+    raw = str(token_or_url or "").strip()
+    if not raw:
+        return ""
+    m = re.search(r"/confirm/([A-Za-z0-9_-]{8,})", raw)
+    tok = m.group(1) if m else (raw if re.fullmatch(r"[A-Za-z0-9_-]{8,}", raw) else "")
+    if tok and len(tok) >= 10:
+        return f"{base_url.rstrip('/')}/c/{tok[:10]}"
+    return raw
+
+
 def send_admin_new_quote_whatsapp(
     target_id: str,
     client_name: str,
@@ -851,18 +872,18 @@ def send_admin_new_quote_whatsapp(
             lines.append("")
             lines.extend(mat_block)
 
-    seller_url = f"{proforma_url}{'&' if '?' in proforma_url else '?'}role=seller"
+    short_client_url = _build_short_client_url(proforma_url)
     admin_app_url = _build_admin_short_wo_url(wo_id)
+    footer_lines = []
     if admin_app_url:
-        lines.append("")
-        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
-    lines.append("")
-    lines.append(f"🛠️ *Link Davide Chape:*\n{seller_url}")
-    lines.append("")
-    lines.append(f"👤 *Link Client:*\n{proforma_url}")
+        footer_lines.append(f"📱 App: {admin_app_url}")
+    if short_client_url:
+        footer_lines.append(f"👤 Client: {short_client_url}")
     if wa_link:
+        footer_lines.append(f"📞 WhatsApp: {wa_link}")
+    if footer_lines:
         lines.append("")
-        lines.append(f"💬 *Scrie direct clientului pe WhatsApp:*\n{wa_link}")
+        lines.extend(footer_lines)
 
     body_text = "\n".join(lines)
 
@@ -953,23 +974,18 @@ def send_admin_quote_confirmed_whatsapp(
             lines.extend(mat_block)
     
     admin_app_url = _build_admin_short_wo_url(wo_id)
-    if admin_app_url:
-        lines.append("")
-        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
-
     confirm_key = token or wo_id
-    if confirm_key:
-        clean_lang = client_language if client_language in ['fr', 'nl', 'en', 'ro'] else 'fr'
-        confirm_url = f"https://davidechape.pontaj.app/confirm/{confirm_key}?lang={clean_lang}"
-        seller_url = f"{confirm_url}&role=seller"
-        lines.append("")
-        lines.append(f"🛠️ *Link Davide Chape:*\n{seller_url}")
-        lines.append("")
-        lines.append(f"👤 *Link Client:*\n{confirm_url}")
-    
+    short_client_url = _build_short_client_url(confirm_key) if confirm_key else ""
+    footer_lines = []
+    if admin_app_url:
+        footer_lines.append(f"📱 App: {admin_app_url}")
+    if short_client_url:
+        footer_lines.append(f"👤 Client: {short_client_url}")
     if wa_link:
+        footer_lines.append(f"📞 WhatsApp: {wa_link}")
+    if footer_lines:
         lines.append("")
-        lines.append(f"💬 *Contactează clientul pe WhatsApp:*\n{wa_link}")
+        lines.extend(footer_lines)
 
     body_text = "\n".join(lines)
 
@@ -1020,28 +1036,24 @@ def send_admin_client_message_whatsapp(
     header_title = sender_label or "Mesaj Nou de la Client!"
 
     lines = [
-        f"💬 *{header_title}* ({client_name}{quote_str})",
+        f"💬 *{client_name}*{quote_str}",
         "",
-        f"\"{message_text}\"",
+        f'"{message_text}"',
     ]
     if translated_ro and translated_ro.strip() and translated_ro.strip().lower() != (message_text or "").strip().lower():
         lines.append(f"🇷🇴 _{translated_ro.strip()}_")
-    lines.append("")
+    footer_links = []
+    short_chat_url = _build_admin_short_chat_url(wo_id)
     admin_app_url = _build_admin_short_wo_url(wo_id)
+    if short_chat_url:
+        footer_links.append(f"💬 Chat App: {short_chat_url}")
     if admin_app_url:
-        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
-        lines.append("")
-    confirm_key = token or wo_id
-    if confirm_key:
-        clean_lang = client_language if client_language in ['fr', 'nl', 'en', 'ro'] else 'fr'
-        confirm_url = f"https://davidechape.pontaj.app/confirm/{confirm_key}?lang={clean_lang}"
-        seller_url = f"{confirm_url}&role=seller#chat-section"
-        lines.append(f"🛠️ *Link Davide Chape (Răspunde în Chat):*\n{seller_url}")
-        lines.append("")
-        lines.append(f"👤 *Link Client:*\n{confirm_url}")
+        footer_links.append(f"📄 Deviz: {admin_app_url}")
     if wa_link:
+        footer_links.append(f"📞 WhatsApp: {wa_link}")
+    if footer_links:
         lines.append("")
-        lines.append(f"👉 *Răspunde-i direct pe WhatsApp:*\n{wa_link}")
+        lines.extend(footer_links)
 
     body_text = "\n".join(lines)
 
@@ -1131,17 +1143,7 @@ def send_admin_date_confirmed_whatsapp(
     admin_app_url = _build_admin_short_wo_url(getattr(wo, "id", None))
     if admin_app_url:
         lines.append("")
-        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
-
-    confirm_key = getattr(wo, "token", None) or getattr(wo, "id", None)
-    if confirm_key:
-        client_lang = (getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
-        if client_lang not in ("fr", "nl", "en", "ro"):
-            client_lang = "fr"
-        confirm_url = f"https://davidechape.pontaj.app/confirm/{confirm_key}?lang={client_lang}"
-        seller_url = f"{confirm_url}&role=seller"
-        lines.append("")
-        lines.append(f"🛠️ *Link Davide Chape:*\n{seller_url}")
+        lines.append(f"📱 App: {admin_app_url}")
 
     payload = {
         "token": api_token,
@@ -1223,20 +1225,14 @@ def send_admin_reminder_issue_whatsapp(
         except Exception:
             pass
 
+    short_chat_url = _build_admin_short_chat_url(getattr(wo, "id", None))
     admin_app_url = _build_admin_short_wo_url(getattr(wo, "id", None))
-    if admin_app_url:
+    if admin_app_url or short_chat_url:
         lines.append("")
-        lines.append(f"📄 *Deviz în App (Admin):*\n{admin_app_url}")
-
-    confirm_key = getattr(wo, "token", None) or getattr(wo, "id", None)
-    if confirm_key:
-        client_lang = (getattr(wo, "client_language", None) or "fr").lower().split("-")[0].strip()
-        if client_lang not in ("fr", "nl", "en", "ro"):
-            client_lang = "fr"
-        confirm_url = f"https://davidechape.pontaj.app/confirm/{confirm_key}?lang={client_lang}"
-        seller_url = f"{confirm_url}&role=seller"
-        lines.append("")
-        lines.append(f"🛠️ *Link Davide Chape:*\n{seller_url}")
+        if admin_app_url:
+            lines.append(f"📱 App: {admin_app_url}")
+        if short_chat_url:
+            lines.append(f"💬 Chat: {short_chat_url}")
 
     payload = {
         "token": api_token,
@@ -1661,21 +1657,20 @@ def send_admin_reply_log_whatsapp(
         ch_parts.append("WhatsApp ✅")
     if email_sent:
         ch_parts.append("Email ✅")
-    ch_line = f"📲 {' · '.join(ch_parts)}" if ch_parts else "💬 Doar în Chat App"
+    ch_line = f"{' · '.join(ch_parts)}" if ch_parts else "Chat App"
 
     lines = [
-        f"✅ *Răspuns trimis de {admin_name or 'Admin'}* → *{client_name or 'Client'}*{q_str}",
-        ch_line,
+        f"✅ *{admin_name or 'Admin'}* → *{client_name or 'Client'}*{q_str} ({ch_line})",
         "",
         f'"{sent_text.strip()}"',
     ]
     if translated_ro and translated_ro.strip() and translated_ro.strip().lower() != sent_text.strip().lower():
         lines.append(f"🇷🇴 _{translated_ro.strip()}_")
 
-    admin_app_url = _build_admin_short_wo_url(wo_id)
-    if admin_app_url:
+    short_chat_url = _build_admin_short_chat_url(wo_id) or _build_admin_short_wo_url(wo_id)
+    if short_chat_url:
         lines.append("")
-        lines.append(f"📄 {admin_app_url}")
+        lines.append(f"💬 {short_chat_url}")
 
     try:
         resp = httpx.post(

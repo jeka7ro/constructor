@@ -1,5 +1,74 @@
 # Jurnal de modificări — Davide Chape (Antigravity ↔ Paperclip)
 
+### 2027-01-02 12:38 — Uniformizare nume fișiere PDF descărcate/trimise (`DEV2027-XXXX.pdf` / `INV2027-XXXX.pdf`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Schimbat formatul numelui PDF peste tot în `docNum.pdf` (fără nume client și fără prefix `Devis_`), inclusiv `document.title` în `DevisView.jsx` (pentru Print → Save as PDF), `WorkOrderDetail.jsx`, `voice_quote_service.py` și fallback-urile din `admin_work_orders.py`.
+- **Fișiere:** `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/pages/admin/DevisView.jsx`, `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_work_orders.py`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `py_compile`, `npm run build`, `run_prepush_audit.py`.
+
+### 2027-01-02 11:42 — Fix dropdown adresă portal (`WorkOrderDetail`), `QuickAddWizard` (adresă, TVA 0% B2B, Forfait prin `buildQuoteItems`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`AddressAutocomplete.jsx` + `WorkOrderDetail.jsx`:** randat dropdown-ul de sugestii prin `createPortal(..., document.body)` cu `zIndex: 100000` și poziționare dinamică la `scroll`/`resize` + schimbat `overflow-hidden` → `overflow-visible` pe wrapper-ul adresei din `WorkOrderDetail` (fără modificări la `MapView` / `HourlyWeather`).
+  - **`QuickAddWizard.jsx` + `i18n/{ro,fr,nl,en,de}.json`:**
+    - Adăugat câmpul **`Adresse du chantier` (`<AddressAutocomplete>`)** în Pasul 1 și trimis `site_address`, `site_latitude`, `site_longitude`, `client_type` la `POST /admin/work-orders`.
+    - Când clientul (nou sau existent) este **`Entreprise / Firmă` (`juridica`/`pj`)**, ascundem selecția `21% / 6%`, afișăm pastila **`TVA 0% — Autoliquidation (B2B)`** și calculăm cu `TVA 0%`.
+    - Înlocuit calculul hardcodat din Pasul 4 cu **sursa unică `buildQuoteItems()`** (încarcă `/admin/pricing-settings`, inclusiv tarife preferențiale pe `client_id`), incluzând automat **Forfait** (`+500.00 €` pentru `55 m² × 8 cm` → **`1531.25 € HT`** și **`1531.25 € TTC`**), cu prop stabil `EMPTY_CLIENTS`.
+- **Fișiere:** `frontend/src/components/AddressAutocomplete.jsx`, `frontend/src/pages/admin/WorkOrderDetail.jsx`, `frontend/src/components/QuickAddWizard.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Playwright `ALL_ADDRESS_AND_QUICK_ADD_QA_TESTS_PASSED` (`VISIBLE_ON_TOP` + Step 4 `1531.25` HT cu Forfait `+500.00 €` și `TVA 0%`, toate 3 screenshot-urile inspectate vizual), `npm run build` (`✓ built in 9.16s`), `run_prepush_audit.py` 🟢 VERDE.
+
+### 2027-01-02 11:36 — Coloană `Data creării` (`created_at`) sortabilă în tabelul Clienți
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Adăugată coloana sortabilă `Data creării` (`clients.col_created_at`, format `DD.MM.YYYY` `tabular-nums`, tooltip cu ora exactă) între `Contact / Tél. / Email` și `Statut` în `ClientsManagement.jsx`, cu lățimile reechilibrate (`24%` / `15%` / `23%` / `115px`).
+- **Fișiere:** `frontend/src/pages/admin/ClientsManagement.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** Playwright `1440×900` + `1024×768` (`CLIENTS_CREATED_AT_COLUMN_QA_PASSED`, screenshot-uri inspectate vizual), `npm run build`, `run_prepush_audit.py`.
+
+### 2027-01-02 11:33 — Fix AI Iulian (`DEV2027-0028` / `Iura` vs `Yumer`), suport TVA, fix `NOW()`, Profil Client (`whatsapp_voice` + Edit direct) & anti-duplicate clienți
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Potrivire strictă nume scurte (`voice_quote_service.py`):** dezactivată potrivirea fonetică/consonantică pe nume scurte (`≤ 5` litere) în `_client_name_similarity` (`"Iura"` vs `"Yumer"` coborât de la `0.733` la `0.444`), cu `min_fuzzy = 0.88` pentru prenume scurte; `"Jea Dpno" → "Jean Dupont"` (`0.786`) și `"Isoflx" → "Isoflex"` (`0.962`) rămân funcționale.
+  - **Eliminare buclă redenumire `Yumer → Yumer` (`voice_quote_service.py`):** `exclude_client_ids` + `strict_only=True` în `match_existing_client` la preview și aplicare în `modify_existing_order`; când clientul nou nu există, creează un `Client` curat și păstrează limba devizului (fără s-o suprascrie cu `ro` din alt client).
+  - **Suport complet TVA (`voice_quote_service.py`):** adăugat `_extract_vat_rate_from_text` (`0` / `6` / `21`) + câmpul `vat_rate` în prompt, creare/editare ciornă și `modify_existing_order` (actualizează `prices.vat_type`, `prices.useVat`, `proforma_data` și recalculează prin `_compute_pdf_data`).
+  - **Fix PostgreSQL `NOW()` (`voice_quote_service.py`):** înlocuit `NOW()` cu `clock_timestamp()` la TOATE `INSERT`-urile `pending_*` (`pending_confirm`, `pending_modify`, `pending_send`, `pending_outreach`, `pending_batch_confirm`) + sortare SQL prioritară pe `pending_*` în `_get_latest_active_draft`.
+  - **Text & PDF exacte (`voice_quote_service.py`):** `header_where` folosește `"direct în deviz"` pentru modificări fără dată/echipă/oră și `"direct în Planning"` doar la programare; `return_pdf` se păstrează pe ciornă și atașează PDF-ul la `OK` doar dacă adminul l-a cerut explicit.
+  - **Profil Client & Anti-duplicare clienți (`admin_clients.py`, `admin_work_orders.py`, `ClientDetail.jsx`, `i18n/{ro,fr,nl,en,de}.json`):** inclus `'whatsapp_voice'` în `GET /admin/clients/{id}/details` (`Total Devize` nu mai afișează fals `0`), blocare HTTP `409` pe nume/TVA duplicat normalizat în `POST/PUT /admin/clients`, dedup case-insensitive + trim în `admin_work_orders.py` și `voice_quote_service.py`, plus buton **`Editează` / `Modifier`** și modal portal `z-[99999]` cu header/footer sticky (Desktop + Mobile) direct în `ClientDetail.jsx`.
+- **Fișiere:** `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_clients.py`, `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/ClientDetail.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `ALL_9_IULIAN_AND_CLIENT_FIX_TESTS_PASSED`, Playwright Desktop `1440×900` + Mobile `390×844` (screenshot-uri inspectate vizual; footer sticky verificat pe `390×844`), `npm run build`, `run_prepush_audit.py` 🟢 VERDE.
+
+### 2027-01-02 11:22 — Link-uri scurte peste tot în grupurile WhatsApp (`/w/<8>`, `/m/<8>`, `/c/<10>`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Rute scurte noi (`public_work_orders.py`, `App.jsx`):** adăugat **`/m/<code8>`** → `/admin/chats?wo_id=<uuid>` (deschide direct conversația în `Mesaje Clienți`) și **`/c/<code10>`** → `/confirm/<token>?lang=<lang>` (link scurt client/confirmare).
+  - **Toate cele 6 notificări către grupurile interne WhatsApp curățate (`whatsapp_service.py`):** eliminate URL-urile lungi `/confirm/...` și `/admin/work-orders/...` din deviz nou, deviz confirmat, mesaj nou client (`/m/<8>` + `/w/<8>` + `wa.me`), răspuns admin (`/m/<8>`), confirmare dată (`/w/<8>`) și cerere reprogramare/anulare (`/w/<8>` + `/m/<8>`).
+  - **Asistent AI / Devize vocale (`voice_quote_service.py`, `admin_assistant.py`, `AdminAssistant.jsx`):** înlocuite toate cele 7 URL-uri lungi `/admin/work-orders/<uuid>` cu `_short_admin_wo_url` (`/w/<8>`) + suport SPA intern pentru `/w/<8>`.
+- **Fișiere:** `backend/app/api/public_work_orders.py`, `backend/app/services/whatsapp_service.py`, `backend/app/services/voice_quote_service.py`, `backend/app/api/admin_assistant.py`, `frontend/src/App.jsx`, `frontend/src/pages/admin/AdminAssistant.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `py_compile`, unit tests `/short/{m,c,w}` + toate cele 6 mesaje WhatsApp fără URL lung, Playwright `/m/` & `/c/` redirect, `npm run build`, `run_prepush_audit.py`.
+
+### 2027-01-02 11:10 — Traduceri AI cu glosar șapă/izolație Belgia + mesaje WhatsApp Chat curate & compacte cu 🇷🇴 mereu vizibil
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Traducere asistată AI în domeniul Davide Chape (`translation_service.py`):** adăugat `_translate_with_gemini_construction` (`gemini-2.5-flash`, `thinkingBudget: 0`, glosar strict Belgia: `chape↔șapă`, `dalle en béton↔placă de beton`, `ragréage↔egalizare/autonivelantă`, `devis↔deviz`, `treillis↔plasă metalică`, `film PE↔folie`) ca motor primar în `translate_text`, cu fallback automat pe Google GTX → MyMemory.
+  - **Curățare notificări WhatsApp Chat (`whatsapp_service.py`):** eliminate cele 2 link-uri gigantice cu token (`/confirm/...`) din mesajul primit de la client; păstrat format ultra-curat cu mesajul + `🇷🇴` în prim-plan și doar link-ul scurt `📱 App:` + `📞 WhatsApp:`. Compactat și antetul răspunsului trimis de admin.
+  - **Traducere `🇷🇴` garantată pe răspunsurile adminului (`AdminChats.jsx`, `admin_work_orders.py`):** frontend-ul trimite acum `translations: { ro: reply_ro }`, iar thread-ul de mirror din backend rezolvă mereu traducerea în română (din `translations.ro`, textul original RO sau traducere automată AI în fundal).
+- **Fișiere:** `backend/app/services/translation_service.py`, `backend/app/services/whatsapp_service.py`, `backend/app/api/admin_work_orders.py`, `frontend/src/pages/admin/AdminChats.jsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `py_compile`, unit tests traducere + formate WhatsApp, Playwright Desktop/Mobile (`translations.ro`), `npm run build`, `run_prepush_audit.py`.
+
+### 2027-01-02 11:06 — Chat Clienți AI cu reguli reale Davide Chape + previzualizare obligatorie la traducere
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Expertiză tehnică reală în `POST /admin/assistant/draft-client-reply` (`admin_assistant.py`):** adăugat blocul `davide_chape_rules` (doar Chape ≥5–6 cm, PUR, EPS; NU `dalle en béton`, `ragréage`, `carrelage`; interzisă promisiunea automată de `visite technique`; calificare în chat cu întrebări concrete; alertă internă `tech_note_ro` când clientul cere servicii suspecte/incompatibile; Flash-first `prefer_pro=False` + `thinkingBudget: 0`).
+  - **Previzualizare obligatorie înainte de trimitere (`AdminChats.jsx`):** când `targetLang !== 'none'` și există text, Enter / butonul principal (`Preview FR/NL/EN` cu iconiță `Eye`) **nu mai trimite orb mesajul** — deschide mai întâi panoul **`Previzualizare traducere`** cu textul tradus, traducerea inversă `RO:`, alerta tehnică amber `tech_note_ro` (dacă există), **`Trimite clientului`** (încarcă și atașamentele + trimite cu `target_lang: 'none'`) și **`Editează`**.
+  - **i18n (`ro/fr/nl/en/de.json`):** adăugate `preview_translate_btn`, `preview_translate_title`, `preview_translate_header`.
+- **Fișiere:** `backend/app/api/admin_assistant.py`, `frontend/src/pages/admin/AdminChats.jsx`, `frontend/src/i18n/{ro,fr,nl,en,de}.json`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local, în așteptare aprobare push)
+- **Build / Teste:** `py_compile`, `TestClient` `draft-client-reply`, Playwright Desktop `1440×900` + Mobile `390×844` cu screenshot-uri inspectate vizual, `npm run build`, `run_prepush_audit.py`.
+
 ### 2027-01-01 20:03 — Fix buton `Trimite` în Modul Mașină pentru poze/PDF + trimitere voce cu poze atașate
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -394,7 +394,9 @@ function App() {
                     <Route path="/track/:token" element={<PublicLiveTrack />} />
                     <Route path="/g/:code" element={<ShortRedirect kind="g" />} />
                     <Route path="/w/:code" element={<ShortRedirect kind="w" />} />
+                    <Route path="/m/:code" element={<ShortRedirect kind="m" />} />
                     <Route path="/t/:code" element={<ShortRedirect kind="t" />} />
+                    <Route path="/c/:code" element={<ShortRedirect kind="c" />} />
                     <Route path="/public/quotes/:token/pdf" element={<DevisView />} />
                     <Route path="/calculator" element={<PublicCalculator />} />
 

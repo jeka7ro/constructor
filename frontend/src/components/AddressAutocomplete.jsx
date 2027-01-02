@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { MapPin, Loader2, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useUIStore } from '../store/uiStore';
@@ -17,9 +18,21 @@ export default function AddressAutocomplete({ value, onChange, onSelect, placeho
     const [suggestions, setSuggestions] = useState([]);
     const [loading, setLoading] = useState(false);
     const [isOpen, setIsOpen] = useState(false);
+    const [dropdownStyle, setDropdownStyle] = useState({ top: 0, left: 0, width: 280 });
     const wrapperRef = useRef(null);
+    const dropdownRef = useRef(null);
     const debounceTimeout = useRef(null);
     const abortCtrl = useRef(null);
+
+    const updateDropdownPosition = useCallback(() => {
+        if (!wrapperRef.current) return;
+        const rect = wrapperRef.current.getBoundingClientRect();
+        setDropdownStyle({
+            top: rect.bottom + 4,
+            left: rect.left,
+            width: Math.max(rect.width, 220),
+        });
+    }, []);
 
     // Sync external value changes (e.g. GPS detect)
     useEffect(() => {
@@ -28,10 +41,24 @@ export default function AddressAutocomplete({ value, onChange, onSelect, placeho
         }
     }, [value]);
 
-    // Close dropdown on outside click
+    // Keep portal dropdown anchored to input on scroll/resize
+    useEffect(() => {
+        if (!isOpen || suggestions.length === 0) return;
+        updateDropdownPosition();
+        window.addEventListener('scroll', updateDropdownPosition, true);
+        window.addEventListener('resize', updateDropdownPosition);
+        return () => {
+            window.removeEventListener('scroll', updateDropdownPosition, true);
+            window.removeEventListener('resize', updateDropdownPosition);
+        };
+    }, [isOpen, suggestions.length, updateDropdownPosition]);
+
+    // Close dropdown on outside click (ignore clicks inside input OR portal dropdown)
     useEffect(() => {
         function handleClickOutside(e) {
-            if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+            const insideWrapper = wrapperRef.current && wrapperRef.current.contains(e.target);
+            const insideDropdown = dropdownRef.current && dropdownRef.current.contains(e.target);
+            if (!insideWrapper && !insideDropdown) {
                 setIsOpen(false);
             }
         }
@@ -205,14 +232,24 @@ export default function AddressAutocomplete({ value, onChange, onSelect, placeho
                 </div>
             </div>
 
-            {isOpen && suggestions.length > 0 && (
-                <div className="absolute z-[100] top-full left-0 right-0 mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg overflow-hidden max-h-60 overflow-y-auto">
+            {isOpen && suggestions.length > 0 && createPortal(
+                <div
+                    ref={dropdownRef}
+                    style={{
+                        position: 'fixed',
+                        top: dropdownStyle.top,
+                        left: dropdownStyle.left,
+                        width: dropdownStyle.width,
+                        zIndex: 100000,
+                    }}
+                    className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto overscroll-contain"
+                >
                     {suggestions.map((item, idx) => (
                         <button
                             key={idx}
                             type="button"
                             onClick={() => handleSelect(item)}
-                            className="w-full text-left px-4 py-2.5 text-sm border-b border-slate-100 dark:border-slate-700/50 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors last:border-0 flex items-start gap-2"
+                            className="w-full text-left px-4 py-2.5 text-sm border-b border-slate-100 dark:border-slate-700/50 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors last:border-0 flex items-start gap-2 cursor-pointer"
                         >
                             <MapPin className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
                             <span className="text-slate-700 dark:text-slate-300 leading-snug">
@@ -220,7 +257,8 @@ export default function AddressAutocomplete({ value, onChange, onSelect, placeho
                             </span>
                         </button>
                     ))}
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Building, Phone, Mail, MapPin, Star, Image as ImageIcon, FileText, Briefcase, Loader2, Save, FileCheck, ChevronLeft, Eye, ChevronRight, Activity, TrendingUp, Calendar, Hash, Filter } from 'lucide-react'
+import { Building, Phone, Mail, MapPin, Star, Image as ImageIcon, FileText, Briefcase, Loader2, Save, FileCheck, ChevronLeft, Eye, ChevronRight, Activity, TrendingUp, Calendar, Hash, Filter, Pencil, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
@@ -43,7 +44,22 @@ export default function ClientDetail() {
     const [rating, setRating] = useState(0)
     const [notes, setNotes] = useState('')
     const [savingRating, setSavingRating] = useState(false)
-    
+
+    // Direct Client Edit Modal State
+    const [editModalOpen, setEditModalOpen] = useState(false)
+    const [savingEdit, setSavingEdit] = useState(false)
+    const [editForm, setEditForm] = useState({
+        name: '',
+        client_type: 'fizica',
+        preferred_language: 'fr',
+        cui: '',
+        reg_com: '',
+        address: '',
+        phone: '',
+        email: '',
+        contact_person: '',
+    })
+
     // PDF Preview State
     const [previewDoc, setPreviewDoc] = useState(null)
 
@@ -85,6 +101,54 @@ export default function ClientDetail() {
             showToast(t('common.error', 'Eroare la salvare'), 'error')
         } finally {
             setSavingRating(false)
+        }
+    }
+
+    const openEditModal = () => {
+        const c = data?.client
+        if (!c) return
+        setEditForm({
+            name: c.name || '',
+            client_type: c.client_type || 'fizica',
+            preferred_language: c.preferred_language || 'fr',
+            cui: c.cui || '',
+            reg_com: c.reg_com || '',
+            address: c.address || '',
+            phone: c.phone || '',
+            email: c.email || '',
+            contact_person: c.contact_person || '',
+        })
+        setEditModalOpen(true)
+    }
+
+    const handleSaveClientEdit = async (e) => {
+        e.preventDefault()
+        const cleanName = editForm.name.trim().replace(/\s+/g, ' ')
+        if (cleanName.length < 2) {
+            showToast(t('clients.edit_name_required', 'Le nom du client doit contenir au moins 2 caractères.'), 'error')
+            return
+        }
+        try {
+            setSavingEdit(true)
+            await api.put(`/admin/clients/${id}`, {
+                name: cleanName,
+                client_type: editForm.client_type,
+                preferred_language: editForm.preferred_language,
+                cui: editForm.cui.trim() || null,
+                reg_com: editForm.reg_com.trim() || null,
+                address: editForm.address.trim() || null,
+                phone: editForm.phone.trim() || null,
+                email: editForm.email.trim() || null,
+                contact_person: editForm.contact_person.trim() || null,
+            })
+            showToast(t('clients.edit_saved', 'Les informations du client ont été mises à jour.'), 'success')
+            setEditModalOpen(false)
+            await fetchClientData()
+        } catch (error) {
+            const msg = error?.response?.data?.detail || t('clients.edit_error', 'Erreur lors de la mise à jour du client.')
+            showToast(typeof msg === 'string' ? msg : t('clients.edit_error', 'Erreur lors de la mise à jour du client.'), 'error')
+        } finally {
+            setSavingEdit(false)
         }
     }
 
@@ -314,7 +378,19 @@ export default function ClientDetail() {
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-6">
                 {/* Column 1: Contact details */}
                 <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 flex flex-col">
-                    <h2 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Informații Client</h2>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                        <h2 className="text-xs font-black text-slate-400 uppercase tracking-widest">
+                            {t('clients.info_title', 'Informations client')}
+                        </h2>
+                        <button
+                            type="button"
+                            onClick={openEditModal}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-bold border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:border-[color:var(--tenant-accent)] hover:text-[color:var(--tenant-accent)] transition-colors cursor-pointer touch-manipulation whitespace-nowrap"
+                        >
+                            <Pencil className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t('clients.edit_btn', 'Modifier')}</span>
+                        </button>
+                    </div>
                     <div className="space-y-2 flex-grow">
                         <div className="flex gap-2.5">
                             <div className="w-7 h-7 rounded-full bg-slate-50 dark:bg-slate-800 flex items-center justify-center shrink-0">
@@ -542,6 +618,179 @@ export default function ClientDetail() {
                     initialIndex={filteredWorkOrders.findIndex(wo => wo.id === previewDoc.id)}
                     onClose={() => setPreviewDoc(null)}
                 />
+            )}
+
+            {/* Direct Client Edit Modal (Portal z-[99999] over header) */}
+            {editModalOpen && createPortal(
+                <div
+                    className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px] overscroll-contain"
+                    onClick={() => !savingEdit && setEditModalOpen(false)}
+                >
+                    <div
+                        className="w-full max-w-lg max-h-[88dvh] flex flex-col overflow-hidden rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-700 shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                            <h3 className="text-base font-black text-slate-900 dark:text-white tracking-tight">
+                                {t('clients.edit_modal_title', 'Modifier le client')}
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setEditModalOpen(false)}
+                                disabled={savingEdit}
+                                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer touch-manipulation"
+                                aria-label={t('clients.edit_cancel', 'Annuler')}
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSaveClientEdit} className="flex flex-col flex-1 min-h-0">
+                            <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-3.5">
+                            <div className="min-w-0">
+                                <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                    {t('clients.edit_name', 'Nom / Raison sociale *')}
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    minLength={2}
+                                    value={editForm.name}
+                                    onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
+                                    className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div className="min-w-0">
+                                    <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                        {t('clients.edit_type', 'Type de client')}
+                                    </label>
+                                    <select
+                                        value={editForm.client_type}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, client_type: e.target.value }))}
+                                        className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                    >
+                                        <option value="fizica">{t('clients.type_fizica', 'Particulier')}</option>
+                                        <option value="juridica">{t('clients.type_juridica', 'Entreprise (B2B)')}</option>
+                                    </select>
+                                </div>
+                                <div className="min-w-0">
+                                    <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                        {t('clients.edit_language', 'Langue préférée')}
+                                    </label>
+                                    <select
+                                        value={editForm.preferred_language}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, preferred_language: e.target.value }))}
+                                        className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                    >
+                                        <option value="fr">FR — Français</option>
+                                        <option value="nl">NL — Nederlands</option>
+                                        <option value="en">EN — English</option>
+                                        <option value="ro">RO — Română</option>
+                                        <option value="de">DE — Deutsch</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div className="min-w-0">
+                                    <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                        {t('clients.edit_cui', 'N° TVA')}
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editForm.cui}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, cui: e.target.value }))}
+                                        className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                    />
+                                </div>
+                                <div className="min-w-0">
+                                    <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                        {t('clients.edit_reg_com', "N° d'entreprise")}
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editForm.reg_com}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, reg_com: e.target.value }))}
+                                        className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="min-w-0">
+                                <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                    {t('clients.edit_address', 'Adresse')}
+                                </label>
+                                <input
+                                    type="text"
+                                    value={editForm.address}
+                                    onChange={(e) => setEditForm((prev) => ({ ...prev, address: e.target.value }))}
+                                    className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div className="min-w-0">
+                                    <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                        {t('clients.edit_phone', 'Téléphone')}
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editForm.phone}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, phone: e.target.value }))}
+                                        className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                    />
+                                </div>
+                                <div className="min-w-0">
+                                    <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                        {t('clients.edit_email', 'Email')}
+                                    </label>
+                                    <input
+                                        type="email"
+                                        value={editForm.email}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, email: e.target.value }))}
+                                        className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="min-w-0">
+                                <label className="block text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
+                                    {t('clients.edit_contact_person', 'Personne de contact')}
+                                </label>
+                                <input
+                                    type="text"
+                                    value={editForm.contact_person}
+                                    onChange={(e) => setEditForm((prev) => ({ ...prev, contact_person: e.target.value }))}
+                                    className="w-full min-h-[44px] px-3 py-2 text-[16px] sm:text-sm rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[color:var(--tenant-accent)]"
+                                />
+                            </div>
+                            </div>
+
+                            <div className="shrink-0 flex items-center justify-end gap-2.5 px-5 py-3.5 border-t border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                                <button
+                                    type="button"
+                                    onClick={() => setEditModalOpen(false)}
+                                    disabled={savingEdit}
+                                    className="min-h-[44px] px-4 rounded-xl text-sm font-bold border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer touch-manipulation"
+                                >
+                                    {t('clients.edit_cancel', 'Annuler')}
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={savingEdit}
+                                    className="min-h-[44px] px-5 inline-flex items-center justify-center gap-2 rounded-xl text-sm font-bold shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer touch-manipulation"
+                                    style={{ backgroundColor: 'var(--tenant-accent)', color: 'var(--tenant-accent-fg)' }}
+                                >
+                                    {savingEdit ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                                    <span>{savingEdit ? t('clients.edit_saving', 'Enregistrement...') : t('clients.edit_save', 'Enregistrer')}</span>
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>,
+                document.body
             )}
         </div>
     )

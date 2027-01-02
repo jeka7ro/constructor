@@ -1,23 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { 
     X, User, Building2, Search, Loader2, ChevronRight, ChevronLeft, 
-    Save, Plus, Check, Layers, Grid3x3, Wind, Thermometer, Trash2 
+    Save, Plus, Check, Layers, Grid3x3, Wind, Thermometer, Trash2, MapPin 
 } from 'lucide-react';
 import api from '../lib/api';
 import SearchableSelect from './SearchableSelect';
+import AddressAutocomplete from './AddressAutocomplete';
+import { buildQuoteItems } from '../utils/priceCalculator';
 
-export default function QuickAddWizard({ onClose, onSuccess, clients = [], showToast }) {
+const EMPTY_CLIENTS = [];
+
+export default function QuickAddWizard({ onClose, onSuccess, clients = EMPTY_CLIENTS, showToast }) {
     const { t } = useTranslation();
     const [step, setStep] = useState(1);
     const [isSaving, setIsSaving] = useState(false);
     
     const [clientMode, setClientMode] = useState('existing'); // 'existing' or 'new'
+    const [pricingSettings, setPricingSettings] = useState(null);
+    const [priceManuallyEdited, setPriceManuallyEdited] = useState(false);
     const [form, setForm] = useState({
         client_id: '',
         approximate_date: new Date().toISOString().split('T')[0],
         work_type: 'new', // 'new' = 21%, 'repair' = 6%
+        site_address: '',
+        site_latitude: null,
+        site_longitude: null,
         notes: '',
         estimated_price: ''
     });
@@ -159,61 +168,126 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
         return false;
     };
 
-    // Auto-calculate estimated price on step 4
+    // Effective client type (covers BOTH new client & existing selected client)
+    const selectedExistingClient = useMemo(
+        () => (clientMode === 'existing' ? clients.find(c => String(c.id) === String(form.client_id)) : null),
+        [clientMode, clients, form.client_id]
+    );
+    const effectiveClientType = clientMode === 'new'
+        ? (newClient.client_type || 'fizica')
+        : (selectedExistingClient?.client_type || 'fizica');
+    const isCompany = effectiveClientType === 'juridica' || effectiveClientType === 'pj';
+
+    // Load pricing settings (with preferential tariffs when an existing client is selected)
     useEffect(() => {
-        if (step === 4 && !form.estimated_price) {
-            const optQty = (customSurf, fullArea) => {
-                const n = parseFloat(customSurf);
-                return (!isNaN(n) && n > 0) ? n : fullArea;
-            };
-            let totalNet = 0;
-            if (sapa.enabled) {
-                sapa.surfaces.forEach(s => {
-                    const sArea = parseFloat(s.surface) || 0;
-                    const thick = parseFloat(s.thickness) || 5;
-                    if (sArea > 0) {
-                        let base = 12.5;
-                        if (thick > 5) base += (thick - 5) * 1.25;
-                        totalNet += base * sArea;
-                        if (s.has_foil) totalNet += 1.2 * optQty(s.foil_surface, sArea);
-                        if (s.has_mesh) totalNet += 2.5 * optQty(s.mesh_surface, sArea);
-                        if (s.has_fiber || s.has_duramint) totalNet += (sArea <= 200 ? 2.5 : 2.0) * optQty(s.fiber_surface, sArea);
-                    }
+        let cancelled = false;
+        const clientId = clientMode === 'existing' && form.client_id ? form.client_id : null;
+        const url = clientId ? `/admin/pricing-settings?client_id=${clientId}` : '/admin/pricing-settings';
+        api.get(url)
+            .then(res => {
+                if (!cancelled && res?.data) {
+                    setPricingSettings(res.data);
+                }
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [clientMode, form.client_id]);
+
+    // Single source of truth for building volumes[] (used by BOTH Step 4 preview AND handleSave)
+    const buildVolumes = useCallback(() => {
+        const optSurf = (val, maxS) => {
+            const n = parseFloat(val);
+            if (isNaN(n) || n <= 0) return null;
+            return maxS > 0 ? Math.min(maxS, n) : n;
+        };
+        const volumes = [];
+        if (sapa.enabled) {
+            const validSapaSurfaces = sapa.surfaces.filter(s => parseFloat(s.surface) > 0);
+            validSapaSurfaces.forEach((s, idx) => {
+                const q = parseFloat(s.surface) || 0;
+                volumes.push({
+                    label: validSapaSurfaces.length > 1 ? `Chape ${idx + 1}` : 'Chape',
+                    quantity: q,
+                    thickness: parseFloat(s.thickness) || 0,
+                    unit: 'm²',
+                    has_foil: !!s.has_foil,
+                    has_mesh: !!s.has_mesh,
+                    has_fiber: !!s.has_fiber,
+                    has_duramint: !!s.has_duramint,
+                    foil_surface: s.has_foil ? optSurf(s.foil_surface, q) : null,
+                    mesh_surface: s.has_mesh ? optSurf(s.mesh_surface, q) : null,
+                    fiber_surface: (s.has_fiber || s.has_duramint) ? optSurf(s.fiber_surface, q) : null,
                 });
-            }
-            if (isolation.enabled) {
-                isolation.items.forEach(iso => {
-                    const iArea = parseFloat(iso.surface) || 0;
-                    const thick = Math.min(20, parseFloat(iso.thickness) || 3);
-                    if (iArea > 0) {
-                        if (iso.type === 'PUR') {
-                            let base = 13.95;
-                            if (thick > 3 && thick <= 10) base += (thick - 3) * 1.65;
-                            else if (thick > 10) base += (7 * 1.65) + ((thick - 10) * 2.10);
-                            if (iArea > 100) base += Math.floor((iArea - 100) / 100) * -0.50;
-                            totalNet += Math.max(0, base) * iArea;
-                            if (iso.pur_aspiration) totalNet += 2.00 * optQty(iso.pur_aspiration_surface, iArea);
-                            if (iso.pur_niveller) totalNet += 4.25 * optQty(iso.pur_niveller_surface, iArea);
-                            if (iso.pur_poncage) totalNet += 1.50 * optQty(iso.pur_poncage_surface, iArea);
-                            if (iso.pur_protection) totalNet += 1.50 * optQty(iso.pur_protection_surface, iArea);
-                        } else if (iso.type === 'EPS') {
-                            const vol = (iArea * (parseFloat(iso.thickness) || 5)) / 100;
-                            let epsPrice = 150 * vol;
-                            if (vol <= 10) epsPrice = 1495;
-                            else if (vol <= 20) epsPrice = 160 * vol;
-                            else if (vol <= 40) epsPrice = 155 * vol;
-                            totalNet += epsPrice;
-                        }
-                    }
-                });
-            }
-            const vatRate = form.work_type === 'repair' ? 1.06 : 1.21;
-            const gross = totalNet * vatRate;
-            if (gross > 0) {
-                setForm(prev => ({ ...prev, estimated_price: gross.toFixed(2) }));
-            }
+            });
         }
-    }, [step, sapa, isolation, form.work_type]);
+        if (isolation.enabled) {
+            const validIsoItems = isolation.items.filter(iso => parseFloat(iso.surface) > 0);
+            validIsoItems.forEach((iso, idx) => {
+                const iSurf = parseFloat(iso.surface) || 0;
+                const iThick = iso.type === 'PUR' ? Math.min(20, parseFloat(iso.thickness) || 3) : (parseFloat(iso.thickness) || 5);
+                if (iso.type === 'EPS') {
+                    volumes.push({
+                        label: validIsoItems.length > 1 ? `Isolation EPS ${idx + 1}` : 'Isolation EPS',
+                        quantity: iSurf,
+                        eps_surface: iSurf,
+                        thickness: iThick,
+                        volume_m3: Number(((iSurf * iThick) / 100).toFixed(2)),
+                        unit: 'm³',
+                    });
+                } else {
+                    volumes.push({
+                        label: validIsoItems.length > 1 ? `Isolation PUR ${idx + 1}` : 'Isolation PUR',
+                        quantity: iSurf,
+                        thickness: iThick,
+                        unit: 'm²',
+                        pur_aspiration: !!iso.pur_aspiration,
+                        pur_niveller: !!iso.pur_niveller,
+                        pur_poncage: !!iso.pur_poncage,
+                        pur_protection: !!iso.pur_protection,
+                        pur_aspiration_surface: iso.pur_aspiration ? optSurf(iso.pur_aspiration_surface, iSurf) : null,
+                        pur_niveller_surface: iso.pur_niveller ? optSurf(iso.pur_niveller_surface, iSurf) : null,
+                        pur_poncage_surface: iso.pur_poncage ? optSurf(iso.pur_poncage_surface, iSurf) : null,
+                        pur_protection_surface: iso.pur_protection ? optSurf(iso.pur_protection_surface, iSurf) : null,
+                    });
+                }
+            });
+        }
+        return volumes;
+    }, [sapa, isolation]);
+
+    // Single Source of Truth pricing calculation (includes base, extra cm, options, surface thresholds / Forfait, B2B 0% VAT!)
+    const quoteCalc = useMemo(() => {
+        const volumes = buildVolumes();
+        const vatType = isCompany ? 0 : (form.work_type === 'repair' ? 6 : 21);
+        const mockWo = {
+            volumes,
+            client_type: effectiveClientType,
+            work_type: form.work_type,
+            prices: {
+                useVat: !isCompany,
+                vat_type: vatType,
+            },
+        };
+        return buildQuoteItems(mockWo, pricingSettings || {});
+    }, [buildVolumes, isCompany, effectiveClientType, form.work_type, pricingSettings]);
+
+    const forfaitItem = useMemo(
+        () => (quoteCalc?.items || []).find(it => it.id === 'threshold' && it.price > 0) || null,
+        [quoteCalc]
+    );
+
+    // Reset manual price override whenever inputs that affect pricing change
+    useEffect(() => {
+        setPriceManuallyEdited(false);
+    }, [sapa, isolation, form.work_type, effectiveClientType, form.client_id, pricingSettings]);
+
+    // Keep estimated_price (HT / Net, matching DB & WorkOrderDetail TOTAL HT) synced automatically
+    useEffect(() => {
+        if (step === 4 && !priceManuallyEdited) {
+            const nextNet = quoteCalc?.totalNet > 0 ? quoteCalc.totalNet.toFixed(2) : '';
+            setForm(prev => (prev.estimated_price === nextNet ? prev : { ...prev, estimated_price: nextNet }));
+        }
+    }, [step, priceManuallyEdited, quoteCalc]);
 
     const handleSave = async () => {
         setIsSaving(true);
@@ -235,71 +309,19 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                 finalClientId = clientRes.data.id;
             }
 
-            // 2. Prepare Volumes from all surfaces and isolations (cu m² parțiali plafonați la max suprafața zonei)
-            const optSurf = (val, maxS) => {
-                const n = parseFloat(val);
-                if (isNaN(n) || n <= 0) return null;
-                return maxS > 0 ? Math.min(maxS, n) : n;
-            };
-            const volumes = [];
-            if (sapa.enabled) {
-                const validSapaSurfaces = sapa.surfaces.filter(s => parseFloat(s.surface) > 0);
-                validSapaSurfaces.forEach((s, idx) => {
-                    const q = parseFloat(s.surface) || 0;
-                    volumes.push({
-                        label: validSapaSurfaces.length > 1 ? `Chape ${idx + 1}` : 'Chape',
-                        quantity: q,
-                        thickness: parseFloat(s.thickness) || 0,
-                        unit: 'm²',
-                        has_foil: !!s.has_foil,
-                        has_mesh: !!s.has_mesh,
-                        has_fiber: !!s.has_fiber,
-                        has_duramint: !!s.has_duramint,
-                        foil_surface: s.has_foil ? optSurf(s.foil_surface, q) : null,
-                        mesh_surface: s.has_mesh ? optSurf(s.mesh_surface, q) : null,
-                        fiber_surface: (s.has_fiber || s.has_duramint) ? optSurf(s.fiber_surface, q) : null,
-                    });
-                });
-            }
-            if (isolation.enabled) {
-                const validIsoItems = isolation.items.filter(iso => parseFloat(iso.surface) > 0);
-                validIsoItems.forEach((iso, idx) => {
-                    const iSurf = parseFloat(iso.surface) || 0;
-                    const iThick = iso.type === 'PUR' ? Math.min(20, parseFloat(iso.thickness) || 3) : (parseFloat(iso.thickness) || 5);
-                    if (iso.type === 'EPS') {
-                        volumes.push({
-                            label: validIsoItems.length > 1 ? `Isolation EPS ${idx + 1}` : 'Isolation EPS',
-                            quantity: iSurf,
-                            eps_surface: iSurf,
-                            thickness: iThick,
-                            volume_m3: Number(((iSurf * iThick) / 100).toFixed(2)),
-                            unit: 'm³',
-                        });
-                    } else {
-                        volumes.push({
-                            label: validIsoItems.length > 1 ? `Isolation PUR ${idx + 1}` : 'Isolation PUR',
-                            quantity: iSurf,
-                            thickness: iThick,
-                            unit: 'm²',
-                            pur_aspiration: !!iso.pur_aspiration,
-                            pur_niveller: !!iso.pur_niveller,
-                            pur_poncage: !!iso.pur_poncage,
-                            pur_protection: !!iso.pur_protection,
-                            pur_aspiration_surface: iso.pur_aspiration ? optSurf(iso.pur_aspiration_surface, iSurf) : null,
-                            pur_niveller_surface: iso.pur_niveller ? optSurf(iso.pur_niveller_surface, iSurf) : null,
-                            pur_poncage_surface: iso.pur_poncage ? optSurf(iso.pur_poncage_surface, iSurf) : null,
-                            pur_protection_surface: iso.pur_protection ? optSurf(iso.pur_protection_surface, iSurf) : null,
-                        });
-                    }
-                });
-            }
+            // 2. Prepare Volumes from shared builder
+            const volumes = buildVolumes();
 
-            // 3. Save Quote
+            // 3. Save Quote (including site address & coordinates + client_type for B2B 0% VAT)
             await api.post('/admin/work-orders', {
                 title: volumes[0]?.label || 'Devis',
                 client_id: finalClientId,
+                client_type: effectiveClientType,
                 approximate_date: form.approximate_date,
                 work_type: form.work_type,
+                site_address: form.site_address?.trim() || null,
+                site_latitude: form.site_latitude != null && form.site_latitude !== '' ? parseFloat(form.site_latitude) : null,
+                site_longitude: form.site_longitude != null && form.site_longitude !== '' ? parseFloat(form.site_longitude) : null,
                 estimated_price: form.estimated_price ? String(form.estimated_price) : null,
                 notes: form.notes,
                 status: 'pending',
@@ -445,28 +467,60 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                                 </div>
                             )}
 
+                            {/* Site Address (Google Places portal autocomplete) */}
+                            <div className="pt-4 border-t border-slate-100">
+                                <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
+                                    <MapPin className="w-3.5 h-3.5 text-[color:var(--tenant-accent)]" />
+                                    {t('quotes.site_address', 'Adresse du chantier')}
+                                </label>
+                                <AddressAutocomplete
+                                    value={form.site_address}
+                                    onChange={(val, lat, lon) => setForm(prev => ({
+                                        ...prev,
+                                        site_address: val,
+                                        site_latitude: lat !== undefined ? lat : prev.site_latitude,
+                                        site_longitude: lon !== undefined ? lon : prev.site_longitude,
+                                    }))}
+                                    onSelect={({ address, lat, lon }) => setForm(prev => ({
+                                        ...prev,
+                                        site_address: address,
+                                        site_latitude: lat ?? null,
+                                        site_longitude: lon ?? null,
+                                    }))}
+                                    placeholder={t('quotes.address', 'Adresse')}
+                                    className="h-11 rounded-xl bg-white"
+                                />
+                            </div>
+
                             {/* VAT & Date */}
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
                                 <div>
                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
                                         {t('quotes.vat_project_type', 'Type de Projet (TVA) *')}
                                     </label>
-                                    <div className="flex gap-2">
-                                        <button 
-                                            type="button" 
-                                            onClick={() => setForm({ ...form, work_type: 'new' })}
-                                            className={`flex-1 py-3 text-sm font-bold rounded-xl transition-all border ${form.work_type === 'new' ? 'bg-blue-50 border-blue-300 text-blue-700 shadow-sm' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'}`}
-                                        >
-                                            {t('quotes.type_new_vat', 'Neuf (21%)')}
-                                        </button>
-                                        <button 
-                                            type="button" 
-                                            onClick={() => setForm({ ...form, work_type: 'repair' })}
-                                            className={`flex-1 py-3 text-sm font-bold rounded-xl transition-all border ${form.work_type === 'repair' ? 'bg-blue-50 border-blue-300 text-blue-700 shadow-sm' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'}`}
-                                        >
-                                            {t('quotes.type_renovation_vat', 'Rénovation (6%)')}
-                                        </button>
-                                    </div>
+                                    {isCompany ? (
+                                        <div className="h-[46px] px-3.5 rounded-xl border border-emerald-200 bg-emerald-50/80 text-emerald-800 flex items-center gap-2 text-xs sm:text-sm font-bold whitespace-nowrap">
+                                            <Check className="w-4 h-4 shrink-0 text-emerald-600" />
+                                            <span className="truncate">{t('quotes.vat_b2b_zero', 'TVA 0% — Autoliquidation (B2B)')}</span>
+                                        </div>
+                                    ) : (
+                                        <div className="flex gap-2">
+                                            <button 
+                                                type="button" 
+                                                onClick={() => setForm({ ...form, work_type: 'new' })}
+                                                className={`flex-1 py-3 text-sm font-bold rounded-xl transition-all border ${form.work_type === 'new' ? 'bg-blue-50 border-blue-300 text-blue-700 shadow-sm' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'}`}
+                                            >
+                                                {t('quotes.type_new_vat', 'Neuf (21%)')}
+                                            </button>
+                                            <button 
+                                                type="button" 
+                                                onClick={() => setForm({ ...form, work_type: 'repair' })}
+                                                className={`flex-1 py-3 text-sm font-bold rounded-xl transition-all border ${form.work_type === 'repair' ? 'bg-blue-50 border-blue-300 text-blue-700 shadow-sm' : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'}`}
+                                            >
+                                                {t('quotes.type_renovation_vat', 'Rénovation (6%)')}
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                                 <div>
                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
@@ -872,29 +926,60 @@ export default function QuickAddWizard({ onClose, onSuccess, clients = [], showT
                                         </div>
                                     )}
 
+                                    {/* Forfait (Surface Threshold) Line */}
+                                    {forfaitItem && (
+                                        <div className="flex justify-between items-center text-xs sm:text-sm pt-2 border-t border-slate-100">
+                                            <span className="font-bold text-slate-700">{t('quotes.forfait_included', 'Forfait (seuil surface)')}</span>
+                                            <span className="font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg text-xs tabular-nums whitespace-nowrap">
+                                                +{Number(forfaitItem.price || 0).toFixed(2)} €
+                                            </span>
+                                        </div>
+                                    )}
+
                                     {/* VAT Line */}
                                     <div className="flex justify-between items-center text-xs sm:text-sm pt-2 border-t border-slate-100">
                                         <span className="font-bold text-slate-700">{t('quotes.vat_applicable', 'TVA Applicable')}</span>
-                                        <span className="text-blue-700 font-bold bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg text-xs">
-                                            {form.work_type === 'new' ? t('quotes.type_new_vat', 'Neuf (21%)') : t('quotes.type_renovation_vat', 'Rénovation (6%)')}
-                                        </span>
+                                        {isCompany ? (
+                                            <span className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg text-xs whitespace-nowrap">
+                                                {t('quotes.vat_b2b_zero', 'TVA 0% — Autoliquidation (B2B)')}
+                                            </span>
+                                        ) : (
+                                            <span className="text-blue-700 font-bold bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg text-xs whitespace-nowrap">
+                                                {form.work_type === 'new' ? t('quotes.type_new_vat', 'Neuf (21%)') : t('quotes.type_renovation_vat', 'Rénovation (6%)')}
+                                            </span>
+                                        )}
                                     </div>
 
-                                    {/* Estimated Price */}
+                                    {/* Estimated Price (HT / Net) */}
                                     <div className="flex justify-between items-center pt-2">
                                         <span className="font-black text-slate-800 text-sm uppercase tracking-tight">
-                                            {t('quotes.estimated_price_ttc', 'Prix Estimé (TTC)')}
+                                            {t('quotes.estimated_price_ht', 'Prix estimé (HT)')}
                                         </span>
                                         <div className="relative w-36">
                                             <input 
                                                 type="number" 
                                                 step="0.01"
-                                                className="w-full text-right font-black text-lg bg-blue-50/70 border border-blue-200 text-blue-700 rounded-xl py-2 pr-8 pl-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                                className="w-full text-right font-black text-lg bg-blue-50/70 border border-blue-200 text-blue-700 rounded-xl py-2 pr-8 pl-3 focus:outline-none focus:ring-2 focus:ring-blue-500 tabular-nums"
                                                 value={form.estimated_price}
-                                                onChange={e => setForm({...form, estimated_price: e.target.value})}
+                                                onChange={e => {
+                                                    setPriceManuallyEdited(true);
+                                                    setForm({ ...form, estimated_price: e.target.value });
+                                                }}
                                             />
                                             <span className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600 font-bold">€</span>
                                         </div>
+                                    </div>
+
+                                    {/* Total TTC readout */}
+                                    <div className="flex justify-between items-center text-xs sm:text-sm pt-2 border-t border-slate-100">
+                                        <span className="font-bold text-slate-600">{t('quotes.total_ttc_label', 'Total TTC')}</span>
+                                        <span className="font-black text-slate-900 text-sm tabular-nums whitespace-nowrap">
+                                            {(() => {
+                                                const netVal = parseFloat(form.estimated_price) || 0;
+                                                const vRate = isCompany ? 0 : (form.work_type === 'repair' ? 6 : 21);
+                                                return `${(netVal * (1 + vRate / 100)).toFixed(2)} €`;
+                                            })()}
+                                        </span>
                                     </div>
                                     <p className="text-[10px] text-slate-400 italic text-right">
                                         {t('quotes.truck_extra_notice', 'Si distance > 125 km → +250 € déplacement camion (auto)')}

@@ -1357,7 +1357,9 @@ def resolve_short_link(
     Resolve compact short links directly on the tenant domain (0 external services):
       - g: /g/<code8>  -> /admin/tracking?vehicle=<uuid>
       - w: /w/<code8>  -> /admin/work-orders/<uuid>
+      - m: /m/<code8>  -> /admin/chats?wo_id=<uuid>
       - t: /t/<code10> -> /track/<token>?lang=<lang>
+      - c: /c/<code10> -> /confirm/<token>?lang=<lang>
     Returns ONLY the relative target route (no PII or pricing).
     """
     import re
@@ -1365,7 +1367,7 @@ def resolve_short_link(
 
     k = (kind or "").strip().lower()
     c = (code or "").strip()
-    if k not in ("g", "w", "t") or not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", c):
+    if k not in ("g", "w", "t", "m", "c") or not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", c):
         raise HTTPException(status_code=404, detail="Short link not found")
 
     if k == "g":
@@ -1386,8 +1388,17 @@ def resolve_short_link(
             raise HTTPException(status_code=404, detail="Work order not found")
         return {"target": f"/admin/work-orders/{row.id}"}
 
+    if k == "m":
+        row = db.execute(
+            sqlt("SELECT id FROM saas_app.work_orders WHERE CAST(id AS TEXT) LIKE :pref LIMIT 1"),
+            {"pref": f"{c}%"},
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Work order not found")
+        return {"target": f"/admin/chats?wo_id={row.id}"}
+
     if len(c) < 8:
-        raise HTTPException(status_code=404, detail="Track link not found")
+        raise HTTPException(status_code=404, detail="Short link not found")
     row = db.execute(
         sqlt(
             "SELECT id, token, client_language FROM saas_app.work_orders "
@@ -1397,10 +1408,14 @@ def resolve_short_link(
         {"pref": f"{c}%"},
     ).fetchone()
     if not row:
-        raise HTTPException(status_code=404, detail="Track link not found")
+        raise HTTPException(status_code=404, detail="Short link not found")
     full_tok = row.token or str(row.id)
     chosen_lang = (lang or row.client_language or "fr").strip().lower()[:2]
-    if chosen_lang not in ("fr", "nl", "en", "de"):
+    if chosen_lang not in ("fr", "nl", "en", "de", "ro"):
+        chosen_lang = "fr"
+    if k == "c":
+        return {"target": f"/confirm/{full_tok}?lang={chosen_lang}"}
+    if chosen_lang == "ro":
         chosen_lang = "fr"
     return {"target": f"/track/{full_tok}?lang={chosen_lang}"}
 

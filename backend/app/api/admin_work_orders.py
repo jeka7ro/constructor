@@ -1308,15 +1308,16 @@ def create_work_order(
             client_email = client_email or cl.email
             client_phone = client_phone or cl.phone
     elif client_name:
-        # Create client automatically
+        # Create client automatically (case-insensitive trimmed dedup)
+        clean_cn = re.sub(r"\s+", " ", client_name.strip())
         cl = db.query(Client).filter(
-            Client.name == client_name,
+            func.lower(func.trim(Client.name)) == clean_cn.lower(),
             Client.organization_id == current_admin.organization_id
         ).first()
         if not cl:
             cl = Client(
                 organization_id=current_admin.organization_id,
-                name=client_name,
+                name=clean_cn,
                 email=client_email,
                 phone=client_phone,
                 client_type=getattr(payload, 'client_type', 'fizica'),
@@ -1866,15 +1867,16 @@ def update_work_order(
             if "client_language" not in update_data:
                 wo.client_language = wo.client_language or cl.preferred_language or 'fr'
     elif wo.client_name:
-        # Create client automatically if missing
+        # Create client automatically if missing (case-insensitive trimmed dedup)
+        clean_wcn = re.sub(r"\s+", " ", wo.client_name.strip())
         cl = db.query(Client).filter(
-            Client.name == wo.client_name,
+            func.lower(func.trim(Client.name)) == clean_wcn.lower(),
             Client.organization_id == current_admin.organization_id
         ).first()
         if not cl:
             cl = Client(
                 organization_id=current_admin.organization_id,
-                name=wo.client_name,
+                name=clean_wcn,
                 email=wo.client_email,
                 phone=wo.client_phone,
                 client_type=getattr(payload, 'client_type', 'fizica'),
@@ -3531,14 +3533,15 @@ def generate_proforma(
         # Extrage si salveaza clientul
         client_mode = payload.get("client_mode")
         if client_mode == "new" and payload.get("clientName"):
+            clean_pn = re.sub(r"\s+", " ", str(payload.get("clientName")).strip())
             existing_client = db.query(Client).filter(
                 Client.organization_id == current_admin.organization_id,
-                Client.name == payload.get("clientName")
+                func.lower(func.trim(Client.name)) == clean_pn.lower()
             ).first()
             if not existing_client:
                 new_cl = Client(
                     organization_id=current_admin.organization_id,
-                    name=payload.get("clientName"),
+                    name=clean_pn,
                     email=payload.get("client_email"),
                     phone=payload.get("client_phone"),
                     client_type=payload.get("client_type", "fizica"),
@@ -4017,24 +4020,40 @@ def post_work_order_message(
         _mir_qno = getattr(wo, "quote_number", None)
         _mir_wid = wo.id
         _mir_ro = (translations or {}).get("ro") if isinstance(translations, dict) else None
-        _mir_text = (text_to_send if client_phone and "text_to_send" in locals() and text_to_send else (payload.message or "")).strip()
+        _mir_orig_msg = (payload.message or "").strip()
+        _mir_text = (text_to_send if client_phone and "text_to_send" in locals() and text_to_send else _mir_orig_msg).strip()
         if not _mir_text and payload.attachments:
             _mir_text = f"📎 {len(payload.attachments)} fișier(e) atașate"
         if _mir_text:
-            threading.Thread(
-                target=send_admin_reply_log_whatsapp,
-                kwargs={
-                    "client_name": _mir_client,
-                    "admin_name": _mir_admin,
-                    "sent_text": _mir_text,
-                    "quote_number": _mir_qno,
-                    "wo_id": _mir_wid,
-                    "translated_ro": _mir_ro,
-                    "whatsapp_sent": bool(whatsapp_sent),
-                    "email_sent": bool(email_sent),
-                },
-                daemon=True,
-            ).start()
+            def _run_mirror_with_ro(
+                c_name=_mir_client, a_name=_mir_admin, s_txt=_mir_text, orig_txt=_mir_orig_msg,
+                qno=_mir_qno, wid=_mir_wid, ro_hint=_mir_ro, wa_ok=bool(whatsapp_sent), em_ok=bool(email_sent),
+            ):
+                eff_ro = (ro_hint or "").strip() or None
+                try:
+                    if not eff_ro and orig_txt and orig_txt.lower() != s_txt.lower():
+                        from app.services.translation_service import detect_source_lang
+                        if detect_source_lang(orig_txt) == "ro":
+                            eff_ro = orig_txt
+                    if not eff_ro and not s_txt.startswith("📎"):
+                        from app.services.translation_service import detect_source_lang, translate_text
+                        if detect_source_lang(s_txt, target_lang="ro") != "ro":
+                            cand_ro = translate_text(s_txt, "ro")
+                            if cand_ro and cand_ro.strip().lower() != s_txt.lower():
+                                eff_ro = cand_ro.strip()
+                except Exception as _tr_mir_err:
+                    logger.debug(f"Mirror RO translation skipped: {_tr_mir_err}")
+                send_admin_reply_log_whatsapp(
+                    client_name=c_name,
+                    admin_name=a_name,
+                    sent_text=s_txt,
+                    quote_number=qno,
+                    wo_id=wid,
+                    translated_ro=eff_ro,
+                    whatsapp_sent=wa_ok,
+                    email_sent=em_ok,
+                )
+            threading.Thread(target=_run_mirror_with_ro, daemon=True).start()
     except Exception as _mir_err:
         logger.warning(f"Failed starting Chat WhatsApp group mirror thread: {_mir_err}")
 
@@ -4600,7 +4619,7 @@ async def cache_work_order_raw_pdf_route(
         raise HTTPException(status_code=404, detail="Work order not found")
 
     quote_no = wo.quote_number or wo.invoice_number or "Devis"
-    clean_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", payload.filename or f"Devis_{quote_no}.pdf")
+    clean_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", payload.filename or f"{quote_no}.pdf")
     if not clean_filename.lower().endswith(".pdf"):
         clean_filename += ".pdf"
 
@@ -4686,7 +4705,7 @@ async def send_work_order_whatsapp_pdf_route(
     client_name = (client.name if client and client.name else wo.client_name) or "Client"
     effective_lang = wo.client_language or (client.preferred_language if client else None) or "fr"
     quote_no = wo.quote_number or wo.invoice_number or "Devis"
-    clean_filename = payload.filename or f"Devis_{quote_no}.pdf"
+    clean_filename = payload.filename or f"{quote_no}.pdf"
     if not clean_filename.lower().endswith(".pdf"):
         clean_filename += ".pdf"
 

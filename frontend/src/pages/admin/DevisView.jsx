@@ -111,8 +111,7 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
 
     const generatePdfOpt = (renderWidth = 780) => {
         const docNum = wo?.quote_number || 'Devis'
-        const cleanClient = (wo?.client_name || wo?.client?.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_')
-        const filename = `${docNum}_${cleanClient}.pdf`
+        const filename = `${docNum}.pdf`
         return {
             filename,
             opt: {
@@ -347,9 +346,7 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
         if (wo) {
             const originalTitle = document.title;
             const devisNum = wo.quote_number || 'N/A';
-            const dateStr = wo.approximate_date ? new Date(wo.approximate_date).toLocaleDateString('fr-FR') : new Date().toLocaleDateString('fr-FR');
-            const clientName = wo.client_name || wo.client?.company_name || wo.client?.first_name || 'Client';
-            document.title = `Devis ${devisNum} - ${dateStr} - ${clientName}`;
+            document.title = `${devisNum}`;
             return () => { document.title = originalTitle }
         }
     }, [wo])
@@ -853,8 +850,7 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
                                         // B. If PDF wasn't pre-generated yet or on HTTP LAN (where iOS disables navigator.share):
                                         setIsSharing(true)
                                         const docNum = wo?.quote_number || 'Devis'
-                                        const cleanClient = (wo?.client_name || wo?.client?.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_')
-                                        let filename = `${docNum}_${cleanClient}.pdf`
+                                        let filename = `${docNum}.pdf`
                                         let b64 = readyPdfBase64
                                         if (!b64) {
                                             const built = await buildSmartDevisPdf({ saveFile: false })
@@ -910,8 +906,7 @@ export default function DevisView({ embeddedToken, signatureElement, lang = 'fr'
                                     try {
                                         const { publicUrl } = getShareUrlAndTitle()
                                         const docNum = wo?.quote_number || 'Devis'
-                                        const cleanClient = (wo?.client_name || wo?.client?.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_')
-                                        let filename = `${docNum}_${cleanClient}.pdf`
+                                        let filename = `${docNum}.pdf`
                                         let b64 = readyPdfBase64
                                         if (!b64) {
                                             const built = await buildSmartDevisPdf({ saveFile: false })

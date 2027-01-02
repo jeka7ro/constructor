@@ -394,7 +394,7 @@ export default function ClientsManagement() {
             key: 'name',
             label: t('clients.col_client', 'Client'),
             sortable: true,
-            className: 'w-[27%]',
+            className: 'w-[24%]',
             sortValue: (row) => (row.name || '').toLowerCase(),
             render: (client) => (
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -411,7 +411,7 @@ export default function ClientsManagement() {
             key: 'cui',
             label: t('clients.col_cui', 'TVA / BCE'),
             sortable: true,
-            className: 'w-[17%]',
+            className: 'w-[15%]',
             sortValue: (row) => (row.cui || row.reg_com || '').toLowerCase(),
             render: (client) => {
                 if (!client.cui && !client.reg_com) {
@@ -437,7 +437,7 @@ export default function ClientsManagement() {
             key: 'phone',
             label: t('clients.col_contact_info', 'Contact / Tél. / Email'),
             sortable: true,
-            className: 'w-[27%]',
+            className: 'w-[23%]',
             sortValue: (row) => (row.contact_person || row.phone || row.email || '').toLowerCase(),
             render: (client) => {
                 if (!client.contact_person && !client.phone && !client.email) {
@@ -461,6 +461,33 @@ export default function ClientsManagement() {
                             </span>
                         )}
                     </div>
+                )
+            }
+        },
+        {
+            key: 'created_at',
+            label: t('clients.col_created_at', 'Date création'),
+            sortable: true,
+            className: 'w-[115px] whitespace-nowrap',
+            sortValue: (row) => (row.created_at ? new Date(row.created_at).getTime() : 0),
+            render: (client) => {
+                if (!client.created_at) {
+                    return <span className="text-slate-400">—</span>
+                }
+                const d = new Date(client.created_at)
+                if (Number.isNaN(d.getTime())) {
+                    return <span className="text-slate-400">—</span>
+                }
+                const pad = (n) => String(n).padStart(2, '0')
+                const shortDate = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`
+                const fullTitle = `${shortDate} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+                return (
+                    <span
+                        className="text-xs font-medium text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap"
+                        title={fullTitle}
+                    >
+                        {shortDate}
+                    </span>
                 )
             }
         },

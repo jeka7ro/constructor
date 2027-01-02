@@ -42,6 +42,16 @@ _ACTIVE_CHANNEL_TRANSPORT: contextvars.ContextVar[Optional[dict]] = contextvars.
     "active_voice_channel_transport", default=None
 )
 
+
+def _short_admin_wo_url(wo_id) -> str:
+    s = str(wo_id or "").strip()
+    if not s:
+        return ""
+    sc = s.split("-")[0] if "-" in s else s[:8]
+    if len(sc) >= 6:
+        return f"https://davidechape.pontaj.app/w/{sc}"
+    return f"https://davidechape.pontaj.app/admin/work-orders/{s}"
+
 # Cost-smart Gemini routing: Flash-first (~10-15x cheaper & faster) for voice/text, Pro-first ONLY for complex images/PDFs
 PREFERRED_GEMINI_MODELS_FAST: Tuple[str, ...] = (
     "gemini-2.5-flash",
@@ -122,7 +132,7 @@ def get_active_ai_model_info() -> dict:
     }
 
 import httpx
-from sqlalchemy import text as sqlt
+from sqlalchemy import func, text as sqlt
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -1148,6 +1158,14 @@ def _client_name_similarity(spoken: str, candidate: str) -> float:
             return 0.93
 
     full_ratio = difflib.SequenceMatcher(None, a_norm, b_norm).ratio()
+    # Protect short single-word first names (e.g. "Iura" vs "Yumer") from aggressive phonetic/consonant matching
+    is_short_single = (
+        (len(a_tokens) <= 1 and len(a_flat) <= 5)
+        or (len(b_tokens) <= 1 and len(b_flat) <= 5)
+    )
+    if is_short_single:
+        return round(full_ratio, 3)
+
     phon_ratio = difflib.SequenceMatcher(None, _client_phonetic_key(a_norm), _client_phonetic_key(b_norm)).ratio()
     cons_ratio = difflib.SequenceMatcher(
         None,
@@ -1185,23 +1203,37 @@ def _client_name_similarity(spoken: str, candidate: str) -> float:
     return round(max(full_ratio, phon_ratio, 0.5 * phon_ratio + 0.5 * cons_ratio, token_score), 3)
 
 
-def match_existing_client(db: Session, org_id: str, data: dict) -> Tuple[Optional[Client], dict]:
+def match_existing_client(
+    db: Session,
+    org_id: str,
+    data: dict,
+    exclude_client_ids: Optional[set] = None,
+    strict_only: bool = False,
+) -> Tuple[Optional[Client], dict]:
     """
     Finds an existing Client by email, phone suffix, exact name, OR approximate phonetic/fuzzy name
     (e.g. 'Jea Dpno' -> 'Jean Dupont', 'Isoflx' -> 'Isoflex').
     Returns (Client | None, match_meta).
     If data.get('force_new_client') is True, skips fuzzy matching so admin can explicitly create a new client.
+    When exclude_client_ids is given, skips those client IDs (used during rename/client-switch).
+    When strict_only is True, skips the fuzzy (<0.93) branch.
     """
     meta: dict = {"match_type": "none", "confidence": 0.0, "spoken_name": None, "alternatives": []}
     if data.get("force_new_client"):
         return None, meta
 
+    excl_ids = {str(x) for x in (exclude_client_ids or set()) if x}
     phone = re.sub(r"\D", "", str(data.get("client_phone") or ""))
     email = str(data.get("client_email") or "").strip().lower()
     raw_name = str(data.get("client_company_name") or data.get("client_name") or "").strip()
     meta["spoken_name"] = raw_name or None
+    norm_flat_raw = re.sub(r"\s+", "", _norm_cmd(raw_name))
+    is_short_single_raw = len(norm_flat_raw) <= 5 and len(_norm_cmd(raw_name).split()) <= 1
 
-    clients = db.query(Client).filter(Client.organization_id == org_id).all()
+    clients = [
+        c for c in db.query(Client).filter(Client.organization_id == org_id).all()
+        if str(c.id) not in excl_ids
+    ]
 
     # Priority 0: Explicit strong client name match (>= 0.90, e.g. "Isoflex") ALWAYS beats a stale site-contact phone/email!
     if raw_name and len(raw_name) >= 3:
@@ -1250,15 +1282,17 @@ def match_existing_client(db: Session, org_id: str, data: dict) -> Tuple[Optiona
             if best_sc >= 0.93:
                 meta.update({"match_type": "exact", "confidence": best_sc, "matched_by": "name"})
                 return best_c, meta
-            if best_sc >= 0.72:
-                alts = [c.name for sc, c in scored[1:3] if sc >= 0.68 and c.name != best_c.name]
-                meta.update({
-                    "match_type": "fuzzy",
-                    "confidence": best_sc,
-                    "matched_by": "fuzzy_name",
-                    "alternatives": alts,
-                })
-                return best_c, meta
+            if not strict_only:
+                min_fuzzy = 0.88 if is_short_single_raw else 0.72
+                if best_sc >= min_fuzzy:
+                    alts = [c.name for sc, c in scored[1:3] if sc >= 0.68 and c.name != best_c.name]
+                    meta.update({
+                        "match_type": "fuzzy",
+                        "confidence": best_sc,
+                        "matched_by": "fuzzy_name",
+                        "alternatives": alts,
+                    })
+                    return best_c, meta
 
     return None, meta
 
@@ -1558,6 +1592,7 @@ IMPORTANT TON: {greeting_rule}
   "discount_pct": null sau procent reducere (0..100, ex: 20 pentru 'discount 20%' / 'reducere de 20%' / 'remise 15%', sau 0 pentru 'scoate reducerea' / 'fără discount') aplicat pe deviz / Chape,
   "pur_discount_pct": null sau procent reducere (0..100) cerut SPECIFIC doar pentru izolația PUR (altfel null),
   "eps_discount_pct": null sau procent reducere (0..100) cerut SPECIFIC doar pentru izolația EPS (altfel null),
+  "vat_rate": null sau 0 / 6 / 21 (ex: 0 pentru 'fără TVA' / 'nu aplica TVA' / 'TVA 0%' / 'sans TVA', 6 pentru 'TVA 6%', 21 pentru 'TVA 21%'; altfel null),
   "return_pdf": false (pune true dacă cere să primească / vadă / genereze PDF-ul actualizat aici în chat, ex: 'generează PDF-ul nou', 'pune-mi-l aici', 'trimite-mi PDF-ul cu reducere'),
   "notify_client": false (pune true DOAR dacă adminul cere EXPLICIT în același mesaj să trimită confirmare / devizul clientului pe WhatsApp și/sau email! Altfel OBLIGATORIU false),
   "notify_channels": "both" | "whatsapp" | "email" | null (doar când notify_client=true),
@@ -1624,7 +1659,8 @@ Ghid complet de intenții (alege EXACT intenția potrivită):
 10. `get_quote_pdf`: „trimite-mi PDF-ul lui Jean Dupont”, „dă-mi PDF-ul de la DEV2027-0005” (pune quote_number și/sau client_name).
 11. `modify_existing_order`: ORICE modificare pe un deviz/lucrare DEJA EXISTENTĂ:
    - Mutare dată / echipă / oră: „mută-l pe Scaringi pe 20 februarie la Petrea”, „mută pe data de 2.01 devizul ăsta”, „mută șantierul Eugeniu Cazmal pe 7 ianuarie și trimite confirmare clientului pe WhatsApp și email”.
-   - Schimbare CLIENT pe o lucrare deja creată: „în loc de SRL KRS CONCEPT pune Isoflex ca client”, „ca client pune-l Isoflex”, „schimbă clientul la DEV2027-0020 în Isoflex” => OBLIGATORIU `intent="modify_existing_order"` + `new_client_name="Isoflex"` + `quote_number` sau `source_date` (dacă a zis data lucrării, ex. „lucrarea de luni 4 ianuarie” -> `source_date="2027-01-04"`). NU crea niciodată o ciornă nouă goală!
+   - Schimbare CLIENT pe o lucrare deja creată: „în loc de SRL KRS CONCEPT pune Isoflex ca client”, „ca client pune-l Isoflex”, „schimbă clientul la DEV2027-0020 în Isoflex”, „modifică devizul pe nume Iura” (când devizul curent are alt nume de client!) => OBLIGATORIU `intent="modify_existing_order"` + `new_client_name="<NumeNou>"` + `quote_number` sau `source_date` (dacă a zis data lucrării, ex. „lucrarea de luni 4 ianuarie” -> `source_date="2027-01-04"`). NU confunda `<NumeNou>` cu filtrul de căutare și NU crea o ciornă nouă goală!
+   - Modificare TVA pe un deviz existent: „nu aplica TVA-ul”, „fără TVA”, „scoate TVA”, „pune TVA 0%”, „TVA 6%”, „TVA 21%” => OBLIGATORIU `intent="modify_existing_order"` + `vat_rate` (`0` / `6` / `21`).
    - Aplicare sau scoatere DISCOUNT / REDUCERE / REMISE pe un deviz existent: „aplică discount de 20% la devizul 0017 și generează PDF-ul”, „fă 15% reducere pe devizul lui Iulian Carabet și pune-mi PDF-ul aici”, „scoate reducerea la 0017”, „aplică 10% la PUR pe 0017” => OBLIGATORIU `intent="modify_existing_order"` + `quote_number` (din mesaj sau MEMORIE) + `discount_pct` (și/sau `pur_discount_pct`/`eps_discount_pct`) + `return_pdf: true`! NU crea niciodată un deviz nou (`create_quote`) și NU răspunde textual în `assistant_chat` că „nu ai aplicat încă” sau „vrei să aplic?” — execută direct prin `modify_existing_order`!
    - Pune `notify_client: true` + `notify_channels` DOAR dacă a cerut explicit trimiterea către client!
 12. `send_both` / `send_whatsapp` / `send_email`: când cere să trimită ORICE deviz către client („trimite-l clientului pe WhatsApp și email”, „trimite DEV2027-0010 clientului”, „trimite confirmarea pe WhatsApp”) — pune `quote_number` și/sau `client_name` din mesaj sau din MEMORIE!
@@ -1846,6 +1882,25 @@ def _extract_discount_pct_from_text(text: Optional[str]) -> Optional[float]:
                 return v
         except Exception:
             pass
+    return None
+
+
+def _extract_vat_rate_from_text(text: Optional[str]) -> Optional[float]:
+    """Deterministic extractor for Belgian VAT rate overrides (0 / 6 / 21) from RO/FR/NL/EN text/speech."""
+    if not text:
+        return None
+    s_norm = _norm_cmd(text)
+    if re.search(
+        r"\b(fara\s+tva|nu\s+aplic[aă]?\s+(?:tva|tva-?ul)|scoate\s+(?:tva|tva-?ul)|"
+        r"elimin[aă]?\s+(?:tva|tva-?ul)|sans\s+tva|zonder\s+btw|no\s+vat|"
+        r"tva\s*(?:de\s+|la\s+)?0\s*%?|0\s*%?\s*tva|btw\s*0\s*%?|autolichidare|autoliquidation)\b",
+        s_norm,
+    ):
+        return 0.0
+    if re.search(r"\b(?:tva|btw|vat)\s*(?:de\s+|la\s+)?6\s*%?\b|\b6\s*%?\s*(?:tva|btw|vat)\b", s_norm):
+        return 6.0
+    if re.search(r"\b(?:tva|btw|vat)\s*(?:de\s+|la\s+)?21\s*%?\b|\b21\s*%?\s*(?:tva|btw|vat)\b", s_norm):
+        return 21.0
     return None
 
 
@@ -2108,7 +2163,13 @@ def compute_draft_pricing_and_volumes(
 
     c_type = payload_dict["client_type"]
     w_type = payload_dict["work_type"]
-    if pricing:
+    explicit_vat = draft_data.get("vat_rate")
+    if explicit_vat is not None and explicit_vat != "":
+        try:
+            vat_rate = max(0.0, min(30.0, float(explicit_vat)))
+        except Exception:
+            vat_rate = 0.0 if c_type in ("juridica", "pj") else (6.0 if w_type == "repair" else 21.0)
+    elif pricing:
         if c_type in ("juridica", "pj"):
             vat_rate = float(pricing.vat_legal_entity if pricing.vat_legal_entity is not None else 0)
         else:
@@ -2200,8 +2261,8 @@ def compute_draft_pricing_and_volumes(
         "fiber_threshold": fiber_thresh,
         "truck_cost": truck_cost,
         "distance_km": distance_km,
-        "useVat": True,
-        "vat_type": vat_rate,
+        "useVat": bool(vat_rate > 0),
+        "vat_type": int(vat_rate) if float(vat_rate).is_integer() else float(vat_rate),
         "vat_legal_entity": pricing.vat_legal_entity if pricing else 0,
         "vat_physical_new": pricing.vat_physical_new if pricing else 21,
         "vat_physical_repair": pricing.vat_physical_repair if pricing else 6,
@@ -2572,7 +2633,10 @@ def _get_latest_active_draft(db: Session, group_id: str) -> Optional[dict]:
             "FROM saas_app.voice_quote_drafts "
             "WHERE group_id = :gid AND status NOT IN ('chat_memory', 'recent_location') "
             "  AND updated_at >= NOW() - INTERVAL '4 hours' "
-            "ORDER BY updated_at DESC LIMIT 6"
+            "ORDER BY updated_at DESC, "
+            "  CASE WHEN status IN ('pending_confirm', 'pending_modify', 'pending_send', 'pending_outreach', 'pending_batch_confirm') THEN 0 ELSE 1 END ASC, "
+            "  created_at DESC "
+            "LIMIT 6"
         ),
         {"gid": group_id},
     ).fetchall()
@@ -2657,6 +2721,7 @@ async def _apply_work_order_modification(
     new_team_id = mdata.get("new_team_id") or None
     new_team_name = mdata.get("new_team_name") or None
     new_client_req = (mdata.get("new_client_name") or "").strip() or None
+    new_vat_rate = mdata.get("vat_rate")
     has_disc_change = bool(mdata.get("has_disc_change"))
     ext_disc_pct = mdata.get("ext_disc_pct")
     ext_pur_disc = mdata.get("ext_pur_disc")
@@ -2722,7 +2787,14 @@ async def _apply_work_order_modification(
     if new_client_req:
         old_cl_name = wo_found.client_name or "Client"
         old_cl_phone = (wo_found.client_phone or "").strip()
-        matched_nc, _ = match_existing_client(db, org_id, {"client_name": new_client_req})
+        old_cl_lang = wo_found.client_language or "fr"
+        excl_ids = {str(wo_found.client_id)} if wo_found.client_id else set()
+        matched_nc, _ = match_existing_client(
+            db, org_id, {"client_name": new_client_req},
+            exclude_client_ids=excl_ids, strict_only=True,
+        )
+        if matched_nc and _norm_cmd(matched_nc.name) == _norm_cmd(old_cl_name) and _norm_cmd(new_client_req) != _norm_cmd(old_cl_name):
+            matched_nc = None
         if matched_nc:
             wo_found.client_id = matched_nc.id
             wo_found.client_name = matched_nc.name
@@ -2737,8 +2809,32 @@ async def _apply_work_order_modification(
                 if old_cl_phone not in cur_notes:
                     wo_found.notes = f"{cur_notes}\nContact șantier: {old_cl_phone}".strip()
         else:
-            wo_found.client_id = None
-            wo_found.client_name = new_client_req
+            clean_new_name = re.sub(r"\s+", " ", new_client_req.strip())
+            exact_other = (
+                db.query(Client)
+                .filter(
+                    Client.organization_id == org_id,
+                    func.lower(func.trim(Client.name)) == clean_new_name.lower(),
+                )
+                .first()
+            )
+            if exact_other and str(exact_other.id) not in excl_ids:
+                matched_nc = exact_other
+                wo_found.client_id = exact_other.id
+                wo_found.client_name = exact_other.name
+            else:
+                new_cl = Client(
+                    organization_id=org_id,
+                    name=clean_new_name,
+                    client_type=getattr(wo_found, "client_type", None) or "fizica",
+                    preferred_language=old_cl_lang,
+                )
+                db.add(new_cl)
+                db.flush()
+                matched_nc = new_cl
+                wo_found.client_id = new_cl.id
+                wo_found.client_name = new_cl.name
+                wo_found.client_language = old_cl_lang
 
         # Re-sync prices snapshot to the new client's tariff (Single Source of Truth)
         try:
@@ -2855,6 +2951,45 @@ async def _apply_work_order_modification(
                 f"*{disc_summary_data['total_gross']:,.2f} € TTC* (TVA {disc_summary_data['vat_percent']:g}%)"
             )
 
+    # 1a) Apply VAT rate override (e.g. 0% / "fără TVA", 6%, 21%)
+    if new_vat_rate is not None and new_vat_rate != "":
+        try:
+            v_num = max(0.0, min(30.0, float(new_vat_rate)))
+            v_clean = int(v_num) if v_num.is_integer() else v_num
+            p_v = dict(wo_found.prices or {}) if isinstance(wo_found.prices, dict) else {}
+            p_v["vat_type"] = v_clean
+            p_v["useVat"] = bool(v_num > 0)
+            p_v["quote_unsent_changes"] = True
+            wo_found.prices = p_v
+            flag_modified(wo_found, "prices")
+            if isinstance(wo_found.proforma_data, dict):
+                pf_v = dict(wo_found.proforma_data)
+                pf_v["vatRate"] = v_clean
+                wo_found.proforma_data = pf_v
+                flag_modified(wo_found, "proforma_data")
+            cl_vat = db.query(Client).filter(Client.id == wo_found.client_id).first() if wo_found.client_id else None
+            from app.services.pdf_generator import _compute_pdf_data
+            vat_pdf_data = _compute_pdf_data(wo_found, cl_vat, is_invoice=False)
+            v_lbl = f"{v_clean}% (fără TVA)" if v_num == 0 else f"{v_clean}%"
+            if vat_pdf_data:
+                wo_found.estimated_price = f"{float(vat_pdf_data.get('total_net') or 0):.2f}"
+                if isinstance(wo_found.proforma_data, dict):
+                    pf_vs = dict(wo_found.proforma_data)
+                    pf_vs["vatRate"] = v_clean
+                    pf_vs["net"] = round(float(vat_pdf_data.get("total_net") or 0), 2)
+                    pf_vs["vatAmount"] = round(float(vat_pdf_data.get("total_vat") or 0), 2)
+                    pf_vs["totalGross"] = round(float(vat_pdf_data.get("total_gross") or 0), 2)
+                    wo_found.proforma_data = pf_vs
+                    flag_modified(wo_found, "proforma_data")
+                changes.append(
+                    f"🧾 TVA actualizat: *{v_lbl}* · Total: *{vat_pdf_data['total_net']:,.2f} € HT* · "
+                    f"*{vat_pdf_data['total_gross']:,.2f} € TTC*"
+                )
+            else:
+                changes.append(f"🧾 TVA actualizat: *{v_lbl}*")
+        except Exception as vat_e:
+            logger.error(f"[VoiceQuote] VAT update failed for {wo_found.id}: {vat_e}")
+
     # 1b) Apply Address / GPS update
     if new_address:
         wo_found.site_address = new_address
@@ -2960,7 +3095,7 @@ async def _apply_work_order_modification(
                 sqlt(
                     "INSERT INTO saas_app.voice_quote_drafts "
                     "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, created_at, updated_at) "
-                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_send', CAST(:ed AS jsonb), :woid, NOW(), NOW())"
+                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_send', CAST(:ed AS jsonb), :woid, clock_timestamp(), clock_timestamp())"
                 ),
                 {
                     "id": ps_id,
@@ -2980,11 +3115,11 @@ async def _apply_work_order_modification(
                 + f" — Confirmi să-l trimit clientului pe *{ch_lbl}*? Răspunde *DA* sau *ANULEAZĂ*."
             )
 
-    header_where = "direct în deviz" if ((has_disc_change or new_address) and not new_date and not new_tm) else "direct în Planning"
+    header_where = "direct în Planning" if (new_date or new_tm or new_time) else "direct în deviz"
     done_mod_msg = (
         f"Gata, {admin_name}! ✅ Am actualizat *{wo_found.quote_number or ''} ({wo_found.client_name})* {header_where}:\n"
         + "\n".join(changes)
-        + f"\n🔗 https://davidechape.pontaj.app/admin/work-orders/{wo_found.id}"
+        + f"\n🔗 {_short_admin_wo_url(wo_found.id)}"
         + notify_footer
     )
 
@@ -2996,7 +3131,7 @@ async def _apply_work_order_modification(
             pdf_new_p = await generate_quote_pdf(wo_found, cl_not)
             if pdf_new_p and os.path.exists(pdf_new_p):
                 qno_m = wo_found.quote_number or "Devis"
-                sent_with_pdf = bool(send_whatsapp_group_document(group_id, pdf_new_p, f"Devis_{qno_m}.pdf", done_mod_msg))
+                sent_with_pdf = bool(send_whatsapp_group_document(group_id, pdf_new_p, f"{qno_m}.pdf", done_mod_msg))
         except Exception as pdf_me:
             logger.error(f"[VoiceQuote] Updated PDF after modify_existing_order failed: {pdf_me}")
     if not sent_with_pdf:
@@ -3197,7 +3332,7 @@ async def handle_voice_quote_group_message(
                     sqlt(
                         "INSERT INTO saas_app.voice_quote_drafts "
                         "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, created_at, updated_at) "
-                        "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_modify', CAST(:ed AS jsonb), :woid, NOW(), NOW())"
+                        "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_modify', CAST(:ed AS jsonb), :woid, clock_timestamp(), clock_timestamp())"
                     ),
                     {
                         "id": pm_id,
@@ -3468,6 +3603,14 @@ async def handle_voice_quote_group_message(
                     extracted["discount_pct"] = fb_disc
 
         has_any_discount_req = (ext_disc_pct is not None or ext_pur_disc is not None or ext_eps_disc is not None)
+        ext_vat_rate = _safe_opt_pct(extracted.get("vat_rate"))
+        if ext_vat_rate is not None and ext_vat_rate > 30.0:
+            ext_vat_rate = None
+        if ext_vat_rate is None:
+            fb_vat = _extract_vat_rate_from_text(user_utterance)
+            if fb_vat is not None:
+                ext_vat_rate = fb_vat
+                extracted["vat_rate"] = fb_vat
         if re.search(r"\bpdf\b", user_utterance, flags=re.IGNORECASE):
             extracted["return_pdf"] = True
 
@@ -3623,7 +3766,7 @@ async def handle_voice_quote_group_message(
                 sqlt(
                     "INSERT INTO saas_app.voice_quote_drafts "
                     "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, created_at, updated_at) "
-                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_outreach', CAST(:ed AS jsonb), NOW(), NOW())"
+                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_outreach', CAST(:ed AS jsonb), clock_timestamp(), clock_timestamp())"
                 ),
                 {
                     "id": po_id,
@@ -3977,7 +4120,7 @@ async def handle_voice_quote_group_message(
                     dup_lines = [f"🚫 *ATENȚIE — TOATE CELE {len(duplicate_entries)} LUCRĂRI DEJA EXISTĂ!*", "", "Nu am creat niciun duplicat:"]
                     for di_idx, (_, dup_d) in enumerate(duplicate_entries, 1):
                         dup_lines.append(f"{di_idx}. {format_duplicate_wo_line(dup_d)}")
-                        dup_lines.append(f"   🔗 https://davidechape.pontaj.app/admin/work-orders/{dup_d['work_order_id']}")
+                        dup_lines.append(f"   🔗 {_short_admin_wo_url(dup_d['work_order_id'])}")
                     dup_lines.extend(["", "Dacă vrei să modifici echipa sau data, folosește direct cardurile lucrărilor de mai jos."])
                     dup_all_msg = "\n".join(dup_lines)
                     send_whatsapp_group_text(group_id, dup_all_msg)
@@ -4019,7 +4162,7 @@ async def handle_voice_quote_group_message(
                         sqlt(
                             "INSERT INTO saas_app.voice_quote_drafts "
                             "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, created_at, updated_at) "
-                            "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_batch_confirm', CAST(:ed AS jsonb), NOW(), NOW())"
+                            "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_batch_confirm', CAST(:ed AS jsonb), clock_timestamp(), clock_timestamp())"
                         ),
                         {
                             "id": batch_id,
@@ -4176,8 +4319,8 @@ async def handle_voice_quote_group_message(
                 pdf_p = await generate_quote_pdf(wo_found, cl_found)
                 if pdf_p and os.path.exists(pdf_p):
                     qno = wo_found.quote_number or "Devis"
-                    pdf_cap = f"Sigur, {admin_name}! Uite PDF-ul oficial pentru *{qno}* ({wo_found.client_name or 'Client'}).\n🔗 https://davidechape.pontaj.app/admin/work-orders/{wo_found.id}"
-                    sent_ok = send_whatsapp_group_document(group_id, pdf_p, f"Devis_{qno}.pdf", pdf_cap)
+                    pdf_cap = f"Sigur, {admin_name}! Uite PDF-ul oficial pentru *{qno}* ({wo_found.client_name or 'Client'}).\n🔗 {_short_admin_wo_url(wo_found.id)}"
+                    sent_ok = send_whatsapp_group_document(group_id, pdf_p, f"{qno}.pdf", pdf_cap)
                     if sent_ok:
                         _save_chat_memory(db, org_id, group_id, extracted.get("transcript") or body, pdf_cap, wo=wo_found)
                         return {"status": "sent_existing_pdf", "work_order_id": wo_found.id}
@@ -4190,18 +4333,34 @@ async def handle_voice_quote_group_message(
             explicit_qref = extracted.get("quote_number") or _extract_dev_ref_from_text(user_utterance)
             req_client = (extracted.get("client_name") or "").strip() or None
             new_client_req = (extracted.get("new_client_name") or "").strip() or None
+            if (
+                not new_client_req
+                and req_client
+                and chat_memory.get("last_wo_id")
+                and _norm_cmd(req_client) != _norm_cmd(str(chat_memory.get("last_client_name") or ""))
+                and re.search(r"\bmodific[aă]\b.*\b(?:pe\s+nume(?:le)?|in\s+nume(?:le)?|client(?:ul)?)\b", _norm_cmd(user_utterance))
+            ):
+                existing_req_wo = db.query(WorkOrder.id).filter(
+                    WorkOrder.organization_id == org_id,
+                    WorkOrder.status.notin_(["cancelled", "deleted"]),
+                    func.lower(func.trim(WorkOrder.client_name)) == req_client.lower(),
+                ).first()
+                if not existing_req_wo:
+                    new_client_req = req_client
+                    req_client = None
             src_date_str = extracted.get("source_date") or None
             new_date = extracted.get("approximate_date") or extracted.get("check_date")
             new_time = extracted.get("start_time")
             new_tm = match_team_by_name(db, org_id, extracted.get("team_name")) if extracted.get("team_name") else None
             has_disc_change = (ext_disc_pct is not None or ext_pur_disc is not None or ext_eps_disc is not None)
+            has_vat_change = (ext_vat_rate is not None)
 
-            # Avoid overwriting start_date with the same checked date when only team/time/discount/client was requested
+            # Avoid overwriting start_date with the same checked date when only team/time/discount/client/VAT was requested
             if (
                 not extracted.get("approximate_date")
                 and new_date
                 and chat_memory.get("last_checked_date") == new_date
-                and (new_tm or new_time or has_disc_change or new_client_req)
+                and (new_tm or new_time or has_disc_change or has_vat_change or new_client_req)
             ):
                 new_date = None
             # When changing client on a specific day ("lucrarea de luni 4 ianuarie, pune Isoflex ca client"), treat the date as source_date!
@@ -4210,7 +4369,7 @@ async def handle_voice_quote_group_message(
                 new_date = None
 
             pending_mod_snapshot = None
-            if new_date or new_tm or new_time or has_disc_change or new_client_req:
+            if new_date or new_tm or new_time or has_disc_change or has_vat_change or new_client_req:
                 pending_mod_snapshot = {
                     "approximate_date": new_date,
                     "start_time": new_time,
@@ -4219,6 +4378,7 @@ async def handle_voice_quote_group_message(
                     "discount_pct": ext_disc_pct,
                     "pur_discount_pct": ext_pur_disc,
                     "eps_discount_pct": ext_eps_disc,
+                    "vat_rate": ext_vat_rate,
                     "notify_client": bool(extracted.get("notify_client")),
                     "notify_channels": extracted.get("notify_channels"),
                 }
@@ -4340,8 +4500,8 @@ async def handle_voice_quote_group_message(
                 )
                 db.commit()
 
-            if not new_date and not new_tm and not new_time and not has_disc_change and not new_client_req:
-                send_whatsapp_group_text(group_id, f"{admin_name}, spune-mi ce vrei să modificăm la *{wo_found.quote_number or wo_found.client_name}* (ex: *schimbă clientul în Isoflex*, *discount 20%*, *mută pe 5 ianuarie* sau *echipa Badea*).")
+            if not new_date and not new_tm and not new_time and not has_disc_change and not has_vat_change and not new_client_req:
+                send_whatsapp_group_text(group_id, f"{admin_name}, spune-mi ce vrei să modificăm la *{wo_found.quote_number or wo_found.client_name}* (ex: *schimbă clientul în Isoflex*, *fără TVA*, *discount 20%*, *mută pe 5 ianuarie* sau *echipa Badea*).")
                 return {"status": "modify_missing_fields"}
 
             if new_date and re.match(r"^\d{4}-\d{2}-\d{2}$", str(new_date)):
@@ -4373,6 +4533,7 @@ async def handle_voice_quote_group_message(
                 "ext_pur_disc": ext_pur_disc,
                 "ext_eps_disc": ext_eps_disc,
                 "only_chape_explicit": only_chape_explicit,
+                "vat_rate": ext_vat_rate,
                 "return_pdf": bool(extracted.get("return_pdf")),
                 "notify_client": bool(extracted.get("notify_client")),
                 "notify_channels": extracted.get("notify_channels"),
@@ -4382,6 +4543,7 @@ async def handle_voice_quote_group_message(
             is_explicit_ui_card_cmd = (
                 audio_bytes is None
                 and not has_disc_change
+                and not has_vat_change
                 and not new_client_req
                 and not extracted.get("notify_client")
                 and bool(re.match(
@@ -4400,9 +4562,24 @@ async def handle_voice_quote_group_message(
             # ALL voice notes, WhatsApp commands, and free-text AI requests MUST ask confirmation first!
             preview_changes = []
             if new_client_req:
-                matched_nc_p, _ = match_existing_client(db, org_id, {"client_name": new_client_req})
+                excl_p = {str(wo_found.client_id)} if wo_found.client_id else set()
+                matched_nc_p, _ = match_existing_client(
+                    db, org_id, {"client_name": new_client_req},
+                    exclude_client_ids=excl_p, strict_only=True,
+                )
+                if matched_nc_p and _norm_cmd(matched_nc_p.name) == _norm_cmd(wo_found.client_name or "") and _norm_cmd(new_client_req) != _norm_cmd(wo_found.client_name or ""):
+                    matched_nc_p = None
                 nc_lbl = matched_nc_p.name if matched_nc_p else new_client_req
                 preview_changes.append(f"👤 Client: *{wo_found.client_name or 'Client'}* → *{nc_lbl}*")
+            if has_vat_change:
+                cur_prices_p = wo_found.prices if isinstance(wo_found.prices, dict) else {}
+                old_vat_p = cur_prices_p.get("vat_type")
+                if old_vat_p in (None, ""):
+                    old_vat_lbl = "standard"
+                else:
+                    old_vat_lbl = f"{float(old_vat_p):g}%"
+                new_vat_lbl = f"{ext_vat_rate:g}% (fără TVA)" if ext_vat_rate == 0 else f"{ext_vat_rate:g}%"
+                preview_changes.append(f"🧾 TVA: *{old_vat_lbl}* → *{new_vat_lbl}*")
             if has_disc_change:
                 disc_parts = []
                 if ext_disc_pct is not None:
@@ -4434,7 +4611,7 @@ async def handle_voice_quote_group_message(
                 sqlt(
                     "INSERT INTO saas_app.voice_quote_drafts "
                     "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, created_at, updated_at) "
-                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_modify', CAST(:ed AS jsonb), :woid, NOW(), NOW())"
+                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_modify', CAST(:ed AS jsonb), :woid, clock_timestamp(), clock_timestamp())"
                 ),
                 {
                     "id": pm_id,
@@ -4689,9 +4866,15 @@ async def handle_voice_quote_group_message(
             if c_lang_i not in ("fr", "nl", "en", "ro"):
                 c_lang_i = "fr"
             if not mc:
+                clean_ci = re.sub(r"\s+", " ", c_name_i.strip())
+                mc = db.query(Client).filter(
+                    Client.organization_id == org_id,
+                    func.lower(func.trim(Client.name)) == clean_ci.lower(),
+                ).first()
+            if not mc:
                 mc = Client(
                     organization_id=org_id,
-                    name=c_name_i,
+                    name=re.sub(r"\s+", " ", c_name_i.strip()),
                     email=c_email_i,
                     phone=c_phone_i,
                     client_type=c_type_i,
@@ -4820,7 +5003,7 @@ async def handle_voice_quote_group_message(
                     WorkOrder.organization_id == org_id,
                 ).first()
                 if wo_ex:
-                    admin_url_ex = f"https://davidechape.pontaj.app/admin/work-orders/{wo_ex.id}"
+                    admin_url_ex = _short_admin_wo_url(wo_ex.id)
                     msg_ex = (
                         f"✅ *{wo_ex.quote_number or ''}* ({wo_ex.client_name}) este deja salvat — nu l-am modificat automat.\n"
                         f"Folosește cardul lucrării de mai sus pentru a schimba echipa sau data.\n"
@@ -4870,7 +5053,7 @@ async def handle_voice_quote_group_message(
                 f"• *Deviz existent:* *{dup_now_single['quote_number']}* — {dup_now_single['client_name']}\n"
                 f"• *Status:* *{dup_now_single['where_lbl']}* pe *{dup_now_single['date_display']}*{hr_part}{tm_part}\n"
                 f"• *Detalii:* {dup_now_single['m2']:g} m² · {dup_now_single['address']}\n"
-                f"🔗 https://davidechape.pontaj.app/admin/work-orders/{dup_now_single['work_order_id']}\n\n"
+                f"🔗 {_short_admin_wo_url(dup_now_single['work_order_id'])}\n\n"
                 f"Dacă vrei să îi schimbi echipa sau data, folosește direct cardul lucrării de mai jos."
             )
             send_whatsapp_group_text(group_id, dup_s_msg)
@@ -4913,9 +5096,18 @@ async def handle_voice_quote_group_message(
 
         was_new_client = not bool(matched_client)
         if not matched_client:
+            clean_cn = re.sub(r"\s+", " ", c_name.strip())
+            exact_existing = db.query(Client).filter(
+                Client.organization_id == org_id,
+                func.lower(func.trim(Client.name)) == clean_cn.lower(),
+            ).first()
+            if exact_existing:
+                matched_client = exact_existing
+                was_new_client = False
+        if not matched_client:
             matched_client = Client(
                 organization_id=org_id,
-                name=c_name,
+                name=re.sub(r"\s+", " ", c_name.strip()),
                 email=c_email,
                 phone=c_phone,
                 client_type=c_type,
@@ -5010,7 +5202,7 @@ async def handle_voice_quote_group_message(
             except Exception:
                 pass
 
-        admin_url = f"https://davidechape.pontaj.app/admin/work-orders/{wo.id}"
+        admin_url = _short_admin_wo_url(wo.id)
         if is_scheduled_order:
             plan_line = f"📅 *Direct în Planning + Lista Devize:* {parsed_start_date.strftime('%d.%m.%Y')} ({wo.start_time})"
             if matched_team:
@@ -5034,8 +5226,21 @@ async def handle_voice_quote_group_message(
                 f"🔗 {admin_url}\n\n"
                 f"Dacă vrei PDF-ul sau să-l trimiți clientului, folosește butoanele de mai jos sau scrie *PDF* / *TRIMITE*."
             )
-        # Never attach/send PDF automatically unless explicitly requested
-        send_whatsapp_group_text(group_id, caption)
+        # Attach official PDF ONLY when explicitly requested during creation (return_pdf=True)
+        sent_with_pdf_create = False
+        if ddata.get("return_pdf"):
+            try:
+                from app.services.pdf_generator import generate_quote_pdf
+                pdf_create_p = await generate_quote_pdf(wo, matched_client)
+                if pdf_create_p and os.path.exists(pdf_create_p):
+                    qno_c = wo.quote_number or "Devis"
+                    sent_with_pdf_create = bool(
+                        send_whatsapp_group_document(group_id, pdf_create_p, f"{qno_c}.pdf", caption)
+                    )
+            except Exception as pdf_ce:
+                logger.error(f"[VoiceQuote] PDF on accept failed for {wo.id}: {pdf_ce}")
+        if not sent_with_pdf_create:
+            send_whatsapp_group_text(group_id, caption)
         # Send 1-tap Contact Card (vCard) back to the group for BRAND-NEW clients so Iulian can save them into iPhone/Android Contacts in 1 tap!
         if was_new_client and matched_client and matched_client.phone:
             send_whatsapp_group_vcard(
@@ -5123,7 +5328,7 @@ async def handle_voice_quote_group_message(
                 sqlt(
                     "INSERT INTO saas_app.voice_quote_drafts "
                     "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, created_at, updated_at) "
-                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_send', CAST(:ed AS jsonb), :woid, NOW(), NOW())"
+                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_send', CAST(:ed AS jsonb), :woid, clock_timestamp(), clock_timestamp())"
                 ),
                 {
                     "id": ps_id,
@@ -5274,7 +5479,7 @@ async def handle_voice_quote_group_message(
                 sqlt(
                     "INSERT INTO saas_app.voice_quote_drafts "
                     "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, work_order_id, created_at, updated_at) "
-                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_modify', CAST(:ed AS jsonb), :woid, NOW(), NOW())"
+                    "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_modify', CAST(:ed AS jsonb), :woid, clock_timestamp(), clock_timestamp())"
                 ),
                 {
                     "id": pm_id,
@@ -5329,9 +5534,12 @@ async def handle_voice_quote_group_message(
         "client_name", "client_type", "client_company_vat", "client_phone", "client_email",
         "client_language", "work_type", "site_address", "approximate_date", "surfaces",
         "isolations", "notes", "transcript", "discount_pct", "pur_discount_pct", "eps_discount_pct",
+        "vat_rate", "return_pdf",
     ):
         val = extracted.get(k)
         if val is not None and val != "" and val != []:
+            if k == "return_pdf" and val is False and merged.get("return_pdf") is True:
+                continue
             merged[k] = val
 
     # Preserve force_new_client=True when follow-up voice note adds surfaces without changing client;
@@ -5423,7 +5631,7 @@ async def handle_voice_quote_group_message(
                 f"• *Deviz existent:* *{dup_prev['quote_number']}* — {dup_prev['client_name']}\n"
                 f"• *Status:* *{dup_prev['where_lbl']}* pe *{dup_prev['date_display']}*{hr_part}{tm_part}\n"
                 f"• *Detalii:* {dup_prev['m2']:g} m² · {dup_prev['address']}\n"
-                f"🔗 https://davidechape.pontaj.app/admin/work-orders/{dup_prev['work_order_id']}\n\n"
+                f"🔗 {_short_admin_wo_url(dup_prev['work_order_id'])}\n\n"
                 f"Dacă vrei să îi schimbi echipa sau data, folosește direct cardul lucrării de mai jos."
             )
             send_whatsapp_group_text(group_id, dup_p_msg)
@@ -5450,8 +5658,8 @@ async def handle_voice_quote_group_message(
         db.execute(
             sqlt(
                 "INSERT INTO saas_app.voice_quote_drafts "
-                "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data) "
-                "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_confirm', CAST(:ed AS jsonb))"
+                "(id, organization_id, group_id, sender_phone, sender_name, status, extracted_data, created_at, updated_at) "
+                "VALUES (:id, :oid, :gid, :sp, :sn, 'pending_confirm', CAST(:ed AS jsonb), clock_timestamp(), clock_timestamp())"
             ),
             {
                 "id": draft_id,

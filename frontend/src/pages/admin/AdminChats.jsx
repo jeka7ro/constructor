@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { createPortal } from 'react-dom'
 import {
-    MessageSquare, Send, Trash2, Search, ArrowLeft, CheckCircle2, XCircle, Clock, FileText, ClipboardList, EyeOff, Edit2, Eye, Mail, Smile, Globe, X, Paperclip, Download, Check, CheckCheck, Sparkles, Mic, Square, Loader2
+    MessageSquare, Send, Trash2, Search, ArrowLeft, CheckCircle2, XCircle, Clock, FileText, ClipboardList, EyeOff, Edit2, Eye, Mail, Smile, Globe, X, Paperclip, Download, Check, CheckCheck, Sparkles, Mic, Square, Loader2, AlertTriangle
 } from 'lucide-react'
 import api from '../../lib/api'
 import { useUIStore } from '../../store/uiStore'
@@ -396,18 +396,42 @@ export default function AdminChats() {
         setVoiceSec(0)
     }
 
-    const handleSendAiApprovedReply = async (replyClientText) => {
+    const handleSendAiApprovedReply = async (replyClientText, replyRoText = '') => {
         const cleanMsg = String(replyClientText || '').trim()
-        if (!cleanMsg || !activeWoId || isSending) return
+        if (!cleanMsg || !activeWoId || isSending || isUploading) return
+        const cleanRo = String(replyRoText || '').trim()
+        let uploadedAttachments = []
+        if (selectedFiles.length > 0) {
+            setIsUploading(true)
+            try {
+                for (const file of selectedFiles) {
+                    const formData = new FormData()
+                    formData.append('file', file)
+                    const upRes = await api.post(`/admin/work-orders/${activeWoId}/chat-attachment`, formData, {
+                        headers: { 'Content-Type': 'multipart/form-data' }
+                    })
+                    uploadedAttachments.push(upRes.data)
+                }
+            } catch (err) {
+                console.error("Upload error", err.response?.data || err)
+                showToast(t('common.error_file_upload', "Erreur lors du chargement des fichiers."), "error")
+                setIsUploading(false)
+                return
+            }
+            setIsUploading(false)
+        }
         setIsSending(true)
         try {
             const res = await api.post(`/admin/work-orders/${activeWoId}/messages`, {
                 message: cleanMsg,
                 target_lang: 'none',
-                attachments: [],
+                translations: cleanRo ? { ro: cleanRo } : undefined,
+                attachments: uploadedAttachments,
             })
             setMessages(prev => [...prev, res.data])
             setAiDraftResult(null)
+            setChatMessage('')
+            setSelectedFiles([])
             setChats(prev => prev.map(c =>
                 c.work_order_id === activeWoId
                     ? { ...c, last_message: cleanMsg, last_message_time: new Date().toISOString() }
@@ -459,6 +483,12 @@ export default function AdminChats() {
 
         if (activeWo.is_chat_closed) {
             showToast(t('admin.chat_is_closed_cannot_send', 'Cette conversation est fermée. Vous ne pouvez plus envoyer de messages.'), "error")
+            return
+        }
+
+        // Mandatory translation preview: NEVER send blind translated text without admin verifying it first!
+        if (chatMessage.trim() && targetLang !== 'none') {
+            await handleRequestAiDraft({ instruction: chatMessage })
             return
         }
 
@@ -1148,9 +1178,13 @@ export default function AdminChats() {
                                                         <span>
                                                             {aiDraftLoading
                                                                 ? t('chat.ai_drafting', 'Préparation de la réponse IA...')
-                                                                : t('chat.ai_draft_title', 'Proposition IA ({{lang}})', {
-                                                                      lang: String(aiDraftResult?.target_lang || targetLang || 'fr').toUpperCase(),
-                                                                  })}
+                                                                : aiDraftResult?.reply_client
+                                                                  ? t('chat.preview_translate_header', 'Aperçu de la traduction ({{lang}})', {
+                                                                        lang: String(aiDraftResult?.target_lang || targetLang || 'fr').toUpperCase(),
+                                                                    })
+                                                                  : t('chat.ai_draft_title', 'Proposition IA ({{lang}})', {
+                                                                        lang: String(aiDraftResult?.target_lang || targetLang || 'fr').toUpperCase(),
+                                                                    })}
                                                         </span>
                                                     </div>
                                                     {!aiDraftLoading && (
@@ -1163,6 +1197,13 @@ export default function AdminChats() {
                                                         </button>
                                                     )}
                                                 </div>
+
+                                                {!aiDraftLoading && aiDraftResult?.tech_note_ro && (
+                                                    <div className="flex items-start gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/12 border border-amber-500/35 text-amber-900 dark:text-amber-200 text-[12px] font-semibold leading-snug">
+                                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                                                        <span>{aiDraftResult.tech_note_ro}</span>
+                                                    </div>
+                                                )}
 
                                                 {aiDraftLoading ? (
                                                     <div className="flex items-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-400 py-1">
@@ -1190,7 +1231,7 @@ export default function AdminChats() {
                                                             <button
                                                                 type="button"
                                                                 disabled={isSending}
-                                                                onClick={() => handleSendAiApprovedReply(aiDraftResult.reply_client)}
+                                                                onClick={() => handleSendAiApprovedReply(aiDraftResult.reply_client, aiDraftResult.reply_ro)}
                                                                 className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] hover:opacity-90 inline-flex items-center gap-1.5 cursor-pointer touch-manipulation"
                                                             >
                                                                 <Send className="w-3.5 h-3.5" />
@@ -1233,7 +1274,7 @@ export default function AdminChats() {
                                                                     <button
                                                                         type="button"
                                                                         disabled={isSending}
-                                                                        onClick={() => handleSendAiApprovedReply(sg.reply_client)}
+                                                                        onClick={() => handleSendAiApprovedReply(sg.reply_client, sg.reply_ro)}
                                                                         className="h-9 px-3 rounded-xl text-[12.5px] font-bold bg-[color:var(--tenant-accent)] text-[color:var(--tenant-accent-fg)] hover:opacity-90 inline-flex items-center gap-1.5 cursor-pointer touch-manipulation"
                                                                     >
                                                                         <Send className="w-3.5 h-3.5" />
@@ -1389,14 +1430,30 @@ export default function AdminChats() {
 
                                             <button
                                                 type="submit"
-                                                aria-label={t('common.send', 'Envoyer')}
-                                                disabled={(!chatMessage.trim() && selectedFiles.length === 0) || isSending || isUploading}
-                                                className="w-9 h-9 md:w-auto md:h-10 px-0 md:px-4 bg-[color:var(--tenant-accent)] hover:bg-[color:var(--tenant-accent-hover)] disabled:opacity-45 text-[color:var(--tenant-accent-fg)] rounded-[12px] flex items-center justify-center transition-all shadow-xs cursor-pointer shrink-0"
+                                                aria-label={
+                                                    chatMessage.trim() && targetLang !== 'none'
+                                                        ? t('chat.preview_translate_btn', 'Aperçu {{lang}}', { lang: targetLang.toUpperCase() })
+                                                        : t('common.send', 'Envoyer')
+                                                }
+                                                title={
+                                                    chatMessage.trim() && targetLang !== 'none'
+                                                        ? t('chat.preview_translate_title', 'Prévisualiser la traduction avant l’envoi')
+                                                        : t('common.send', 'Envoyer')
+                                                }
+                                                disabled={(!chatMessage.trim() && selectedFiles.length === 0) || isSending || isUploading || aiDraftLoading}
+                                                className="h-9 md:h-10 min-w-[36px] px-2.5 md:px-4 bg-[color:var(--tenant-accent)] hover:bg-[color:var(--tenant-accent-hover)] disabled:opacity-45 text-[color:var(--tenant-accent-fg)] rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[12.5px] font-bold transition-all shadow-xs cursor-pointer shrink-0 whitespace-nowrap"
                                             >
-                                                {isSending || isUploading ? (
+                                                {isSending || isUploading || aiDraftLoading ? (
                                                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                                                ) : chatMessage.trim() && targetLang !== 'none' ? (
+                                                    <>
+                                                        <Eye className="w-4 h-4 shrink-0" />
+                                                        <span className="hidden md:inline">
+                                                            {t('chat.preview_translate_btn', 'Aperçu {{lang}}', { lang: targetLang.toUpperCase() })}
+                                                        </span>
+                                                    </>
                                                 ) : (
-                                                    <Send className="w-4 h-4" />
+                                                    <Send className="w-4 h-4 shrink-0" />
                                                 )}
                                             </button>
                                         </div>

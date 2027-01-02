@@ -371,8 +371,9 @@ function RichAssistantText({ text, onOpenInternal, openQuoteLabel }) {
                 )
             } else if (tok.startsWith('http')) {
                 const woMatch = tok.match(/\/admin\/work-orders\/([0-9a-fA-F-]{36})/)
-                if (woMatch) {
-                    const internalPath = `/admin/work-orders/${woMatch[1]}`
+                const woShortMatch = tok.match(/\/w\/([0-9a-fA-F]{6,12})\b/)
+                if (woMatch || woShortMatch) {
+                    const internalPath = woMatch ? `/admin/work-orders/${woMatch[1]}` : `/w/${woShortMatch[1]}`
                     parts.push(
                         <button
                             key={`${lineIdx}-${keyIdx++}`}

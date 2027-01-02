@@ -1,7 +1,9 @@
 import logging
+import os
 import requests
 import re
 import threading
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -92,10 +94,81 @@ def detect_source_lang(text: str, target_lang: str = None) -> str:
         return 'fr'
     return 'ro'
 
+_LANG_FULL_NAMES = {
+    "ro": "Romanian",
+    "fr": "Belgian French",
+    "nl": "Belgian Dutch (Flemish)",
+    "en": "English",
+    "de": "German",
+    "it": "Italian",
+}
+
+
+def _translate_with_gemini_construction(clean_text: str, tgt: str) -> Optional[str]:
+    """
+    Domain-aware Belgian chape/isolation translator using gemini-2.5-flash (thinkingBudget=0).
+    Returns None cleanly on missing key, short/non-text input, or any API error so translate_text
+    falls back seamlessly to Google GTX -> MyMemory.
+    """
+    gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    if not gemini_key or len(clean_text) < 3:
+        return None
+    # Skip pure URLs, numbers, punctuation, or emojis
+    if re.match(r"^https?://\S+$", clean_text) or not re.search(r"[A-Za-zÀ-ÿĂăÂâÎîȘșȚțŞşŢţ]", clean_text):
+        return None
+
+    lang_name = _LANG_FULL_NAMES.get(tgt, tgt.upper())
+    prompt = (
+        f"You are a professional construction translator working for a screed & insulation company in Belgium (Davide Chape).\n"
+        f"Translate the customer/admin chat message below naturally and idiomatically into {lang_name}.\n"
+        f"STRICT BELGIAN CONSTRUCTION GLOSSARY:\n"
+        f"- chape <-> șapă (never literal/weird phrasing)\n"
+        f"- dalle en béton <-> placă de beton\n"
+        f"- ragréage / égalisation de chape <-> egalizare / autonivelantă\n"
+        f"- devis <-> deviz (NEVER 'cotație')\n"
+        f"- treillis <-> plasă metalică\n"
+        f"- film PE / polyane <-> folie\n"
+        f"- ponçage / rabotage <-> șlefuire / rabotare\n"
+        f"- isolation PUR / EPS <-> izolație PUR / EPS\n"
+        f"- humidité ascensionnelle <-> umiditate ascensională / igrasie\n"
+        f"- chauffage au sol <-> încălzire în pardoseală\n"
+        f"- garage extérieur <-> garaj exterior\n"
+        f"RULES: Return ONLY the translated text itself (no quotes, no explanations, no prefix). "
+        f"Keep all numbers, m², cm, dates, addresses, emails, phone numbers, quote codes (DEV...), and names unchanged.\n\n"
+        f"MESSAGE:\n{clean_text}"
+    )
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
+        resp = _http_session.post(
+            url,
+            json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.1,
+                    "thinkingConfig": {"thinkingBudget": 0},
+                },
+            },
+            timeout=6,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            cands = data.get("candidates") or []
+            p_list = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+            out = "".join(str(p.get("text") or "") for p in p_list).strip()
+            out = out.strip('"').strip("'").strip()
+            if out and not any(err in out for err in ("Error 500", "Server Error", "That's an error")):
+                return out
+        else:
+            logger.debug(f"Gemini construction translate HTTP {resp.status_code} for ->{tgt}")
+    except Exception as e:
+        logger.debug(f"Gemini construction translate skipped for ->{tgt}: {e}")
+    return None
+
+
 def translate_text(text: str, target_lang: str, source_lang: str = 'auto') -> str:
     """
-    Translates text to target_lang using Google GTX (with native sl=auto detection)
-    and MyMemory API fallback with thread-safe caching.
+    Translates text to target_lang using Belgian-construction-aware Gemini 2.5 Flash first,
+    with Google GTX (native sl=auto) and MyMemory API fallback + thread-safe caching.
     Returns the translated string, or the original text if all backends fail.
     """
     if not text or not text.strip():
@@ -120,7 +193,14 @@ def translate_text(text: str, target_lang: str, source_lang: str = 'auto') -> st
         if cache_key in _translation_cache:
             return _translation_cache[cache_key]
 
-    # Primary: Google Translate GTX (supports native sl=auto across 100+ languages)
+    # Primary: Domain-aware Belgian construction AI translator (Gemini 2.5 Flash)
+    ai_trans = _translate_with_gemini_construction(clean_text, tgt)
+    if ai_trans:
+        with _translation_lock:
+            _translation_cache[cache_key] = ai_trans
+        return ai_trans
+
+    # Fallback 1: Google Translate GTX (supports native sl=auto across 100+ languages)
     try:
         url = 'https://translate.googleapis.com/translate_a/single'
         sl_param = explicit_src if explicit_src else 'auto'

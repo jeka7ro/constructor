@@ -922,8 +922,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
 
             const html2pdfModule = (await import('html2pdf.js')).default;
             const docNum = activeDocTab === 'facture' ? (wo.invoice_number || 'facture') : (wo.quote_number || 'devis');
-            const cleanClient = (wo.client_name || wo.client?.name || 'client').replace(/[^a-zA-Z0-9_-]/g, '_');
-            const filename = `${docNum}_${cleanClient}.pdf`;
+            const filename = `${docNum}.pdf`;
 
             const opt = {
                 margin:       [4, 4, 4, 4],
@@ -3075,7 +3074,7 @@ export default function WorkOrderDetail({ orderId, onBack, isEmbedded }) {
             })()}
 
             {/* ── Locație & Hartă (Cardul de Vreme în stânga hărții — păstrat 100%) ── */}
-            <div className="bg-transparent rounded-2xl border-0 overflow-hidden">
+            <div className="bg-transparent rounded-2xl border-0 overflow-visible">
                 <div className="px-1 py-0.5 sm:py-1.5 flex flex-row items-center justify-between gap-2 mb-1">
                     {isEditingAddress ? (
                         <div className="flex items-center gap-2 bg-white dark:bg-slate-800 p-1 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 w-full max-w-md z-50">

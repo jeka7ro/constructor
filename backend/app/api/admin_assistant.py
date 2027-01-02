@@ -725,10 +725,17 @@ def _extract_web_actions(
     actions: List[dict] = []
 
     wo_id = work_order_id
+    wo_href = f"/admin/work-orders/{wo_id}" if wo_id else ""
     if not wo_id:
         m_wo = re.search(r"/admin/work-orders/([0-9a-fA-F-]{36})", s)
         if m_wo:
             wo_id = m_wo.group(1)
+            wo_href = f"/admin/work-orders/{wo_id}"
+        else:
+            m_ws = re.search(r"/w/([0-9a-fA-F]{6,12})\b", s)
+            if m_ws:
+                wo_id = m_ws.group(1)
+                wo_href = f"/w/{wo_id}"
 
     m_dev_first = re.search(r"\b(DEV\d{4}-\d{3,5})\b", s, flags=re.IGNORECASE)
     first_qno = m_dev_first.group(1).upper() if m_dev_first else None
@@ -737,7 +744,7 @@ def _extract_web_actions(
     if wo_id and not has_wo_controls:
         actions.append({
             "label": "Ouvrir la fiche",
-            "href": f"/admin/work-orders/{wo_id}",
+            "href": wo_href,
             "icon": "external-link",
             "variant": "secondary",
         })
@@ -2530,30 +2537,45 @@ def draft_client_reply_with_gemini(
         f"Limbă client: {lang_full} ({eff_lang.upper()})"
     )
 
+    davide_chape_rules = (
+        f"REGULI TEHNICE & DE MESERIE {org_name} (OBLIGATORIU):\n"
+        f"- CE FACEM: EXCLUSIV Chape semi-uscată / șapă (grosime minimă ~5–6 cm, fibre Duramint, plasă metalică/treillis, folie PE/film PE, compatibilă încălzire în pardoseală), Isolation PUR (spumă poliuretanică pulverizată: aspirare, nivelare, șlefuire/ponçage, protecție) și Isolation EPS (izolație lichidă).\n"
+        f"- CE NU FACEM: NU turnăm placă de beton armat (dalle en béton / béton armé / fundație garaj exterior), NU facem autonivelantă subțire (ragréage < 3–4 cm), NU montăm gresie (carrelage), NU facem zidărie/demolări/terasamente.\n"
+        f"- INTERZISĂ PROMISIUNEA DE VIZITĂ: ESTE STRICT INTERZIS să propui automat „visite technique”, „passer sur place”, „rendez-vous sur chantier” sau deplasare pe șantier dacă adminul NU a cerut explicit asta!\n"
+        f"- CALIFICARE ÎN CHAT: când cererea e neclară sau poate implica dalle en béton / ragréage / grosime necunoscută, pune 2–3 întrebări tehnice clare în chat (există deja placă de beton dedesubt? câți cm grosime sunt disponibili — minim 5–6 cm pentru șapă? poze cu șantierul? localitate / acces camion?).\n"
+    )
+
     has_instruction = bool((instruction or "").strip() or audio_bytes)
     if has_instruction:
         prompt = (
-            f"Ești asistentul de comunicare cu clienții pentru {org_name}.\n"
+            f"Ești asistentul de comunicare cu clienții și expert tehnic șapă/izolație pentru {org_name}.\n"
             f"Context lucrare:\n{wo_ctx}\n\n"
+            f"{davide_chape_rules}\n"
             f"Ultimele mesaje din conversația cu clientul:\n{conv_block}\n\n"
             f"Administratorul (vorbitor de română) îți dă mai jos instrucțiunea (text sau mesaj vocal) despre CE vrea să îi răspundă clientului.\n"
             f"Sarcina ta:\n"
             f"1. Dacă e mesaj vocal, transcrie fidel ce a spus adminul în română.\n"
-            f"2. Redactează un răspuns politicos, natural, clar și profesionist (stil WhatsApp business, fără salut exagerat dacă e conversație în curs, fără informații inventate!) în limba **{lang_full}**.\n"
-            f"3. Oferă traducerea exactă în română a răspunsului tău ca adminul să verifice 100% ce va trimite.\n"
+            f"2. Redactează un răspuns politicos, natural, clar și profesionist (stil firmă serioasă belgiană, fără salut exagerat dacă e conversație în curs, fără informații inventate și fără a promite vizite necerute!) în limba **{lang_full}**, folosind termenii corecți de șantier (`chape`, `dalle en béton`, `ragréage`, `isolation PUR/EPS`, `treillis`, `film PE`).\n"
+            f"3. Oferă traducerea exactă înapoi în română (`reply_ro`) ca adminul să verifice 100% ce va trimite clientului.\n"
+            f"4. Dacă adminul a scris ceva foarte dur/colocvial, reformulează diplomatic și profesionist și menționează scurt asta în `tech_note_ro` (altfel `null`).\n"
             f"Returnează STRICT JSON valid:\n"
-            f'{{"transcript": "ce a dictat/scris adminul", "target_lang": "{eff_lang}", "reply_client": "mesajul final în {lang_full}", "reply_ro": "traducerea exactă în română"}}'
+            f'{{"transcript": "ce a dictat/scris adminul", "target_lang": "{eff_lang}", "tech_note_ro": "notă internă scurtă în română sau null", "reply_client": "mesajul final în {lang_full}", "reply_ro": "traducerea exactă în română"}}'
         )
         if (instruction or "").strip():
             prompt += f"\n\nInstrucțiunea adminului: {instruction.strip()}"
     else:
         prompt = (
-            f"Ești asistentul de comunicare cu clienții pentru {org_name}.\n"
+            f"Ești asistentul de comunicare cu clienții și șeful de șantier virtual pentru {org_name}.\n"
             f"Context lucrare:\n{wo_ctx}\n\n"
+            f"{davide_chape_rules}\n"
             f"Ultimele mesaje din conversația cu clientul:\n{conv_block}\n\n"
-            f"Analizează ultima întrebare/mesaj al clientului și propune EXACT 2 variante scurte, politicoase și realiste de răspuns în limba **{lang_full}** (fără a inventa reduceri sau date false!).\n"
+            f"Analizează atent ultimul mesaj al clientului:\n"
+            f"- Verifică dacă cere ceva în afara domeniului {org_name} (ex: `chape pour recevoir un garage extérieur` → probabil **dalle en béton**; `égalisation d'une chape` → probabil **ragréage** subțire). Dacă există cea mai mică suspiciune tehnică, scrie un avertisment clar de 1–2 rânduri în `tech_note_ro` (ex: *\"Atenție: clientul cere probabil placă de beton (dalle) pentru garaj și/sau ragréage subțire — nu facem așa ceva, clarifică suportul și grosimea în cm înainte!\"*). Altfel pune `tech_note_ro: null`.\n"
+            f"- Propune EXACT 2 variante diferite, concise, inteligente și realiste în limba **{lang_full}** (FĂRĂ a inventa prețuri/reduceri și FĂRĂ a promite „visite technique”!):\n"
+            f"  1. Varianta 1: *Clarificare tehnică* — întrebări concrete în chat (placă de beton existentă? grosime în cm disponibilă — minim 5–6 cm pentru șapă? poze? adresă/comună?).\n"
+            f"  2. Varianta 2: *Refuz politicos / alternativă strict șapă* (dacă cere servicii pe care nu le facem) SAU *Pas următor concret* (dacă e 100% lucrare de șapă/PUR/EPS).\n"
             f"Returnează STRICT JSON valid:\n"
-            f'{{"target_lang": "{eff_lang}", "suggestions": [{{"label_ro": "titlu scurt max 4 cuvinte în română", "reply_client": "răspuns complet în {lang_full}", "reply_ro": "traducere în română"}}]}}'
+            f'{{"target_lang": "{eff_lang}", "tech_note_ro": "avertisment tehnic scurt pentru admin în română sau null", "suggestions": [{{"label_ro": "titlu scurt max 4 cuvinte în română", "reply_client": "răspuns complet în {lang_full}", "reply_ro": "traducere în română"}}]}}'
         )
 
     gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
@@ -2569,18 +2591,21 @@ def draft_client_reply_with_gemini(
             }
         })
 
-    models = get_preferred_gemini_models(gemini_key)
+    models = get_preferred_gemini_models(gemini_key, prefer_pro=False)
     for model_name in models:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
+            gen_cfg: Dict[str, Any] = {
+                "temperature": 0.25,
+                "responseMimeType": "application/json",
+            }
+            if model_name == "gemini-2.5-flash":
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
             resp = httpx.post(
                 url,
                 json={
                     "contents": [{"parts": parts}],
-                    "generationConfig": {
-                        "temperature": 0.25,
-                        "responseMimeType": "application/json",
-                    },
+                    "generationConfig": gen_cfg,
                 },
                 timeout=35.0,
             )
@@ -2593,6 +2618,7 @@ def draft_client_reply_with_gemini(
             parsed = json.loads(raw_json_txt)
             if isinstance(parsed, dict):
                 parsed["target_lang"] = eff_lang
+                parsed["tech_note_ro"] = str(parsed.get("tech_note_ro") or "").strip() or None
                 parsed["client_name"] = wo.client_name or "Client"
                 parsed["quote_number"] = wo.quote_number
                 parsed["work_order_id"] = wo.id
